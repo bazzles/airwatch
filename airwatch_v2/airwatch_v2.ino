@@ -811,8 +811,9 @@ const SSIDTarget ssidTargets[] = {
   {"PD-",         "Police Dept",       CAT_HIGH_CONF, MATCH_PREFIX},
   // Intel laptops probing for "govt" at three police sightings and nowhere
   // else (drives 129, 173, 220). Whole word. MAYBE here, which is what an
-  // access point broadcasting "govt" gets (Meraki building Wi-Fi does);
-  // a client asking for it is POLICE - see PROBE_HIGH_SSIDS.
+  // access point broadcasting "govt" gets (Meraki building Wi-Fi does; it is
+  // labelled "Govt network"); a client asking for it is POLICE - see
+  // PROBE_HIGH_SSIDS.
   {"GOVT",        "Govt laptop",       CAT_LOW_CONF,  MATCH_WORD},
   // A Motorola Solutions radio probing for it, and an access point naming it,
   // at a Virginia State Police office (drives 91, 168).
@@ -1139,6 +1140,7 @@ struct IeParseResult {
   bool             wildcardSsid;
   const WPSTarget* wpsMatch;
   size_t           wpsMatchIdx;
+  char             wpsText[MAX_WPS_LEN + 1];   // the WPS field that matched, as sent (printable)
   int16_t          wpsStart;
   int16_t          wpsEnd;
   bool             structurallyComplete;
@@ -1158,6 +1160,8 @@ struct Sighting {
   bool        quiet;       // that network name is on the quiet list
   bool        needsSecond; // HIGH evidence that counts as LOW until heard twice
   const char* ssid;        // network name it broadcast (printable), or nullptr
+  const char* asked;       // network name it searched for (probe request), or nullptr
+  const char* wps;         // WPS field that matched, or nullptr
   int8_t      rssi;
   uint8_t     channel;     // Wi-Fi channel, 0 for BLE
   uint16_t    reasons;
@@ -1187,6 +1191,8 @@ struct TrackedDevice {
   const char* label;
   uint8_t     labelRank;
   char        ssid[AIRWATCH_MAX_SSID_LEN + 1];  // network name it broadcast, if heard
+  char        asked[AIRWATCH_MAX_SSID_LEN + 1]; // network name it searched for (journal: asked=)
+  char        wps[MAX_WPS_LEN + 1];             // WPS field that matched (journal: wps=)
   int8_t      bestRssi;        // strongest direct signal this encounter (-127 = none)
   bool        journaled;       // this encounter's alert is already in the journal
   bool        hasPos;          // posLat/posLon valid: where its signal was strongest
@@ -2163,6 +2169,11 @@ static void parseRawIEsSingle(const uint8_t* data, size_t len, IeParseResult& ou
                   (match->category == CAT_HIGH_CONF && out.wpsMatch->category != CAT_HIGH_CONF)) {
                 out.wpsMatch    = match;
                 out.wpsMatchIdx = hitIdx;
+                for (size_t k = 0; k < copyLen; ++k) {       // for the journal: wps="..."
+                  const uint8_t ch = attrVal[k];
+                  out.wpsText[k] = (ch >= 0x20 && ch < 0x7F && ch != '"') ? static_cast<char>(ch) : '.';
+                }
+                out.wpsText[copyLen] = '\0';
               }
             }
           }
@@ -2823,6 +2834,8 @@ static void noteSighting(const Sighting& s, uint32_t now) {
     strncpy(d->ssid, s.ssid, sizeof(d->ssid) - 1);
     d->ssid[sizeof(d->ssid) - 1] = '\0';
   }
+  if (s.asked && s.asked[0]) strlcpy(d->asked, s.asked, sizeof(d->asked));
+  if (s.wps && s.wps[0])     strlcpy(d->wps, s.wps, sizeof(d->wps));
 
   uint8_t effectiveTier = (d->quietCap && s.tier == TIER_LOW)
       ? static_cast<uint8_t>(TIER_ECHO) : s.tier;
@@ -3851,6 +3864,8 @@ static void journalAlert(const TrackedDevice& d, uint32_t now, bool ongoing, con
            static_cast<unsigned long>((d.lastSeen - d.firstSeen) / 1000UL),
            static_cast<unsigned>(d.sightings), d.label ? d.label : "");
   if (d.ssid[0]) w.printf(" ssid=\"%s\"", d.ssid);
+  if (d.asked[0]) w.printf(" asked=\"%s\"", d.asked);   // the name it searched for (probe)
+  if (d.wps[0])   w.printf(" wps=\"%s\"", d.wps);       // the WPS field that matched
   if (d.hasPos) w.printf(" at=%.5f,%.5f mph=%u", d.posLat, d.posLon, static_cast<unsigned>(d.posMph));
   if (audioMuted) w.print(" muted=yes");
   if (d.cluster)  w.print(" cluster=yes");      // heard together with other police-type gear
@@ -4275,7 +4290,8 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
                                     const WPSTarget* wpsMatch, size_t matchedWpsIdx,
                                     bool isWildcardProbe,
                                     const char* ssidText,
-                                    uint32_t now, bool isRemoteId = false) {
+                                    uint32_t now, bool isRemoteId = false,
+                                    const char* wpsText = nullptr) {
   size_t matchedPrefixIdx2 = 0;
   const MacPrefixTarget* prefixMatch2 = matchEligiblePrefixMac(event.addr2, &matchedPrefixIdx2);
   if (!prefixMatch2 && event.frameType == WIFI_PKT_MGMT && (event.subtype == 0x08 || event.subtype == 0x05))
@@ -4361,6 +4377,9 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
                   (event.subtype == 0x08 || event.subtype == 0x05));
     s.quiet    = (isQuietSsid && s.ssidSeen) || isQuietMac(event.addr2);
     s.ssid     = s.ssidSeen ? ssidText : nullptr;   // its own name, not one it is asking for
+    s.asked    = (event.frameType == WIFI_PKT_MGMT && event.subtype == 0x04 && ssidText && ssidText[0])
+                     ? ssidText : nullptr;
+    s.wps      = wpsMatch ? wpsText : nullptr;
 
     bool high = false;
     bool low  = false;    // otherwise only MINOR evidence (drone): one tick
@@ -4383,14 +4402,17 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
       considerLabel(s, DRONE_LABEL, LABEL_RANK_ECHO);
     }
     if (ssidMatch) {
+      // An access point broadcasting "govt" is a building's network, not a laptop.
+      const char* ssidLabel = (s.ssidSeen && strcmp(ssidMatch->pattern, "GOVT") == 0)
+                                  ? "Govt network" : ssidMatch->label;
       if (ssidHigh) {
         high = true;
         s.reasons |= REASON_SSID_HIGH;
-        considerLabel(s, ssidMatch->label, LABEL_RANK_HIGH_SSID);
+        considerLabel(s, ssidLabel, LABEL_RANK_HIGH_SSID);
       } else {
         low = true;
         s.reasons |= REASON_SSID_LOW;
-        considerLabel(s, ssidMatch->label, LABEL_RANK_LOW_NAME);   // "GRTC/Henrico unit" beats "Cradlepoint GW"
+        considerLabel(s, ssidLabel, LABEL_RANK_LOW_NAME);   // "GRTC/Henrico unit" beats "Cradlepoint GW"
       }
       if (event.frameType == WIFI_PKT_MGMT &&
           (event.subtype == 0x04 || event.subtype == 0x00 || event.subtype == 0x02)) {
@@ -4475,7 +4497,8 @@ static void evaluateMgmtIeEvent(const MgmtIeEvent& event, uint32_t now) {
                           parsed.wpsMatch, parsed.wpsMatchIdx,
                           isWildcardProbe,
                           ssidText,
-                          now, parsed.remoteId && header.subtype == 0x08);
+                          now, parsed.remoteId && header.subtype == 0x08,
+                          parsed.wpsText);
 }
 
 // ============================================================

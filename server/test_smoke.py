@@ -36,6 +36,8 @@ assert marks[0]["lines"][3]["tl"] == [-80, None, -60, -55]
 assert logparse.parse_marks(SAMPLES)[0][0]["saw"] == "AUTO"
 assert logparse.parse_alerts(ALERTS)[0]["tl"] == [-70, -60]
 assert logparse.parse_alerts(ALERTS)[0]["moved"] == 640 and logparse.parse_alerts(ALERTS)[0]["cluster"]
+_a = logparse.parse_alerts('A drive=9 up=5 tier=HIGH src=WIFI mac=04:E8:B9:00:00:01 best=-58 label="Govt laptop" asked="govt" wps="HP/OfficeJet" why=[SSID_HI|PROBE|]')[0]
+assert _a["asked"] == "govt" and _a["wps"] == "HP/OfficeJet"
 
 with tempfile.TemporaryDirectory() as d:
     day = os.path.join(d, "2026-11-26")
@@ -48,7 +50,11 @@ with tempfile.TemporaryDirectory() as d:
     assert s.summary()["marks"] == 1 and s.summary()["samples"] == 2
     for fn in (s.marks, s.journal, s.repeat, s.fixed, s.police, s.map, s.drives, s.finder, s.moves):
         fn()
-    assert s.mark(s.marks()[0]["id"])["lines"]
+    _m = s.mark(s.marks()[0]["id"])
+    assert _m["lines"]
+    _h = [l for l in _m["lines"] if l["kind"] in ("WIFI", "BLE")]
+    assert all("pn" in l and "spot" in l and "home" in l for l in _h)
+    assert any(n["name"] == "govt" and n["searched"] for l in _h for n in l["names"])
     assert "GRTC-MT Wifi" in s.export([7])
     sc = {r["label"]: r for r in s.scorecard()}
     assert sc["Cradlepoint GW"]["alerts"] == 1 and sc["Cradlepoint GW"]["confirmed"] == 1

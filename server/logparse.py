@@ -139,6 +139,7 @@ def parse_alerts(text):
             "muted": d.get("muted") == "yes", "ongoing": d.get("ongoing"), "ended": d.get("ended"),
             "why": d.get("why"), "tl": _timeline(d.get("tl")),
             "from": _latlon(d.get("from")), "to": _latlon(d.get("to")),
-            "moved": _int(d.get("moved")), "cluster": d.get("cluster") == "yes", "raw": line,
+            "moved": _int(d.get("moved")), "cluster": d.get("cluster") == "yes",
+            "asked": d.get("asked"), "wps": d.get("wps"), "raw": line,
         })
     return out

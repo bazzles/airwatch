@@ -46,6 +46,7 @@ button.b{padding:2px 9px;font-size:12px;cursor:pointer;background:var(--card);co
 #map,#dmap{height:62vh;border-radius:10px;border:1px solid var(--line)}
 .legend span{margin-right:12px;display:inline-block}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:middle}
 .scroll{overflow-x:auto}a{color:var(--acc)}
+table.narrowed tr.dull{display:none}
 th.s{cursor:pointer;user-select:none}th.s:after{content:" ↕";opacity:.35}th.s.asc:after{content:" ↑";opacity:1}th.s.desc:after{content:" ↓";opacity:1}
 svg.tl{display:block}svg.tl .ax{stroke:var(--line)}svg.tl text{fill:var(--mute);font-size:10px}
 .need{display:flex;gap:10px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line)}.need:last-child{border-bottom:0}
@@ -119,6 +120,8 @@ const vend=v=>{if(!v)return"";const short=String(v).split(" · ").map(p=>p
   .replace(/\s*,\s*$/,"").replace(/\s{2,}/g," ").trim().replace(/^CradlePoint$/i,"Cradlepoint")).join(" · ");
  // Windows laptops / tablets (from Microsoft Bluetooth beacons) stand out: a hint, never an alert
  return `<span title="${esc(v)}">${esc(short).replace(/Windows (laptop|tablet)/,'<span class="tag" style="background:var(--echo)" title="Microsoft Bluetooth beacon says this is a Windows $1. Its address changes, so it cannot be matched to a Wi-Fi device.">Windows $1</span>')}</span>`};
+// Alert journal extras (newer builds): the name it searched for, the WPS field that matched.
+const asked=a=>(a.asked?`<div class="msg">searched for "${esc(a.asked)}"</div>`:"")+(a.wps?`<div class="msg">WPS: ${esc(a.wps)}</div>`:"");
 // Long explanations: one tap away instead of always on screen.
 const help=html=>`<details class="help"><summary>What is this?</summary><div class="msg">${html}</div></details>`;
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
@@ -179,7 +182,7 @@ let stackQueued=false;new MutationObserver(()=>{if(stackQueued)return;stackQueue
 
 // ---- shared pieces ----
 function journalRow(a,i){return `<tr class="click" data-i="${i}"><td data-v="${esc(a.time||"")}">${when(a.time)}<div class="msg">drive ${a.drive}</div></td><td data-v="${esc(a.end||"")}">${clock(a.end)}</td>
-  <td>${tier(a.tier)} ${esc(a.label||"")} ${a.ssid?`"${esc(a.ssid)}"`:""}
+  <td>${tier(a.tier)} ${esc(a.label||"")} ${a.ssid?`"${esc(a.ssid)}"`:""}${asked(a)}
   <div class="mac">${esc(a.src)} ${esc(a.mac)} · ${vend(a.vendor)}${a.ongoing?" · cut short":""}${a.ended?" · ended: "+esc(a.ended):""}</div>${a.cluster?'<span class="tag" style="background:var(--low)" title="Heard together with other police-type gear">cluster</span>':""}</td>
   <td>${a.best??""}</td><td>${spark(a.tl)||'<span class="msg">—</span>'}</td><td data-v="${a.dur??""}">${a.dur!=null?a.dur+" s":""}</td><td>${a.mph!=null?Math.round(a.mph)+" mph":""}</td><td data-v="${a.moved??""}">${a.moved!=null?dist(a.moved):""}</td><td>${mapLink(a.lat,a.lon)}</td></tr>`}
 function alertDetail(a){return `${a.tl?spark(a.tl,620,150,true)+`<p class="msg">Strongest signal in each second from ${clock(a.time)}. A single rise and fall = something you drove past;
@@ -308,7 +311,7 @@ async allmap(){
   const ml=L.layerGroup(d.marks.map(m=>{pts.push([m.lat,m.lon]);return L.circleMarker([m.lat,m.lon],{radius:8,color:"#000",weight:1,fillColor:KCOL[m.kind],fillOpacity:.95})
     .bindPopup(`<b>Drive ${m.drive} · mark ${m.mark}</b><br>${KIND[m.kind]}<br>${when(m.time)}${m.lead?"<br>"+esc(m.lead):""}<br><a href="#drives/${m.drive}">open drive ${m.drive}</a>`)})).addTo(map);
   const al=L.layerGroup(d.alerts.flatMap(a=>{pts.push([a.lat,a.lon]);const out=[L.circleMarker([a.lat,a.lon],{radius:5,color:TCOL[a.tier]||"#999",weight:2,fillOpacity:.3})
-    .bindPopup(`${tier(a.tier)} ${esc(a.label||"")}${a.ssid?` "${esc(a.ssid)}"`:""}<br>${esc(a.mac)} · best ${a.best}<br>drive ${a.drive}, ${when(a.time)}<br><a href="#drives/${a.drive}">open drive ${a.drive}</a>`)];
+    .bindPopup(`${tier(a.tier)} ${esc(a.label||"")}${a.ssid?` "${esc(a.ssid)}"`:""}${asked(a)}<br>${esc(a.mac)} · best ${a.best}<br>drive ${a.drive}, ${when(a.time)}<br><a href="#drives/${a.drive}">open drive ${a.drive}</a>`)];
     // where it was first heard -> strongest -> last heard
     if(a.from_lat!=null&&a.to_lat!=null)out.push(L.polyline([[a.from_lat,a.from_lon],[a.lat,a.lon],[a.to_lat,a.to_lon]],{color:TCOL[a.tier]||"#999",weight:2,opacity:.7,dashArray:"4 4"}));
     return out})).addTo(map);
@@ -529,7 +532,7 @@ async function driveDetail(n,ds,j,ms,dr){
   const pts=tr.map(p=>[p.lat,p.lon]);
   if(pts.length>1)L.polyline(pts,{color:"#5aa9ff",weight:3,opacity:.6}).addTo(map);
   alerts.forEach(a=>{if(a.lat==null)return;L.circleMarker([a.lat,a.lon],{radius:6,color:TCOL[a.tier]||"#999",weight:2,fillOpacity:.35})
-    .bindPopup(`${tier(a.tier)} ${esc(a.label||"")}${a.ssid?` "${esc(a.ssid)}"`:""}<br>${esc(a.mac)} · best ${a.best}<br>${clock(a.time)}`).addTo(map);
+    .bindPopup(`${tier(a.tier)} ${esc(a.label||"")}${a.ssid?` "${esc(a.ssid)}"`:""}${asked(a)}<br>${esc(a.mac)} · best ${a.best}<br>${clock(a.time)}`).addTo(map);
     if(a.from_lat!=null&&a.to_lat!=null)L.polyline([[a.from_lat,a.from_lon],[a.lat,a.lon],[a.to_lat,a.to_lon]],{color:TCOL[a.tier]||"#999",weight:2,opacity:.8,dashArray:"4 4"}).addTo(map)});
   marks.forEach(m=>{if(m.lat==null)return;pts.push([m.lat,m.lon]);L.circleMarker([m.lat,m.lon],{radius:9,color:"#000",weight:1,fillColor:KCOL[m.kind],fillOpacity:.95})
     .bindPopup(`<b>Mark ${m.mark}</b> · ${KIND[m.kind]}<br>${clock(m.time)} · ${m.mph!=null?Math.round(m.mph)+" mph":""}`).addTo(map)});
@@ -576,17 +579,41 @@ function msDevices(hd){
   const order=["Windows laptop","Windows tablet"];k.sort((a,b)=>(order.indexOf(b)-order.indexOf(a))||n[b]-n[a]);
   return `<div class="msg" style="margin:4px 0">Microsoft Bluetooth: ${k.map(x=>`${n[x]} ${esc(x)}`).join(", ")}
    <span title="Addresses change every few minutes, so these cannot be matched to Wi-Fi devices. A hint, never an alert.">ⓘ</span></div>`}
+// What's worth reading in a mark: anything that alerted, police-type makers,
+// Windows laptops/tablets; minus home gear, things heard at this same spot on
+// another drive, and things last heard well before the button was pressed.
+const NEAR_S=15;
+const worth=l=>l.alerted||/Windows (laptop|tablet)/.test(l.vendor||"")||POLICE_HINT.test(l.vendor||"")||
+  !(l.home||l.consumer||(l.spot&&!l.spot.moves)||(l.ago_ms!=null&&l.ago_ms>NEAR_S*1000));
+const POLICE_HINT=/AXON|TASER|WATCHGUARD|DIGITAL ALLY|MOTOROLA SOLUTIONS|GETAC|PANASONIC|CRADLEPOINT|SIERRA WIRELESS|PEPLINK|PEPWAVE|HAVIS|KUSTOM|ZEBRA/i;
+const pnCell=pn=>pn?`<td data-v="${pn[0]*100-pn[1]}"${pn[0]>=2&&!pn[1]?' class="hint"':""}>${pn[0]} / ${pn[1]}</td>`:"<td></td>";
+const spotTag=s=>!s?"":s.moves?`<div class="msg" title="Heard on drive ${s.drive}, ${dist(s.m)} from here: it moves">moves: ${dist(s.m)} away on drive ${s.drive}</div>`
+  :`<div class="msg" title="Heard within 1,000 ft of here on ${s.drives} other drive(s): a house or a parked car">same spot: drive ${s.drive} (${dist(s.m)})${s.drives>1?` +${s.drives-1}`:""}</div>`;
+function nameCell(l){
+  if(!l.names||!l.names.length)return esc(l.ssid||l.name||"");
+  return l.names.map(n=>{const ap=(l.aps||[]).find(a=>a.name===n.name);
+    return `<div>${n.searched?'<span class="msg">searched for</span> ':""}${esc(n.name)} <span class="msg${n.pn[0]>=2&&!n.pn[1]?" hint":""}" title="Police / nothing marks on other drives with this name">${n.pn[0]} / ${n.pn[1]}</span>
+     ${ap?`<div class="msg">broadcast by ${vend(ap.vendor)||esc(ap.mac)} ${dist(ap.m)} away (drive ${ap.drive}${ap.count>1?`, ${ap.count} access points`:""})</div>`:""}</div>`}).join("")}
+document.addEventListener("change",e=>{if(!e.target.matches("input.narrow"))return;store.set("narrow",e.target.checked?"1":"0");
+  document.querySelectorAll("table.heard").forEach(t=>t.classList.toggle("narrowed",e.target.checked))});
 function markDetail(m){
   const al=m.lines.filter(l=>l.kind==="ALERT"||l.kind==="EARLIER"),hd=m.lines.filter(l=>l.kind==="WIFI"||l.kind==="BLE");
   const rel=(at,ms)=>at?`<td data-v="${esc(at)}">${clock(at)}</td>`:`<td data-v="${-(ms??0)}">${ms!=null?Math.round(ms/1000)+" s before":""}</td>`;
   return `${markFix(m)}${al.length?`<b>Alerting</b><div class="scroll"><table>${al.map(l=>`<tr><td>${esc(l.kind)}</td><td>${tier(l.tier)} ${esc(l.label||"")} ${l.ssid?`"${esc(l.ssid)}"`:""}</td>
    <td class="mono">${esc(l.mac)}</td><td>${vend(l.vendor)}</td><td>best ${l.best??l.rssi}</td><td>${spark(l.tl,260,70,true)}</td><td>${mapLink(l.at_lat,l.at_lon)}</td></tr>`).join("")}</table></div>`:""}
-   ${msDevices(hd)}<b>Heard in the 30 s before (${hd.length})</b> <span class="msg">Click a column to sort. "Elsewhere" = how many other marks it was heard in.</span>
-   <div class="scroll"><table><thead><tr><th class="s">Radio</th><th class="s">Address</th><th class="s">Vendor</th><th class="s">Name</th><th class="s">Signal</th>
-   <th class="s">First heard</th><th class="s">Last heard</th><th class="s">Seconds heard</th><th class="s">Elsewhere</th><th class="s">Talking to</th></tr></thead><tbody>
-   ${hd.map(l=>`<tr><td>${esc(l.kind)}</td><td class="mono">${esc(l.mac)}${l.alerted?` <span class="t-LOW">${esc(l.alerted)}</span>`:""}</td><td>${vend(l.vendor)}</td>
-    <td>${esc(l.ssid||l.name||"")}${l.wps?`<div class="msg">WPS: ${esc(l.wps)}</div>`:""}</td><td>${l.rssi??""}</td>${rel(l.first_at,l.first_ms)}${rel(l.last_at,l.ago_ms)}
-    <td>${l.secs??""}</td><td>${l.elsewhere}</td><td class="mono">${esc(l.peer||"")}</td></tr>`).join("")}</tbody></table></div>`;
+   ${msDevices(hd)}<b>Heard in the 30 s before (${hd.length})</b>
+   <label class="msg" style="margin-left:8px"><input type="checkbox" class="narrow" ${store.get("narrow")==="1"?"checked":""}> only what's worth reading
+    (<span class="narrowN">${hd.filter(l=>!worth(l)).length}</span> hidden: home gear, phones / earbuds / speakers on Bluetooth, the same spot on another drive, last heard over ${NEAR_S} s before)</label>
+   ${help(`Click a column to sort. <b>Police / nothing</b>: how many police and "nothing" marks on <i>other drives</i> it was heard at
+    (the address, then under the name: anyone using that network name). 3 / 0 is a lead; 15 / 9 is just common.
+    <b>same spot</b>: heard within 1,000 ft of here on another drive (a house or a parked car). <b>moves</b>: heard a mile or more from here
+    on another drive (a vehicle, or something that travels with you). A name it <i>searched for</i> shows the nearest access point ever heard
+    broadcasting it. Review only: nothing changes on the board.`)}
+   <div class="scroll"><table class="heard${store.get("narrow")==="1"?" narrowed":""}"><thead><tr><th class="s">Radio</th><th class="s">Address</th><th class="s">Vendor</th><th class="s">Name</th><th class="s">Signal</th>
+   <th class="s">First heard</th><th class="s">Last heard</th><th class="s">Seconds heard</th><th class="s">Police / nothing</th><th class="s">Elsewhere</th><th class="s">Talking to</th></tr></thead><tbody>
+   ${hd.map(l=>`<tr class="${worth(l)?"":"dull"}"><td>${esc(l.kind)}</td><td class="mono">${esc(l.mac)}${l.alerted?` <span class="t-LOW">${esc(l.alerted)}</span>`:""}${spotTag(l.spot)}</td><td>${vend(l.vendor)}</td>
+    <td>${nameCell(l)}${l.wps?`<div class="msg">WPS: ${esc(l.wps)}</div>`:""}</td><td>${l.rssi??""}</td>${rel(l.first_at,l.first_ms)}${rel(l.last_at,l.ago_ms)}
+    <td>${l.secs??""}</td>${pnCell(l.pn)}<td>${l.elsewhere}</td><td class="mono">${esc(l.peer||"")}</td></tr>`).join("")}</tbody></table></div>`;
 }
 // old bookmarks: #overview, #map-tab
 if(/^#(overview)$/.test(location.hash))history.replaceState(null,"","#home");

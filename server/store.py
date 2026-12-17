@@ -16,7 +16,7 @@ import time
 
 import logparse
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, kind TEXT, size INTEGER, ingested REAL);
@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS alerts(
   id INTEGER PRIMARY KEY, drive INT, up INT, time TEXT, tier TEXT, src TEXT, mac TEXT,
   best INT, ch INT, dur INT, seen INT, label TEXT, ssid TEXT, lat REAL, lon REAL, mph REAL,
   muted INT, ongoing TEXT, ended TEXT, why TEXT, tl TEXT,
-  from_lat REAL, from_lon REAL, to_lat REAL, to_lon REAL, moved INT, cluster INT, raw TEXT,
+  from_lat REAL, from_lon REAL, to_lat REAL, to_lon REAL, moved INT, cluster INT, asked TEXT, wps TEXT, raw TEXT,
   UNIQUE(drive, up, mac));
 CREATE INDEX IF NOT EXISTS alerts_mac ON alerts(mac);
 CREATE INDEX IF NOT EXISTS alerts_drive ON alerts(drive);
@@ -59,6 +59,22 @@ POLICE_HINTS = ("AXON", "TASER", "WATCHGUARD", "DIGITAL ALLY", "MOTOROLA SOLUTIO
 # Home internet gateways and extenders: never the cruiser, so ranked down.
 HOME_SSID = re.compile(r"^(FIOS|VERIZON|TMOBILE|XFINITY|ATT|SPECTRUM|MYSPECTRUM|CBCI|NETGEAR\d|ORBI|"
                        r"LINKSYS|TP-LINK|DIRECT-|HP-|EERO|GOOGLE|NEST|RING|ROKU|ARLO|SONOS)", re.I)
+# Bluetooth names of smart-home gear (lights, garage openers, solar, plugs).
+HOME_BLE_NAME = re.compile(r"^(GOVEE|IHOMENT|ELK-BLE|NANOLEAF|MYQ|C-BY-GE|ENVOY|DREO|IOTBT|\[TV\]|"
+                           r"SAMSUNG.*TV|LG.*TV|HUE|WYZE|KASA|TUYA|SMART ?PLUG)", re.I)
+# Bluetooth company IDs of phones, earbuds and speakers: everyone has them,
+# and an officer's phone looks like anyone's. Hidden by the mark view's
+# "worth reading" filter only (Apple, Samsung, Google, Sonos, Amazon, Bose).
+# More home gear, for the mark view's "worth reading" filter only (the police
+# sighting ranking keeps using HOME_VENDOR): consumer routers, smart-home and
+# IoT chips, and WPS names of ISP gateways, mesh routers and TVs.
+HOME_VENDOR_VIEW = ("TP-LINK", "NETGEAR", "ESPRESSIF", "BOUFFALO", "TUYA", "D&M HOLDINGS", "IROBOT",
+                    "CHAMBERLAIN", "INTELLIROCKS", "GAOSHENGDA", "VIVINT", "ALARM.COM", "ARLO", "WYZE",
+                    "SIGNIFY", "PHILIPS LIGHTING", "LG ELECTRONICS", "LG INNOTEK", "HISENSE", "TCL", "MIDEA",
+                    "KIDDE", "HEWLETT PACKARD", "HP INC", "CANON", "EPSON", "BROTHER")
+HOME_WPS = re.compile(r"XFINITY|TECHNICOLOR|COMMSCOPE|ARRIS|ROKU|DECO|NETGEAR|ORBI|EERO|VERIZON|FIOS|"
+                      r"OFFICEJET|DESKJET|ENVY|LASERJET|PIXMA|EPSON|BROTHER|SAMSUNG|LG|VIZIO|TCL|HISENSE", re.I)
+CONSUMER_BLE_CIDS = {"004C", "0075", "00E0", "05A7", "0171", "009E"}
 HOME_VENDOR = ("ARCADYAN", "SERCOMM", "VANTIVA", "TECHNICOLOR", "COMMSCOPE", "ARRIS", "ASKEY",
                "ACTIONTEC", "PEGATRON", "EERO", "SONOS", "ROKU", "VIZIO", "RING LLC", "AMAZON",
                # business / store Wi-Fi: fixed to a building, not in a cruiser
@@ -371,13 +387,13 @@ class Store:
                 c.executemany(
                     # REPLACE: an alert journaled again (it came back, or rose to HIGH) keeps its latest line
                     "INSERT OR REPLACE INTO alerts(drive,up,time,tier,src,mac,best,ch,dur,seen,label,ssid,"
-                    "lat,lon,mph,muted,ongoing,ended,why,tl,from_lat,from_lon,to_lat,to_lon,moved,cluster,raw) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "lat,lon,mph,muted,ongoing,ended,why,tl,from_lat,from_lon,to_lat,to_lon,moved,cluster,asked,wps,raw) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     [(a["drive"], a["up"], a["time"], a["tier"], a["src"], a["mac"], a["best"], a["ch"],
                       a["dur"], a["seen"], a["label"], a["ssid"], a["lat"], a["lon"], a["mph"],
                       int(a["muted"]), a["ongoing"], a["ended"], a["why"],
                       json.dumps(a["tl"]) if a["tl"] else None, *a["from"], *a["to"], a["moved"],
-                      int(a["cluster"]), a["raw"])
+                      int(a["cluster"]), a["asked"], a["wps"], a["raw"])
                      for a in logparse.parse_alerts(text)])
             c.execute("INSERT INTO files VALUES(?,?,?,?)", (path, kind, os.path.getsize(path), time.time()))
         return 1
@@ -516,7 +532,97 @@ class Store:
             m["lines"] = lines
             m["notes"] = [dict(n) for n in c.execute(
                 "SELECT saw, text FROM notes WHERE drive=? AND mark=? ORDER BY rowid", (m["drive"], m["mark"]))]
+            self._mark_context(c, m, lines)
             return m
+
+    def _mark_context(self, c, m, lines, same_spot_m=300, far_m=1609):
+        """Adds to each line of one mark (review only, nothing reaches the board):
+        pn = [police marks, nothing marks] it was heard at on other drives;
+        names = the same for each network name it broadcast / searched for;
+        spot = heard on another drive at this same spot (a house, a parked car)
+               or at least far_m (a mile) away (it moves: a line is placed where the
+               mark was, and a strong router carries over half a mile);
+        aps = access points that broadcast a name it searched for;
+        home = home / store gear by maker or name;
+        consumer = a phone / earbuds / speaker on Bluetooth (CONSUMER_BLE_CIDS)."""
+        here = (m["lat"], m["lon"]) if m["lat"] is not None else None
+        logs_joins = "phone_shed=" in (m["header"] or "")
+        marks = {r["id"]: r for r in self._marks(c)}
+        police = {i for i, r in marks.items() if r["saw_effective"] == "POLICE"}
+        nothing = {i for i, r in marks.items() if r["saw_effective"] == "NOTHING"}
+        same_drive = {i for i, r in marks.items() if r["drive"] == m["drive"]}   # follow-ups would double count
+        pn = lambda ids: [len((ids - same_drive) & police), len((ids - same_drive) & nothing)]
+        heard = [l for l in lines if l["kind"] in ("WIFI", "BLE") and l["mac"]]
+        macs = sorted({l["mac"] for l in heard})
+        if not macs:
+            return
+        q = ",".join("?" * len(macs))
+        by_mac = {}
+        for r in c.execute(f"SELECT DISTINCT mac, mark_id FROM lines WHERE mac IN ({q})", macs):
+            if r["mark_id"] != m["id"]:
+                by_mac.setdefault(r["mac"], set()).add(r["mark_id"])
+        # network names: what each line broadcast or searched for
+        own = {}
+        for l in heard:
+            if l["kind"] == "WIFI":
+                probes = "|".join(l["probes"]) if isinstance(l["probes"], list) else l["probes"]
+                joined = "|".join(l["joined"]) if isinstance(l["joined"], list) else l["joined"]
+                nm, sr = wifi_names(l["ssid"], l["frames"], probes, joined, logs_joins)
+                own[l["id"]] = (nm, sr)
+        names = set().union(*[a | b for a, b in own.values()]) if own else set()
+        by_name, aps = {}, {}
+        if names:
+            for r in c.execute("SELECT l.mark_id, l.mac, l.ssid, l.frames, l.probes, l.joined, m.header, m.lat, m.lon, m.drive "
+                               "FROM lines l JOIN marks m ON m.id = l.mark_id WHERE l.kind = 'WIFI' AND "
+                               "(l.probes IS NOT NULL OR l.joined IS NOT NULL OR l.ssid IS NOT NULL)"):
+                nm, sr = wifi_names(r["ssid"], r["frames"], r["probes"], r["joined"], "phone_shed=" in (r["header"] or ""))
+                for x in (nm | sr) & names:
+                    if r["mark_id"] != m["id"]:
+                        by_name.setdefault(x, set()).add(r["mark_id"])
+                for x in nm & names:    # broadcast it: an access point
+                    if r["lat"] is not None:
+                        aps.setdefault(x, {}).setdefault(r["mac"], (r["lat"], r["lon"], r["drive"]))
+            for r in c.execute("SELECT mac, ssid, lat, lon, drive FROM alerts WHERE ssid IS NOT NULL AND lat IS NOT NULL"):
+                if r["ssid"] in names:
+                    aps.setdefault(r["ssid"], {}).setdefault(r["mac"], (r["lat"], r["lon"], r["drive"]))
+        # where else each address was heard (same rules as moves())
+        pts = {}
+        for r in c.execute(f"SELECT drive, mac, lat, lon FROM alerts WHERE mac IN ({q}) AND lat IS NOT NULL", macs):
+            pts.setdefault(r["mac"], []).append((r["drive"], r["lat"], r["lon"]))
+        for r in c.execute(f"SELECT m.drive, l.mac, COALESCE(l.at_lat, m.lat) AS lat, COALESCE(l.at_lon, m.lon) AS lon "
+                           f"FROM lines l JOIN marks m ON m.id = l.mark_id WHERE l.mac IN ({q}) "
+                           "AND COALESCE(l.at_lat, m.lat) IS NOT NULL AND (l.at_lat IS NOT NULL OR m.mph IS NULL "
+                           "OR l.ago_ms IS NULL OR m.mph * 0.44704 * l.ago_ms / 1000.0 <= 150)", macs):
+            pts.setdefault(r["mac"], []).append((r["drive"], r["lat"], r["lon"]))
+        for l in heard:
+            l["pn"] = pn(by_mac.get(l["mac"], set()))
+            nm, sr = own.get(l["id"], (set(), set()))
+            l["names"] = [{"name": x, "searched": x in sr and x not in nm, "pn": pn(by_name.get(x, set()))}
+                          for x in sorted(nm | sr)]
+            links = []
+            for x in sorted(sr - nm):
+                ap = {k: v for k, v in aps.get(x, {}).items() if k != l["mac"]}
+                if ap and here:
+                    near = min(ap.items(), key=lambda kv: dist_m(here[0], here[1], kv[1][0], kv[1][1]))
+                    links.append({"name": x, "count": len(ap), "mac": near[0], "vendor": self.vendor(near[0]),
+                                  "m": round(dist_m(here[0], here[1], near[1][0], near[1][1])), "drive": near[1][2]})
+            l["aps"] = links
+            l["spot"] = None
+            other = [p for p in pts.get(l["mac"], []) if p[0] != m["drive"]]
+            rnd = (l.get("addr") != "public") if l["kind"] == "BLE" else is_random(l["mac"])
+            if here and other and (not rnd or l["alerted"]):
+                d = [(dist_m(here[0], here[1], p[1], p[2]), p[0]) for p in other]
+                far, near = max(d), min(d)
+                if far[0] >= far_m:
+                    l["spot"] = {"moves": True, "m": round(far[0]), "drive": far[1]}
+                elif near[0] <= same_spot_m:
+                    l["spot"] = {"moves": False, "m": round(near[0]), "drive": near[1],
+                                 "drives": len({p[0] for p in other})}
+            v = (l.get("vendor") or "").upper()
+            l["home"] = (any(h in v for h in HOME_VENDOR) or any(h in v for h in HOME_VENDOR_VIEW)
+                         or bool(HOME_WPS.search(l["wps"] or "")) or (bool(HOME_SSID.match(l["ssid"] or "")) and any(f in (l["frames"] or "") for f in "BR"))
+                         or (l["kind"] == "BLE" and bool(HOME_BLE_NAME.match(l["name"] or ""))))
+            l["consumer"] = l["kind"] == "BLE" and (l["cid"] or "").upper() in CONSUMER_BLE_CIDS
 
     def journal(self):
         with self.db() as c:
@@ -875,7 +981,7 @@ class Store:
                       "lat": m["lat"], "lon": m["lon"], "lead": m["lead"]}
                      for m in self._marks(c) if m["lat"] is not None]
             alerts = [dict(r) for r in c.execute(
-                "SELECT drive, time, tier, mac, label, ssid, best, lat, lon, from_lat, from_lon, to_lat, to_lon "
+                "SELECT drive, time, tier, mac, label, ssid, asked, wps, best, lat, lon, from_lat, from_lon, to_lat, to_lon "
                 f"FROM alerts WHERE lat IS NOT NULL AND tier IN {BEEP_SQL}")]
         return {"marks": marks, "alerts": alerts, "fixed": [f for f in self.fixed() if f["stationary"]]}
 
