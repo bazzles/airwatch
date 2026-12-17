@@ -840,7 +840,7 @@ const SSIDTarget ssidTargets[] = {
   {"4RE-",        "WatchGuard 4RE?",   CAT_LOW_CONF,  MATCH_PREFIX},
   {"4RE_",        "WatchGuard 4RE?",   CAT_LOW_CONF,  MATCH_PREFIX},
   {"M500-",       "WatchGuard M500?",  CAT_LOW_CONF,  MATCH_PREFIX},
-  {"V300-",       "WatchGuard V300?",  CAT_LOW_CONF,  MATCH_PREFIX},   // restored (one hit so far was a Shenzhen Phaten device)
+  {"V300-",       "WatchGuard V300?",  CAT_LOW_CONF,  MATCH_PREFIX},   // restored; Shenzhen Phaten dashcams are quiet (see dashcamV300)
   {"V700-",       "WatchGuard V700?",  CAT_LOW_CONF,  MATCH_PREFIX},
   {"MP70-",       "Sierra MP70?",      CAT_LOW_CONF,  MATCH_PREFIX},
   {"MP70_",       "Sierra MP70?",      CAT_LOW_CONF,  MATCH_PREFIX},
@@ -4284,6 +4284,20 @@ static bool isProbeHighSsid(const HeaderEvent& event, const SSIDTarget* t) {
   return false;
 }
 
+// "V300-" from a Shenzhen Phaten address is a consumer dashcam, not a
+// WatchGuard V300: three of them so far (8C:BD:37 parked near where drives
+// start; 04:4A:69 twice, passing at 51 and 74 mph), none at a police mark.
+// Quiet (silent, still logged and journaled); V300- from anyone else alerts.
+static const uint32_t V300_DASHCAM_OUIS[] = { 0x8CBD37, 0x044A69 };
+
+static bool dashcamV300(const uint8_t mac[6], const SSIDTarget* t) {
+  if (!t || strcmp(t->pattern, "V300-") != 0) return false;
+  const uint32_t oui = (static_cast<uint32_t>(mac[0]) << 16) | (static_cast<uint32_t>(mac[1]) << 8) | mac[2];
+  for (uint32_t o : V300_DASHCAM_OUIS)
+    if (o == oui) return true;
+  return false;
+}
+
 static void evaluateAddressEvidence(const HeaderEvent& event,
                                     const SSIDTarget* ssidMatch, size_t matchedSsidIdx,
                                     bool isIgnoredSsid, bool isQuietSsid,
@@ -4375,7 +4389,8 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
     s.channel = event.channel;
     s.ssidSeen = (event.frameType == WIFI_PKT_MGMT &&
                   (event.subtype == 0x08 || event.subtype == 0x05));
-    s.quiet    = (isQuietSsid && s.ssidSeen) || isQuietMac(event.addr2);
+    s.quiet    = (isQuietSsid && s.ssidSeen) || isQuietMac(event.addr2) ||
+                 dashcamV300(event.addr2, ssidMatch);
     s.ssid     = s.ssidSeen ? ssidText : nullptr;   // its own name, not one it is asking for
     s.asked    = (event.frameType == WIFI_PKT_MGMT && event.subtype == 0x04 && ssidText && ssidText[0])
                      ? ssidText : nullptr;

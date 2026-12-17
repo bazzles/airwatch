@@ -544,7 +544,8 @@ class Store:
                mark was, and a strong router carries over half a mile);
         aps = access points that broadcast a name it searched for;
         home = home / store gear by maker or name;
-        consumer = a phone / earbuds / speaker on Bluetooth (CONSUMER_BLE_CIDS)."""
+        consumer = a phone / earbuds / speaker on Bluetooth (CONSUMER_BLE_CIDS);
+        sibling_of = the named network of the same router, for a hidden one."""
         here = (m["lat"], m["lon"]) if m["lat"] is not None else None
         logs_joins = "phone_shed=" in (m["header"] or "")
         marks = {r["id"]: r for r in self._marks(c)}
@@ -623,6 +624,17 @@ class Store:
                          or bool(HOME_WPS.search(l["wps"] or "")) or (bool(HOME_SSID.match(l["ssid"] or "")) and any(f in (l["frames"] or "") for f in "BR"))
                          or (l["kind"] == "BLE" and bool(HOME_BLE_NAME.match(l["name"] or ""))))
             l["consumer"] = l["kind"] == "BLE" and (l["cid"] or "").upper() in CONSUMER_BLE_CIDS
+        # A hidden extra network of a router whose named network is also in this
+        # mark (Xfinity, Deco, Verizon ... second networks): a private address on
+        # the same channel that is a sibling radio of it. The named network stays
+        # listed, so the router itself never drops out of view.
+        named = [l for l in heard if l["kind"] == "WIFI" and l["ssid"] and any(f in (l["frames"] or "") for f in "BR")]
+        for l in heard:
+            l["sibling_of"] = None
+            if l["kind"] == "WIFI" and not l["ssid"] and is_random(l["mac"]) and "B" in (l["frames"] or ""):
+                p = next((a for a in named if a["ch"] == l["ch"] and mac_siblings(a["mac"], l["mac"])), None)
+                if p:
+                    l["sibling_of"] = {"mac": p["mac"], "ssid": p["ssid"]}
 
     def journal(self):
         with self.db() as c:

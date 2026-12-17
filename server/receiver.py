@@ -447,8 +447,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not QUIET_ENTRY.match(f"{mac}@{lat:.5f},{lon:.5f}") or not (-90 <= lat <= 90 and -180 <= lon <= 180):
                     return self.reply(400, "bad entry")
                 fx = [f for f in STORE.fixed() if f["mac"] == mac or siblings(f["mac"], mac)]
-                if any(f.get("at_police") or f.get("near_police_m") is not None for f in fx):
-                    return self.reply(400, "heard at or near a place you marked police: not quieted")
+                near_police = any(f.get("at_police") or f.get("near_police_m") is not None for f in fx)
+                if near_police and not req.get("force"):   # force: you confirmed it twice on the review page
+                    return self.reply(409, "heard at or near a place you marked police: not quieted")
+                if near_police:
+                    log(f"quiet list: {mac} added near a police mark (confirmed on the review page)")
                 entries = [e for e in entries if e["mac"] != mac]
                 if len(entries) >= 64:
                     return self.reply(400, "the list is full (64)")

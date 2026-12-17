@@ -187,7 +187,17 @@ function journalRow(a,i){return `<tr class="click" data-i="${i}"><td data-v="${e
   <td>${a.best??""}</td><td>${spark(a.tl)||'<span class="msg">—</span>'}</td><td data-v="${a.dur??""}">${a.dur!=null?a.dur+" s":""}</td><td>${a.mph!=null?Math.round(a.mph)+" mph":""}</td><td data-v="${a.moved??""}">${a.moved!=null?dist(a.moved):""}</td><td>${mapLink(a.lat,a.lon)}</td></tr>`}
 function alertDetail(a){return `${a.tl?spark(a.tl,620,150,true)+`<p class="msg">Strongest signal in each second from ${clock(a.time)}. A single rise and fall = something you drove past;
    a long flat line = something moving with you; a short sharp spike = something passing the other way.</p>`:'<p class="msg">No signal timeline (logged before the board recorded them).</p>'}
-   ${a.from_lat!=null?`<p class="msg">First heard ${mapLink(a.from_lat,a.from_lon)}, strongest ${mapLink(a.lat,a.lon)}, last heard ${mapLink(a.to_lat,a.to_lon)}.</p>`:""}`}
+   ${a.from_lat!=null?`<p class="msg">First heard ${mapLink(a.from_lat,a.from_lon)}, strongest ${mapLink(a.lat,a.lon)}, last heard ${mapLink(a.to_lat,a.to_lon)}.</p>`:""}
+   ${a.lat!=null&&a.tier!=="HIGH"?`<p><button class="b" data-qhere="${esc(JSON.stringify({mac:a.mac,lat:a.lat,lon:a.lon,note:a.ssid||a.label||""}))}">quiet it here</button>
+    <span class="msg">Silent (still logged) only within 1,000 ft of where it was strongest, from the board's next sync. Anywhere else it alerts as usual. Undo on the Routers tab.</span></p>`:""}`}
+document.addEventListener("click",async ev=>{const b=ev.target.closest("[data-qhere]");if(!b)return;ev.stopPropagation();const a=JSON.parse(b.dataset.qhere);
+  if(!confirm(`Quiet ${a.mac}${a.note?` ("${a.note}")`:""} within 1,000 ft of ${a.lat.toFixed(5)}, ${a.lon.toFixed(5)}?`))return;b.disabled=true;
+  try{try{await post("api/quiet",{add:a})}
+   catch(err){if(!/police/.test(err.message))throw err;
+    if(!confirm("It was heard at or near a place you marked police. Quiet it here anyway?")){b.disabled=false;return}
+    await post("api/quiet",{add:a,force:true})}
+   b.textContent="quieted (from the next sync)";delete loaded.fixed;delete loaded.home}
+  catch(err){b.disabled=false;alert("Not quieted: "+err.message)}},true);
 const JHEAD=`<th class="s">Started</th><th class="s">Ended</th><th class="s">What</th><th class="s">Best signal</th><th>Signal over time</th><th class="s">Lasted</th><th class="s">Speed</th><th class="s" title="How far you drove while hearing it: a roadside router is a few hundred feet">Moved</th><th></th>`;
 function toggleAlert(tbody,alerts){tbody.onclick=e=>{const tr=e.target.closest("tr.click");if(!tr||e.target.tagName==="A")return;const nx=tr.nextElementSibling;
   if(nx&&nx.classList.contains("detail")){nx.remove();return}const d=document.createElement("tr");d.className="detail";
@@ -584,12 +594,13 @@ function msDevices(hd){
 // another drive, and things last heard well before the button was pressed.
 const NEAR_S=15;
 const worth=l=>l.alerted||/Windows (laptop|tablet)/.test(l.vendor||"")||POLICE_HINT.test(l.vendor||"")||
-  !(l.home||l.consumer||(l.spot&&!l.spot.moves)||(l.ago_ms!=null&&l.ago_ms>NEAR_S*1000));
+  !(l.home||l.consumer||l.sibling_of||(l.spot&&!l.spot.moves)||(l.ago_ms!=null&&l.ago_ms>NEAR_S*1000));
 const POLICE_HINT=/AXON|TASER|WATCHGUARD|DIGITAL ALLY|MOTOROLA SOLUTIONS|GETAC|PANASONIC|CRADLEPOINT|SIERRA WIRELESS|PEPLINK|PEPWAVE|HAVIS|KUSTOM|ZEBRA/i;
 const pnCell=pn=>pn?`<td data-v="${pn[0]*100-pn[1]}"${pn[0]>=2&&!pn[1]?' class="hint"':""}>${pn[0]} / ${pn[1]}</td>`:"<td></td>";
 const spotTag=s=>!s?"":s.moves?`<div class="msg" title="Heard on drive ${s.drive}, ${dist(s.m)} from here: it moves">moves: ${dist(s.m)} away on drive ${s.drive}</div>`
   :`<div class="msg" title="Heard within 1,000 ft of here on ${s.drives} other drive(s): a house or a parked car">same spot: drive ${s.drive} (${dist(s.m)})${s.drives>1?` +${s.drives-1}`:""}</div>`;
 function nameCell(l){
+  if(l.sibling_of)return `<span class="msg" title="Same router (${esc(l.sibling_of.mac)}), same channel">hidden network of "${esc(l.sibling_of.ssid)}"</span>`;
   if(!l.names||!l.names.length)return esc(l.ssid||l.name||"");
   return l.names.map(n=>{const ap=(l.aps||[]).find(a=>a.name===n.name);
     return `<div>${n.searched?'<span class="msg">searched for</span> ':""}${esc(n.name)} <span class="msg${n.pn[0]>=2&&!n.pn[1]?" hint":""}" title="Police / nothing marks on other drives with this name">${n.pn[0]} / ${n.pn[1]}</span>
@@ -603,7 +614,7 @@ function markDetail(m){
    <td class="mono">${esc(l.mac)}</td><td>${vend(l.vendor)}</td><td>best ${l.best??l.rssi}</td><td>${spark(l.tl,260,70,true)}</td><td>${mapLink(l.at_lat,l.at_lon)}</td></tr>`).join("")}</table></div>`:""}
    ${msDevices(hd)}<b>Heard in the 30 s before (${hd.length})</b>
    <label class="msg" style="margin-left:8px"><input type="checkbox" class="narrow" ${store.get("narrow")==="1"?"checked":""}> only what's worth reading
-    (<span class="narrowN">${hd.filter(l=>!worth(l)).length}</span> hidden: home gear, phones / earbuds / speakers on Bluetooth, the same spot on another drive, last heard over ${NEAR_S} s before)</label>
+    (<span class="narrowN">${hd.filter(l=>!worth(l)).length}</span> hidden: home gear, phones / earbuds / speakers on Bluetooth, hidden extra networks of a router listed here, the same spot on another drive, last heard over ${NEAR_S} s before)</label>
    ${help(`Click a column to sort. <b>Police / nothing</b>: how many police and "nothing" marks on <i>other drives</i> it was heard at
     (the address, then under the name: anyone using that network name). 3 / 0 is a lead; 15 / 9 is just common.
     <b>same spot</b>: heard within 1,000 ft of here on another drive (a house or a parked car). <b>moves</b>: heard a mile or more from here
