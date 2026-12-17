@@ -150,6 +150,35 @@ def ble_maker_data(adv_hex):
     return out
 
 
+# Microsoft "Connected Devices" (CDP) beacons, company ID 0x0006. The maker
+# data is: scenario type (0x01 = CDP), then version (top 3 bits) and device
+# type (low 5 bits). Windows takes the type from the computer's chassis field,
+# so a docked or rugged laptop can still say Desktop. The address rotates, so
+# it can never be matched to a Wi-Fi address: a hint only, never an alert.
+MS_DEVICE_TYPES = {1: "Xbox One", 6: "iPhone", 7: "iPad", 8: "Android", 9: "Windows desktop",
+                   11: "Windows phone", 12: "Linux", 13: "Windows IoT", 14: "Surface Hub",
+                   15: "Windows laptop", 16: "Windows tablet"}
+
+
+def ble_ms_device(adv_hex):
+    """What kind of device a Microsoft CDP beacon says it is ("Windows laptop"), or ""."""
+    try:
+        b = bytes.fromhex(adv_hex or "")
+    except ValueError:
+        return ""
+    i = 0
+    while i + 1 < len(b):
+        n = b[i]
+        if n == 0 or i + 1 + n > len(b):
+            break
+        t, d = b[i + 1], b[i + 2:i + 1 + n]
+        if t == 0xFF and len(d) >= 4 and d[0] == 0x06 and d[1] == 0x00 and d[2] == 0x01:
+            typ = d[3] & 0x1F
+            return MS_DEVICE_TYPES.get(typ, f"Microsoft device type {typ}")
+        i += 1 + n
+    return ""
+
+
 def ble_services(adv_hex):
     """16-bit service IDs in a raw advert: UUID lists, service data, and their
     32/128-bit forms when they sit on the Bluetooth base UUID."""
@@ -364,12 +393,15 @@ class Store:
     def _kind(self, saw, typ):
         return KINDS.get((saw, typ), "unknown")
 
-    def vendor(self, mac, cid=None):
+    def vendor(self, mac, cid=None, adv=None):
         v = self.vendors.for_mac(mac)
         if cid:
             name = self.vendors.for_cid(cid)
             if name:
                 v = (v + " · " if v and v != "(random)" else "") + name
+        kind = ble_ms_device(adv) if cid and cid.upper() == "0006" else ""
+        if kind:
+            v = (v + " · " if v and v != "(random)" else "") + kind
         return v
 
     def _marks(self, c, samples=False):
@@ -473,7 +505,8 @@ class Store:
             for l in c.execute("SELECT * FROM lines WHERE mark_id=? ORDER BY kind IN ('ALERT','EARLIER') DESC, "
                                "COALESCE(best, rssi) DESC", (mark_id,)):
                 l = _decode(dict(l))
-                l["vendor"] = self.vendor(l["mac"], l["cid"])
+                l["vendor"] = self.vendor(l["mac"], l["cid"], l["adv"])
+                l["ms_device"] = ble_ms_device(l["adv"]) if (l["cid"] or "").upper() == "0006" else ""
                 l["elsewhere"] = seen_elsewhere.get(l["mac"], 0)
                 # clock times from the mark's GPS time: first heard / last heard
                 l["first_at"] = iso_minus(m["time"], l["first_ms"])
@@ -761,7 +794,7 @@ class Store:
                 cand = []
                 for l in c.execute("SELECT * FROM lines WHERE mark_id=? AND kind IN ('WIFI','BLE')", (m["id"],)):
                     n, nothing = counts.get(l["mac"], (1, 0))
-                    vendor = self.vendor(l["mac"], l["cid"])
+                    vendor = self.vendor(l["mac"], l["cid"], l["adv"])
                     hint = any(h in vendor.upper() for h in POLICE_HINTS) or l["alerted"] in ALERT_TIERS
                     home = bool(HOME_SSID.match(l["ssid"] or "")) or any(h in vendor.upper() for h in HOME_VENDOR)
                     # rare = heard in few other marks; strong = close to you; home gear ranks down;
@@ -919,6 +952,8 @@ class Store:
                         keys.append(("Bluetooth company", l["cid"].upper()))
                     keys += [("Bluetooth service", f"{u:04X}") for u in ble_services(l["adv"])]
                     keys += [("Bluetooth maker data", x) for x in ble_maker_data(l["adv"])]
+                    if (l["cid"] or "").upper() == "0006" and ble_ms_device(l["adv"]):
+                        keys.append(("Microsoft device", ble_ms_device(l["adv"])))
                 v = self.vendors.for_mac(l["mac"])
                 if v and v != "(random)":
                     keys.append(("Vendor", v))
@@ -986,6 +1021,8 @@ class Store:
             return f'{{0x{val}, "<label>", CAT_LOW_CONF}},   // bleServiceTargets'
         if typ == "Bluetooth name":
             return f'{{"{q(val)}", "<label>", CAT_LOW_CONF}},   // bleNameTargets'
+        if typ == "Microsoft device":
+            return "(review hint only: the address changes, so the board cannot alert on it)"
         if typ == "Vendor":
             pre = sorted({m.replace(":", "")[:6] for m in macs if not is_random(m)})
             return " ".join(f'{{0x{p}ULL, 24, "<label>", CAT_LOW_CONF}},' for p in pre[:3]) + "   // prefixTargets"
@@ -1012,8 +1049,8 @@ class Store:
                 if bad_ie_trailer(m["header"]):
                     out.append("# NOTE: hidden= and fp= on this mark are unreliable (firmware bug: the frame checksum was "
                                "read as an empty network name; fixed in builds that write build= in the header)")
-                for l in c.execute("SELECT raw, mac, cid FROM lines WHERE mark_id=? ORDER BY id", (m["id"],)):
-                    v = self.vendor(l["mac"], l["cid"])
+                for l in c.execute("SELECT raw, mac, cid, adv FROM lines WHERE mark_id=? ORDER BY id", (m["id"],)):
+                    v = self.vendor(l["mac"], l["cid"], l["adv"])
                     out.append(l["raw"] + (f"   # vendor: {v}" if v and v != "(random)" else ""))
                 for n in c.execute("SELECT raw FROM notes WHERE drive=? AND mark=?", (m["drive"], m["mark"])):
                     out.append(n["raw"])

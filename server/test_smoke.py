@@ -21,6 +21,13 @@ WIFI 00:30:44:12:34:57 frames=BR ch=6 rssi=-60 secs=5 ago=500ms first=9000ms ssi
 ALERTS = """A drive=7 up=467 time=2026-11-25T18:29:02Z tier=LOW src=WIFI mac=00:30:44:12:34:56 best=-48 ch=6 dur=32 seen=44 label="Cradlepoint GW" ssid="GRTC-MT Wifi" at=40.64222,-75.49419 mph=8 tl=-70,-60 from=40.642,-75.495 to=40.6423,-75.4941 moved=640 cluster=yes why=[PRF_LO|]
 """
 
+# Microsoft CDP beacons: scenario 0x01, then device type in the low 5 bits (drive 220)
+from store import ble_ms_device
+assert ble_ms_device("1EFF0600010F2022B68D78AA44E23CF440F77F572703BA44E6A1771F5945DC") == "Windows laptop"
+assert ble_ms_device("1EFF060001092022CA6284D71E7551406B19969E92FE0902AD6FC005F5C341") == "Windows desktop"
+assert ble_ms_device("02010603FF060003") == ""            # not a CDP beacon (Swift Pair scenario)
+assert ble_ms_device("0201060303FDFE07FF4C0012020003") == "" and ble_ms_device("zz") == ""
+
 marks, notes = logparse.parse_marks(MARKS)
 assert len(marks) == 1 and len(marks[0]["lines"]) == 4 and notes[0]["text"] == "patrol truck"
 assert marks[0]["lines"][1]["probes"] == ["GRTC-Radio", "govt"]

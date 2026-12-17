@@ -117,7 +117,8 @@ const mapLink=(la,lo)=>la!=null?`<a target="_blank" rel="noopener" href="https:/
 const vend=v=>{if(!v)return"";const short=String(v).split(" · ").map(p=>p
   .replace(/,?\s*\b(Inc|LLC|Ltd|Limited|Corporation|Corp|Co|GmbH|AG|S\.?A|Incorporated|Company)\b\.?/gi,"")
   .replace(/\s*,\s*$/,"").replace(/\s{2,}/g," ").trim().replace(/^CradlePoint$/i,"Cradlepoint")).join(" · ");
- return `<span title="${esc(v)}">${esc(short)}</span>`};
+ // Windows laptops / tablets (from Microsoft Bluetooth beacons) stand out: a hint, never an alert
+ return `<span title="${esc(v)}">${esc(short).replace(/Windows (laptop|tablet)/,'<span class="tag" style="background:var(--echo)" title="Microsoft Bluetooth beacon says this is a Windows $1. Its address changes, so it cannot be matched to a Wi-Fi device.">Windows $1</span>')}</span>`};
 // Long explanations: one tap away instead of always on screen.
 const help=html=>`<details class="help"><summary>What is this?</summary><div class="msg">${html}</div></details>`;
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
@@ -567,12 +568,20 @@ document.addEventListener("click",async ev=>{const b=ev.target.closest("[data-fi
   try{await post("api/note",{drive:+box.dataset.drive,mark:+box.dataset.mark,saw,text});for(const k in loaded)delete loaded[k];DRV=null;
    b.textContent="saved";setTimeout(route,400)}
   catch(err){b.disabled=false;alert("Not saved: "+err.message)}});
+// Microsoft Bluetooth beacons say what kind of Windows device sent them.
+// Docked or rugged laptops can still say "desktop", so all kinds are counted.
+function msDevices(hd){
+  const n={};for(const l of hd)if(l.ms_device)n[l.ms_device]=(n[l.ms_device]||0)+1;
+  const k=Object.keys(n);if(!k.length)return"";
+  const order=["Windows laptop","Windows tablet"];k.sort((a,b)=>(order.indexOf(b)-order.indexOf(a))||n[b]-n[a]);
+  return `<div class="msg" style="margin:4px 0">Microsoft Bluetooth: ${k.map(x=>`${n[x]} ${esc(x)}`).join(", ")}
+   <span title="Addresses change every few minutes, so these cannot be matched to Wi-Fi devices. A hint, never an alert.">ⓘ</span></div>`}
 function markDetail(m){
   const al=m.lines.filter(l=>l.kind==="ALERT"||l.kind==="EARLIER"),hd=m.lines.filter(l=>l.kind==="WIFI"||l.kind==="BLE");
   const rel=(at,ms)=>at?`<td data-v="${esc(at)}">${clock(at)}</td>`:`<td data-v="${-(ms??0)}">${ms!=null?Math.round(ms/1000)+" s before":""}</td>`;
   return `${markFix(m)}${al.length?`<b>Alerting</b><div class="scroll"><table>${al.map(l=>`<tr><td>${esc(l.kind)}</td><td>${tier(l.tier)} ${esc(l.label||"")} ${l.ssid?`"${esc(l.ssid)}"`:""}</td>
    <td class="mono">${esc(l.mac)}</td><td>${vend(l.vendor)}</td><td>best ${l.best??l.rssi}</td><td>${spark(l.tl,260,70,true)}</td><td>${mapLink(l.at_lat,l.at_lon)}</td></tr>`).join("")}</table></div>`:""}
-   <b>Heard in the 30 s before (${hd.length})</b> <span class="msg">Click a column to sort. "Elsewhere" = how many other marks it was heard in.</span>
+   ${msDevices(hd)}<b>Heard in the 30 s before (${hd.length})</b> <span class="msg">Click a column to sort. "Elsewhere" = how many other marks it was heard in.</span>
    <div class="scroll"><table><thead><tr><th class="s">Radio</th><th class="s">Address</th><th class="s">Vendor</th><th class="s">Name</th><th class="s">Signal</th>
    <th class="s">First heard</th><th class="s">Last heard</th><th class="s">Seconds heard</th><th class="s">Elsewhere</th><th class="s">Talking to</th></tr></thead><tbody>
    ${hd.map(l=>`<tr><td>${esc(l.kind)}</td><td class="mono">${esc(l.mac)}${l.alerted?` <span class="t-LOW">${esc(l.alerted)}</span>`:""}</td><td>${vend(l.vendor)}</td>
