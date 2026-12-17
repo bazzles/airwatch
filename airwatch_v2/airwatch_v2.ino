@@ -809,8 +809,10 @@ const SSIDTarget ssidTargets[] = {
   // "PD-R1900" on a Cradlepoint at a confirmed police sighting (drive 191,
   // Dec 2026). POLICE, prefix only; drop to MAYBE if it ever gets noisy.
   {"PD-",         "Police Dept",       CAT_HIGH_CONF, MATCH_PREFIX},
-  // Two different Intel laptops probing for "govt" at police sightings with
-  // no alert (drives 129, 173). Whole word; MAYBE: county / city laptops too.
+  // Intel laptops probing for "govt" at three police sightings and nowhere
+  // else (drives 129, 173, 220). Whole word. MAYBE here, which is what an
+  // access point broadcasting "govt" gets (Meraki building Wi-Fi does);
+  // a client asking for it is POLICE - see PROBE_HIGH_SSIDS.
   {"GOVT",        "Govt laptop",       CAT_LOW_CONF,  MATCH_WORD},
   // A Motorola Solutions radio probing for it, and an access point naming it,
   // at a Virginia State Police office (drives 91, 168).
@@ -4254,6 +4256,19 @@ static void reportEcho(const uint8_t mac[6], const MacPrefixTarget* prefixMatch,
   noteSighting(s, now);
 }
 
+// Names that are POLICE when a client asks for them in a probe request,
+// and stay at their table category when an access point broadcasts them.
+// "GOVT": three laptops probing for it, three police sightings, never a
+// NOTHING mark (Dec 2026); the access points named "govt" are buildings.
+static const char* const PROBE_HIGH_SSIDS[] = { "GOVT" };
+
+static bool isProbeHighSsid(const HeaderEvent& event, const SSIDTarget* t) {
+  if (!t || event.frameType != WIFI_PKT_MGMT || event.subtype != 0x04) return false;
+  for (const char* p : PROBE_HIGH_SSIDS)
+    if (strcmp(t->pattern, p) == 0) return true;
+  return false;
+}
+
 static void evaluateAddressEvidence(const HeaderEvent& event,
                                     const SSIDTarget* ssidMatch, size_t matchedSsidIdx,
                                     bool isIgnoredSsid, bool isQuietSsid,
@@ -4276,6 +4291,9 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
   const MacPrefixTarget* prefixMatch4 = event.hasAddr4
       ? matchEligiblePrefixMac(event.addr4, &matchedPrefixIdx4)
       : nullptr;
+
+  const bool ssidHigh = ssidMatch &&
+      (ssidMatch->category == CAT_HIGH_CONF || isProbeHighSsid(event, ssidMatch));
 
   // If this is a beacon or probe response for an ignored SSID (e.g. "HenricoFire"),
   // suppress the AP's MAC so its generic router OUI (Cradlepoint/Sierra/Peplink)
@@ -4307,7 +4325,7 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
         (prefixMatch1 && prefixMatch1->category == CAT_HIGH_CONF) ||
         (prefixMatch3 && prefixMatch3->category == CAT_HIGH_CONF) ||
         (prefixMatch4 && prefixMatch4->category == CAT_HIGH_CONF) ||
-        (ssidMatch    && ssidMatch->category    == CAT_HIGH_CONF) ||
+        ssidHigh ||
         (wpsMatch     && wpsMatch->category     == CAT_HIGH_CONF);
     if (!anyHigh) {
       // Rides on a silenced router: not its own fleet name, so no FLEET_SSID.
@@ -4365,7 +4383,7 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
       considerLabel(s, DRONE_LABEL, LABEL_RANK_ECHO);
     }
     if (ssidMatch) {
-      if (ssidMatch->category == CAT_HIGH_CONF) {
+      if (ssidHigh) {
         high = true;
         s.reasons |= REASON_SSID_HIGH;
         considerLabel(s, ssidMatch->label, LABEL_RANK_HIGH_SSID);
