@@ -894,6 +894,31 @@ class Store:
                     other.add(o["summary"]["equipment"])
             sm["with"] = sorted(other)
 
+    def device(self, mac):
+        """Everything about one address: its alerts (with summaries), every mark /
+        sample it was heard in, and whether it looks fixed or moving."""
+        mac = (mac or "").upper()
+        with self.db() as c:
+            alerts = [_decode(dict(r)) for r in c.execute("SELECT * FROM alerts WHERE mac=? ORDER BY time", (mac,))]
+            saw = self._saw(c)
+            heard = []
+            for r in c.execute("SELECT l.*, m.drive AS m_drive, m.mark AS m_mark, m.saw AS m_saw, m.type AS m_type, "
+                               "m.time AS m_time, m.lat AS m_lat, m.lon AS m_lon, m.mph AS m_mph FROM lines l "
+                               "JOIN marks m ON m.id = l.mark_id WHERE l.mac=? ORDER BY m.time", (mac,)):
+                r = _decode(dict(r))
+                r.pop("raw", None)
+                r["m_saw"] = saw.get((r["m_drive"], r["m_mark"]), r["m_saw"])
+                heard.append(r)
+        for a in alerts:
+            a.pop("raw", None)
+            a["vendor"] = self.vendor(mac)
+        if alerts:
+            self._summarise(alerts)
+        fixed = next((f for f in self.fixed() if f["mac"] == mac), None)
+        moving = next((m for m in self.moves(min_places=2) if m["mac"] == mac), None)
+        return {"mac": mac, "vendor": self.vendor(mac), "alerts": alerts, "heard_in": heard,
+                "fixed": fixed, "moves": moving}
+
     def repeat(self):
         with self.db() as c:
             saw = self._saw(c)

@@ -41,6 +41,7 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
 - [BLE 5](#ble-5)
 - [Automatic firmware updates](#automatic-firmware-updates)
 - [Logs](#logs)
+- [Ask Claude about your data (MCP)](#ask-claude-about-your-data-mcp)
 - [Serial commands](#serial-commands)
 - [The case](#the-case)
 - [Tuning the signatures](#tuning-the-signatures)
@@ -469,6 +470,51 @@ How to read a mark:
   last heard. The review page charts these: a single rise and fall is something
   you drove past, a long flat line is something moving with you.
 
+## Ask Claude about your data (MCP)
+
+`mcp/airwatch_mcp.py` lets Claude read your review server directly - drives,
+marks, the alert journal, capture health, channels, the home Wi-Fi log,
+routers and LE sites, the scorecard and the signature finder - instead of you
+pasting exports and screenshots. It runs on **your** computer, on the same
+network as the receiver, and reaches it over your LAN; nothing on the receiver
+is opened to the internet. It only reads: correcting marks and quieting stay on
+the review page. Standard-library Python 3.8+, nothing to install.
+
+Tools: `overview` (start here), `list_drives`, `get_drive`, `get_mark` (what's
+worth reading by default, or everything), `search_alerts`, `get_device` (one
+address across every drive), `scorecard`, `signature_finder`,
+`police_sightings`, `routers_and_sites`, `moving_devices`, `board_health`,
+`home_wifi_log`, `export_drives`.
+
+**Claude Desktop** - Settings > Developer > Edit Config, then add (use your
+receiver's address and the path where you cloned this repository; on Windows
+the command is usually `python`):
+
+```json
+{
+  "mcpServers": {
+    "airwatch": {
+      "command": "python3",
+      "args": ["/path/to/airwatch/mcp/airwatch_mcp.py"],
+      "env": { "AIRWATCH_URL": "http://192.168.1.50:8077" }
+    }
+  }
+}
+```
+
+**Claude Code** (on a computer on your network):
+
+```bash
+claude mcp add airwatch -e AIRWATCH_URL=http://192.168.1.50:8077 -- python3 /path/to/airwatch/mcp/airwatch_mcp.py
+```
+
+Settings: `AIRWATCH_UI_PASSWORD` if the review page has one;
+`AIRWATCH_HIDE_NEAR="lat,lon,feet"` replaces every position within that
+distance (default 1,500 ft) with "near-home" before Claude sees it - set it to
+your home if you'd rather not share it; `AIRWATCH_MAX_CHARS` caps each answer
+(default 60,000 characters). Whatever a tool returns is sent to Claude, just
+like an export you paste.
+
 ## Serial commands
 
 Use 115200 baud and type the command, then press Enter. The web Console tab
@@ -641,6 +687,7 @@ case/
   airwatch_lid.stl      ready to print: lid (outside face down)
 docs/images/            photos of the finished build
 server/                 log receiver + review page (Docker or plain Python, SQLite index)
+mcp/airwatch_mcp.py     MCP server: lets Claude read the review server over your LAN
 server/builder/         firmware builder for automatic updates (Docker)
 ```
 

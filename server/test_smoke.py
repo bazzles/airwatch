@@ -355,5 +355,30 @@ with tempfile.TemporaryDirectory() as d:
     assert site["strength"] == "agency network" and site["where"] == "fixed spot" and site["vehicle"] == "fixed infrastructure", site
     assert router["where"] == "fixed spot" and "Cellular router" not in J[(68, "0A")]["with"], J[(68, "0A")]
     assert "Agency network" not in J[(68, "0A")]["with"]
+    # the MCP server (mcp/airwatch_mcp.py) answers Claude from this review server
+    _mcp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mcp", "airwatch_mcp.py")
+    if os.path.exists(_mcp):
+        import subprocess, sys as _sys, threading as _th, receiver as _rcv
+        _rcv.STORE = s
+        _srv = _rcv.ThreadingHTTPServer(("127.0.0.1", 0), _rcv.Handler)
+        _th.Thread(target=_srv.serve_forever, daemon=True).start()
+        _p = subprocess.Popen([_sys.executable, _mcp], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                              env=dict(os.environ, AIRWATCH_URL=f"http://127.0.0.1:{_srv.server_port}",
+                                       AIRWATCH_HIDE_NEAR="40.40000,-75.40000,1000"))
+        def _rpc(i, method, params=None):
+            _p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params or {}}) + "\n")
+            _p.stdin.flush()
+            return json.loads(_p.stdout.readline())
+        assert _rpc(1, "initialize", {"protocolVersion": "2025-06-18"})["result"]["protocolVersion"] == "2025-06-18"
+        _names = {t["name"] for t in _rpc(2, "tools/list")["result"]["tools"]}
+        assert {"overview", "get_drive", "get_mark", "get_device", "export_drives"} <= _names
+        _d = _rpc(3, "tools/call", {"name": "get_device", "arguments": {"mac": "00:25:DF:00:00:01"}})["result"]
+        assert not _d["isError"] and "police equipment ID" in _d["content"][0]["text"]
+        _site = _rpc(4, "tools/call", {"name": "get_device", "arguments": {"mac": "24:62:CE:00:00:08"}})["result"]
+        assert "near-home" in _site["content"][0]["text"] and "40.40000" not in _site["content"][0]["text"]
+        assert _rpc(5, "tools/call", {"name": "nope"})["error"]["code"] == -32602
+        _p.stdin.close()
+        _p.wait(timeout=10)
+        _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
 print("smoke test ok")

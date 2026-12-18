@@ -9,6 +9,7 @@ on:
     paths:
       - "server/**"
       - "!server/builder/**"
+      - "mcp/**"
       - ".github/workflows/receiver-image.yml"
   workflow_dispatch:
 
@@ -27,7 +28,7 @@ jobs:
       - name: Compile and smoke-test the receiver
         working-directory: server
         run: |
-          python -m py_compile *.py
+          python -m py_compile *.py ../mcp/airwatch_mcp.py
           python test_smoke.py
 
   build:

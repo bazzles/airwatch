@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""AirWatch MCP server: lets Claude (Claude Desktop, Claude Code ...) read your
+review server directly instead of you pasting exports and screenshots.
+
+Runs on YOUR computer, on the same network as the receiver, and talks to it over
+your LAN. Read-only: it can't correct marks, quiet anything or change the board.
+Standard library only (Python 3.8+), speaks MCP over stdin / stdout.
+
+Settings (environment variables):
+  AIRWATCH_URL          the review page, e.g. http://192.168.1.50:8077 (required)
+  AIRWATCH_UI_PASSWORD  the review page password, if you set one
+  AIRWATCH_HIDE_NEAR    optional "lat,lon" or "lat,lon,feet" (default 1500 ft): any
+                        position within that distance is replaced with "near-home"
+                        before Claude sees it
+  AIRWATCH_MAX_CHARS    longest answer per tool call (default 60000)
+
+Everything a tool returns is sent to Claude, the same as an export you paste.
+"""
+import base64
+import json
+import math
+import os
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+URL = os.environ.get("AIRWATCH_URL", "").rstrip("/")
+PASSWORD = os.environ.get("AIRWATCH_UI_PASSWORD", "")
+MAX_CHARS = int(os.environ.get("AIRWATCH_MAX_CHARS", "60000") or 60000)
+VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+
+
+def _hide_spec():
+    raw = os.environ.get("AIRWATCH_HIDE_NEAR", "").strip()
+    if not raw:
+        return None
+    parts = [float(x) for x in raw.replace(" ", "").split(",")]
+    return parts[0], parts[1], (parts[2] if len(parts) > 2 else 1500.0) / 3.28084
+
+
+HIDE = _hide_spec()
+
+
+def _near(lat, lon):
+    if not HIDE or lat is None or lon is None:
+        return False
+    try:
+        lat, lon = float(lat), float(lon)
+    except (TypeError, ValueError):
+        return False
+    p1, p2 = math.radians(HIDE[0]), math.radians(lat)
+    dp, dl = p2 - p1, math.radians(lon - HIDE[1])
+    h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * 6371000 * math.asin(math.sqrt(min(1.0, h))) <= HIDE[2]
+
+
+_PAIR = re.compile(r"(-?\d{1,2}\.\d{3,}),\s*(-?\d{1,3}\.\d{3,})")
+_LATLON = re.compile(r"lat=(-?\d{1,2}\.\d+) lon=(-?\d{1,3}\.\d+)")
+
+
+def scrub(x):
+    """Replace positions near AIRWATCH_HIDE_NEAR, in data and in raw log text."""
+    if not HIDE:
+        return x
+    if isinstance(x, dict):
+        out = {k: scrub(v) for k, v in x.items()}
+        for k in list(out):
+            if k.endswith("lat"):
+                lk = k[:-3] + "lon"
+                if lk in out and _near(out[k], out[lk]):
+                    out[k] = out[lk] = None
+                    out[k[:-3] + "position"] = "near-home"
+        return out
+    if isinstance(x, list):
+        return [scrub(v) for v in x]
+    if isinstance(x, str):
+        x = _PAIR.sub(lambda m: "near-home" if _near(m.group(1), m.group(2)) else m.group(0), x)
+        return _LATLON.sub(lambda m: "lat=near-home lon=near-home" if _near(m.group(1), m.group(2)) else m.group(0), x)
+    return x
+
+
+def get(path, raw=False, **query):
+    if not URL:
+        raise RuntimeError("AIRWATCH_URL is not set (the review page address, e.g. http://192.168.1.50:8077)")
+    q = urllib.parse.urlencode({k: v for k, v in query.items() if v is not None})
+    req = urllib.request.Request(f"{URL}/{path}" + (f"?{q}" if q else ""))
+    if PASSWORD:
+        req.add_header("Authorization", "Basic " + base64.b64encode(f"claude:{PASSWORD}".encode()).decode())
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            body = r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"review server said {e.code}: {e.read().decode('utf-8', 'replace')[:300]}")
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"can't reach the review server at {URL}: {e.reason}")
+    return body if raw else json.loads(body)
+
+
+# ---------------- what Claude doesn't need (keeps answers small) ----------------
+_DROP = {"raw", "adv", "header", "vie"}
+
+
+def slim(x):
+    if isinstance(x, dict):
+        return {k: slim(v) for k, v in x.items() if k not in _DROP and v not in (None, "", [], {})}
+    if isinstance(x, list):
+        return [slim(v) for v in x]
+    return x
+
+
+POLICE_HINT = re.compile(r"AXON|TASER|WATCHGUARD|DIGITAL ALLY|MOTOROLA SOLUTIONS|GETAC|PANASONIC|CRADLEPOINT|"
+                         r"SIERRA WIRELESS|PEPLINK|PEPWAVE|HAVIS|KUSTOM|ZEBRA", re.I)
+
+
+def worth(l):
+    """The review page's "only what's worth reading" filter."""
+    v = l.get("vendor") or ""
+    if l.get("alerted") or re.search(r"Windows (laptop|tablet)", v) or POLICE_HINT.search(v):
+        return True
+    spot = l.get("spot") or {}
+    return not (l.get("home") or l.get("consumer") or l.get("sibling_of") or (spot and not spot.get("moves"))
+                or (l.get("ago_ms") is not None and l["ago_ms"] > 15000))
+
+
+# ---------------- tools ----------------
+def t_overview():
+    s, fw = get("api/summary"), get("api/firmware")
+    aq = get("api/autoquiet")
+    return {"summary": s, "firmware": fw, "capture_health_latest": get("api/drops")[:5],
+            "resets_latest": get("api/resets")[:10], "home_wifi_log_latest": get("api/homelog")[:10],
+            "auto_quiet": len(aq.get("auto", [])), "le_sites": len(aq.get("sites", [])),
+            "kept_alerting": aq.get("keep", []), "quiet_by_hand": len(get("api/quiet"))}
+
+
+def t_drives(limit=20):
+    d = get("api/drives")
+    rows = d.get("drives", d) if isinstance(d, dict) else d
+    return sorted(rows, key=lambda r: -r.get("drive", 0))[:limit]
+
+
+def t_drive(drive):
+    drive = int(drive)
+    drives = get("api/drives")
+    rows = drives.get("drives", drives) if isinstance(drives, dict) else drives
+    info = next((r for r in rows if r.get("drive") == drive), None)
+    alerts = [a for a in get("api/journal")["alerts"] if a.get("drive") == drive]
+    marks = [m for m in get("api/marks") if m.get("drive") == drive]
+    health = [r for r in get("api/drops") if r.get("drive") == drive]
+    homelog = [r for r in get("api/homelog") if f"drive={drive} " in r.get("line", "")]
+    return {"drive": info, "alerts": sorted(alerts, key=lambda a: a.get("time") or ""), "marks": marks,
+            "capture_health": health, "home_wifi_log": homelog}
+
+
+def t_mark(drive, mark, everything=False, limit=150):
+    m = next((x for x in get("api/marks") if x.get("drive") == int(drive) and x.get("mark") == int(mark)), None)
+    if not m:
+        return {"error": f"no mark {mark} on drive {drive}"}
+    full = get("api/mark", id=m["id"])
+    heard = [l for l in full["lines"] if l.get("kind") in ("WIFI", "BLE")]
+    shown = heard if everything else [l for l in heard if worth(l)]
+    full["lines"] = [l for l in full["lines"] if l.get("kind") not in ("WIFI", "BLE")] + shown[:limit]
+    full["heard_total"], full["heard_shown"] = len(heard), min(len(shown), limit)
+    full["filter"] = "everything" if everything else ("worth reading: alerts, police-type makers, Windows laptops; "
+                                                      "minus home gear, phones/earbuds/speakers, hidden networks of a "
+                                                      "router listed, same spot on another drive, last heard >15 s before")
+    return full
+
+
+def t_alerts(drive=None, label=None, tier=None, mac=None, limit=100):
+    rows = get("api/journal")["alerts"]
+    if drive is not None:
+        rows = [a for a in rows if a.get("drive") == int(drive)]
+    if label:
+        rows = [a for a in rows if label.lower() in (a.get("label") or "").lower()]
+    if tier:
+        rows = [a for a in rows if (a.get("tier") or "").upper() == tier.upper()]
+    if mac:
+        rows = [a for a in rows if (a.get("mac") or "").upper() == mac.upper()]
+    return {"count": len(rows), "alerts": rows[:limit]}
+
+
+def t_device(mac):
+    return get("api/device", mac=mac.upper())
+
+
+def t_scorecard():
+    return get("api/scorecard")
+
+
+def t_finder(limit=40, kind=None, min_places=1):
+    f = get("api/finder")
+    c = [x for x in f["candidates"] if (not kind or x["type"] == kind) and x["places"] >= min_places]
+    return {"police_sightings": f["police_snapshots"], "baseline": f["baseline_snapshots"], "candidates": c[:limit]}
+
+
+def t_police(limit=10, candidates=10):
+    p = get("api/police")
+    for s in p["sightings"]:
+        s["candidates"] = s["candidates"][:candidates]
+    p["sightings"] = p["sightings"][:limit]
+    return p
+
+
+def t_routers(limit=60):
+    aq = get("api/autoquiet")
+    return {"fixed": get("api/fixed")[:limit], "auto_quiet": aq.get("auto"), "le_sites": aq.get("sites"),
+            "kept_alerting": aq.get("keep"), "quiet_by_hand": get("api/quiet")}
+
+
+def t_moving(limit=30):
+    return get("api/moves")[:limit]
+
+
+def t_health(limit=20):
+    return {"capture_health": get("api/drops")[:limit], "channels": get("api/channels"), "resets": get("api/resets")[:limit],
+            "arrivals": get("api/arrivals")[:limit]}
+
+
+def t_homelog(limit=40):
+    return get("api/homelog")[:limit]
+
+
+def t_export(drives, max_chars=None):
+    ds = ",".join(str(int(d)) for d in drives)
+    text = get("export", raw=True, drives=ds)
+    return (text, int(max_chars)) if max_chars else text
+
+
+INT = {"type": "integer"}
+TOOLS = [
+    ("overview", t_overview, "Start here: totals, firmware (built vs on the board), latest capture health, "
+     "crashes / power dips, home Wi-Fi decisions, and how many routers / LE sites are quieting themselves.", {}),
+    ("list_drives", t_drives, "Recent drives, newest first: when, how long, POLICE / MAYBE alerts, marks.",
+     {"limit": INT}),
+    ("get_drive", t_drive, "One drive: every alert in time order (each with what / how strong / where / "
+     "vehicle-or-not summary), the owner's marks, capture health and home Wi-Fi log lines.",
+     {"drive": INT}, ["drive"]),
+    ("get_mark", t_mark, "Everything heard in the 30 s before one button press (a mark), with police / nothing "
+     "counts on other drives, same-spot / moves tags and searched-name links. By default only what's worth "
+     "reading; everything=true for all of it.",
+     {"drive": INT, "mark": INT, "everything": {"type": "boolean"}, "limit": INT}, ["drive", "mark"]),
+    ("search_alerts", t_alerts, "The alert journal, filtered by drive, label text, tier (HIGH / LOW / ECHO / "
+     "QUIET / IGNORED_FLEET) or address.",
+     {"drive": INT, "label": {"type": "string"}, "tier": {"type": "string"}, "mac": {"type": "string"},
+      "limit": INT}),
+    ("get_device", t_device, "Everything about one address (AA:BB:CC:DD:EE:FF): its alerts, every mark it was "
+     "heard in, and whether it looks fixed or moving.", {"mac": {"type": "string"}}, ["mac"]),
+    ("scorecard", t_scorecard, "Every signature that alerted, split by what it rested on, with confirmed / "
+     "false-alarm encounters and hit rate.", {}),
+    ("signature_finder", t_finder, "Details heard at police sightings far more than elsewhere: candidate new "
+     "signatures, with a suggested firmware line.",
+     {"limit": INT, "kind": {"type": "string"}, "min_places": INT}),
+    ("police_sightings", t_police, "Each time the owner saw police (presses within 2 min are one), with what "
+     "was heard there ranked by how interesting it is.", {"limit": INT, "candidates": INT}),
+    ("routers_and_sites", t_routers, "Things alerting at the same spot on several drives, routers quieting "
+     "themselves, LE sites, the keep-alerting list and the hand-made quiet list.", {"limit": INT}),
+    ("moving_devices", t_moving, "Devices heard in several places far apart (vehicles), and ones that travelled "
+     "with the owner.", {"limit": INT}),
+    ("board_health", t_health, "Capture health per drive (lost frames, cut-off frames, queue peaks, Bluetooth), "
+     "Wi-Fi channels heard, crashes / power dips, and arrival timings.", {"limit": INT}),
+    ("home_wifi_log", t_homelog, "The board's home Wi-Fi decisions, newest first: joining, why it waited, "
+     "leaving, locks.", {"limit": INT}),
+    ("export_drives", t_export, "The raw log text for some drives (marks, everything heard, alert journal, "
+     "home Wi-Fi) - the same file as the Export tab.",
+     {"drives": {"type": "array", "items": INT},
+      "max_chars": {"type": "integer", "description": "allow a longer answer (one drive is often 100k-300k)"}},
+     ["drives"]),
+]
+INSTRUCTIONS = ("AirWatch is a passive 2.4 GHz Wi-Fi + Bluetooth detector of police equipment in the owner's "
+                "car. Times in the data are UTC; tell the owner times in US Eastern. Use miles and feet, never "
+                "km or metres. Silence from the board is not proof no officer was near. These tools only read: "
+                "corrections and quieting are done by the owner on the review page.")
+
+
+def call(name, args):
+    for t in TOOLS:
+        if t[0] == name:
+            result, limit = t[1](**(args or {})), MAX_CHARS
+            if isinstance(result, tuple):         # (text, a bigger limit asked for)
+                result, limit = result
+            text = result if isinstance(result, str) else json.dumps(slim(result), separators=(",", ":"))
+            text = scrub(text if isinstance(result, str) else json.dumps(scrub(json.loads(text)), separators=(",", ":")))
+            if len(text) > limit:
+                text = text[:limit] + f"\n... cut at {limit} characters: ask for less (limit, one drive) or more (max_chars)."
+            return text
+    raise KeyError(name)
+
+
+def tool_list():
+    out = []
+    for t in TOOLS:
+        name, _, desc, props = t[:4]
+        schema = {"type": "object", "properties": props}
+        if len(t) > 4:
+            schema["required"] = t[4]
+        out.append({"name": name, "description": desc, "inputSchema": schema,
+                    "annotations": {"readOnlyHint": True, "openWorldHint": False}})
+    return out
+
+
+def handle(msg):
+    method, mid = msg.get("method"), msg.get("id")
+    if mid is None:
+        return None                           # a notification: nothing to answer
+    if method == "initialize":
+        asked = (msg.get("params") or {}).get("protocolVersion")
+        result = {"protocolVersion": asked if asked in VERSIONS else VERSIONS[0],
+                  "capabilities": {"tools": {"listChanged": False}},
+                  "serverInfo": {"name": "airwatch", "version": "1.0"}, "instructions": INSTRUCTIONS}
+    elif method == "ping":
+        result = {}
+    elif method == "tools/list":
+        result = {"tools": tool_list()}
+    elif method == "tools/call":
+        p = msg.get("params") or {}
+        try:
+            result = {"content": [{"type": "text", "text": call(p.get("name"), p.get("arguments"))}],
+                      "isError": False}
+        except KeyError:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"no tool {p.get('name')}"}}
+        except Exception as e:                # tell Claude what went wrong instead of dying
+            result = {"content": [{"type": "text", "text": f"error: {e}"}], "isError": True}
+    else:
+        return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"unknown method {method}"}}
+    return {"jsonrpc": "2.0", "id": mid, "result": result}
+
+
+def main():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        reply = handle(msg)
+        if reply is not None:
+            sys.stdout.write(json.dumps(reply) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

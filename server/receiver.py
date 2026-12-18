@@ -530,6 +530,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(STORE.track(int(q.get("drive", ["0"])[0] or 0)))
             except ValueError:
                 return self.reply(400, "bad drive")
+        if rel == "api/device":
+            mac = q.get("mac", [""])[0].strip().upper()
+            if not re.fullmatch(r"[0-9A-F]{2}(?::[0-9A-F]{2}){5}", mac):
+                return self.reply(400, "need mac=AA:BB:CC:DD:EE:FF")
+            return self.json(STORE.device(mac))
         if rel == "api/mark":
             try:
                 mid = int(q.get("id", ["0"])[0] or 0)
