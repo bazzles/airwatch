@@ -313,39 +313,135 @@ def evidence(why, src, best):
     return "Wi-Fi " + " + ".join(parts) if parts else "Wi-Fi"
 
 
-# What kind of equipment each signature label points to (first match wins).
-# Review only: the board's labels and tiers are unchanged.
-EQUIPMENT = [
-    (r"Body ?Cam|BodyWorn|Vievu", "Body camera"),
-    (r"TASER", "Axon camera or TASER"),
-    (r"^Axon", "Axon device (camera, TASER or dock)"),
-    (r"WatchGuard|Digital Ally|Coban|ICOP|L-?3 ?Mobile|Arbitrator|PRO-Vision|Safety Vision|Utility|i-PRO",
-     "In-car or body video"),
-    (r"Radar|Stalker|Kustom|Decatur", "Speed radar"),
-    (r"ALPR", "Plate reader (ALPR)"),
-    (r"Drone", "Drone"),
-    (r"Federal Signal", "Lights / siren controller"),
-    (r"Motorola|Harris|L-3 Comms|Cobham", "Radio / Motorola gear"),
-    (r"Getac|Toughbook|Toughpad|Panasonic|Mobile Terminal|Govt laptop|Zebra|Havis|Gamber", "Laptop / terminal / dock"),
-    (r"LE site|State Police|VA State|Police Network|Govt network|Sheriff", "Agency network"),
-    (r"Cradlepoint|Sierra|Peplink|Pepwave|FirstNet|GRTC|Patrol Unit|Police Dept", "Cellular router"),
-]
+# Every label the firmware can write, mapped explicitly (test_smoke.py checks
+# that none is missing): what kind of equipment it points to, who usually has
+# it - "worn" (on an officer), "vehicle" (mounted in one), "either", "building"
+# or "unknown" - and whether the identification itself is uncertain (a "?"
+# label, or a name that ordinary things share). Review only: the board's
+# labels, tiers and beeps are unchanged.
+_E = {
+    "body": "Body camera", "axon": "Axon device (camera, TASER or dock)", "video": "In-car or body video",
+    "incar": "In-car video", "radar": "Speed radar", "alpr": "Plate reader (ALPR)", "drone": "Drone",
+    "radio": "Radio / comms", "laptop": "Rugged laptop / tablet", "router": "Cellular router",
+    "agency": "Agency network", "named": "Police-named network",
+}
+LABELS = {
+    # body-worn / Axon
+    "Axon Body Cam": (_E["body"], "worn", False), "BodyWorn Cam": (_E["body"], "worn", False),
+    "BodyWorn BLE": (_E["body"], "worn", False), "Utility BodyWorn": (_E["body"], "worn", False),
+    "Vievu Cam": (_E["body"], "worn", False), "Vievu? (unverif)": (_E["body"], "worn", True),
+    "WatchGuard V300?": (_E["body"], "worn", True), "WatchGuard V700?": (_E["body"], "worn", True),
+    "Motorola Vista": (_E["body"], "worn", True),          # "VISTA..." is also apartments and hotels
+    "TASER BLE": ("TASER", "worn", False), "Axon/TASER BLE": ("Axon camera or TASER", "worn", False),
+    "Axon": (_E["axon"], "either", False), "Axon BLE": (_E["axon"], "either", False),
+    "Axon System HW": (_E["axon"], "either", False), "Axon Fleet/Body": ("Axon camera (in-car or body)", "either", False),
+    "Axon? (WNC)": (_E["axon"], "either", True), "Axon? (unreg.)": (_E["axon"], "either", True),
+    # in-car / body video
+    "WatchGuard Video": ("WatchGuard camera", "either", False), "WatchGuard HW": ("WatchGuard camera", "either", False),
+    "WatchGuard BLE": ("WatchGuard camera", "either", False), "WatchGuard 4RE?": (_E["incar"], "vehicle", True),
+    "WatchGuard M500?": (_E["incar"], "vehicle", True), "Digital Ally": (_E["video"], "either", False),
+    "Utility Inc": (_E["video"], "either", False), "PRO-Vision Video": (_E["video"], "either", False),
+    "Coban Unit": (_E["incar"], "vehicle", False), "Coban BLE": (_E["incar"], "vehicle", False),
+    "ICOP Digital": (_E["incar"], "vehicle", False), "L3 Mobile-Vision": (_E["incar"], "vehicle", False),
+    "L3 MobileVision": (_E["incar"], "vehicle", False), "Arbitrator Video": (_E["incar"], "vehicle", False),
+    "Panasonic Fleet": (_E["incar"], "vehicle", False), "Safety Vision": (_E["incar"], "vehicle", False),
+    "i-PRO Camera": ("Camera (i-PRO)", "unknown", True),
+    # radar, plate readers, drones, lights
+    "Stalker Radar": (_E["radar"], "either", False), "Stalker BLE": (_E["radar"], "either", False),
+    "Kustom Signals": (_E["radar"], "either", False), "Decatur Radar": (_E["radar"], "either", False),
+    "ELSAG ALPR": (_E["alpr"], "either", False), "Genetec ALPR": (_E["alpr"], "either", False),
+    "Neology ALPR": (_E["alpr"], "either", False),
+    "Skydio Drone": (_E["drone"], "either", False), "Drone (Remote ID)": (_E["drone"], "either", False),
+    "Federal Signal": ("Lights / siren controller", "vehicle", False),
+    # radios and Motorola: the maker alone doesn't say which device
+    "Motorola RadioCfg": ("Motorola radio (programming network)", "either", False),
+    "Motorola Solutions": ("Motorola Solutions device (radio, camera or other)", "unknown", True),
+    "Motorola Device HW": ("Motorola hardware (radio or other)", "unknown", True),
+    "Motorola Sol BLE": ("Motorola Solutions device (radio, camera or other)", "unknown", True),
+    "Motorola Comms": (_E["radio"], "unknown", True), "Harris Comms": (_E["radio"], "either", True),
+    "Harris Govt": (_E["radio"], "either", True), "L-3 Comms": (_E["radio"], "either", True),
+    "Cobham Tactical": ("Tactical radio / video link", "either", True),
+    # computers, terminals, mounts
+    "Getac Unit": (_E["laptop"], "either", False), "Getac System HW": (_E["laptop"], "either", False),
+    "Getac BLE": (_E["laptop"], "either", True), "Panasonic Toughbook": (_E["laptop"], "either", False),
+    "Panasonic Toughpad": (_E["laptop"], "either", False),
+    "Panasonic Connect": ("Panasonic Connect device (Toughbook or other)", "unknown", True),
+    "Panasonic Mobile": ("Panasonic mobile device", "unknown", True),
+    "Panasonic HW": ("Panasonic device (laptop, TV, camera or other)", "unknown", True),
+    "Panasonic": ("Panasonic device (laptop, TV, camera or other)", "unknown", True),
+    "Mobile Terminal": ("Mobile data terminal", "vehicle", False),
+    "Govt laptop": ('Laptop searching for "govt"', "either", True),
+    "Zebra Device": ("Zebra handheld / printer", "either", True),
+    "Havis Dock": ("Vehicle laptop dock", "vehicle", False), "Gamber-Johnson": ("Vehicle laptop mount", "vehicle", False),
+    # routers and uplinks: vehicles AND buildings use them
+    **{l: (_E["router"], "either", False) for l in (
+        "Cradlepoint", "Cradlepoint GW", "Cradlepoint HW", "Cradlepoint IBR", "Cradlepoint R1900", "Cradlepoint R2100",
+        "Cradlepoint R920", "Cradlepoint R980", "Cradlepoint E-series", "Sierra AirLink", "Sierra AirLink HW",
+        "Peplink Router", "Peplink HW", "Pepwave Router", "Pepwave HW")},
+    **{l: (_E["router"], "either", True) for l in ("Sierra MG90?", "Sierra MP70?", "Sierra XR60?", "Sierra XR80?", "Sierra XR90?")},
+    "FirstNet Uplink": ("FirstNet (public-safety cellular) network", "either", False),
+    "GRTC/Henrico unit": ("Fleet network (GRTC / Henrico)", "vehicle", False),
+    "Fire/EMS/school": ("Fire / EMS / school fleet", "vehicle", False),
+    # networks named after an agency: a building or a vehicle, the name alone can't say
+    "VA State Police": (_E["agency"], "unknown", False), "VA State Police?": (_E["agency"], "unknown", True),
+    "State Police": (_E["agency"], "unknown", False), "VA State Hotspot": (_E["agency"], "unknown", False),
+    "VA State network": (_E["agency"], "unknown", False), "Govt network": (_E["agency"], "building", False),
+    "LE site": (_E["agency"], "building", False), "Sheriff Dept": (_E["named"], "unknown", True),
+    "Police Network": (_E["named"], "unknown", True), "Police Dept": (_E["named"], "unknown", False),
+    "Patrol Unit": (_E["named"], "unknown", False),
+}
+NAME_ONLY_FAMILIES = (_E["agency"], _E["named"])
+
+
+def label_info(label):
+    """(equipment, usually carried by, uncertain) for a firmware label."""
+    return LABELS.get(label or "", ("Other (unmapped label)", "unknown", True))
 
 
 def equipment(label):
-    for pat, name in EQUIPMENT:
-        if re.search(pat, label or "", re.I):
-            return name
-    return "Other"
+    return label_info(label)[0]
 
 
-def strength(tier, ev):
-    """How much the alert says about police being near, in words."""
+def strength(tier, ev, label=None):
+    """What the alert says about officers being near, kept apart from the
+    signature tier: a direct police-equipment identifier is not the same as a
+    network NAME (a State Police office's Wi-Fi is HIGH on the board but says
+    nothing about an officer being here)."""
+    eq, _, uncertain = label_info(label)
     if tier in ("QUIET", "IGNORED_FLEET", "SILENCED"):
         return "silenced"
     if ev == "echo only":
         return "indirect"            # only traffic sent to it was heard
-    return {"HIGH": "police-specific", "LOW": "possible", "ECHO": "faint clue"}.get(tier, "other")
+    if eq == _E["agency"]:
+        return "agency network"      # context: a site or an agency's Wi-Fi, not an officer by itself
+    if eq == _E["named"]:            # "PD-R1900", "PatrolCar42": its police part is the name, even
+        return "police-type name" if tier == "HIGH" else "possible"   # when its maker also matched
+    if uncertain:
+        return "possible"            # "Axon? (WNC)", "Motorola Solutions": the identification is the doubt
+    ident = any(k in ev for k in ("address", "service", "WPS", "Remote ID")) or ev.startswith("BT name")
+    if tier == "HIGH" and ident:
+        return "police equipment ID"
+    if tier == "HIGH" and ev == "BT company":
+        return "maker code only"     # a Bluetooth company ID: the maker, not the device
+    if tier == "HIGH":
+        return "police-type name"    # matched on a name, not the device itself
+    return "possible"
+
+
+def vehicle_association(label, where):
+    """Is it tied to a vehicle? From what the equipment usually is plus where it
+    was. A worn device (body camera, TASER) counts as an officer possibly nearby
+    whether or not it moves."""
+    _, carried, _ = label_info(label)
+    if where == "fixed spot":
+        return ("kept at a fixed spot (a station, a charging dock or a home)" if carried == "worn"
+                else "fixed infrastructure")
+    if carried == "building":
+        return "a building's network"
+    if where in ("moves", "travelled with you"):
+        return "moving: an officer on foot or in a car" if carried == "worn" else "vehicle-associated (it moves)"
+    return {"worn": "worn by an officer: on foot or in a car", "vehicle": "usually mounted in a vehicle",
+            "either": "in a vehicle or carried", "unknown": "unknown"}[carried]
 
 
 def wifi_names(ssid, frames, probes, joined, logs_joins):
@@ -753,10 +849,12 @@ class Store:
         by_drive = {}
         for r in rows:
             ev = evidence(r["why"], r["src"], r["best"])
-            eq = equipment(r["label"])
-            if r["label"] == "Govt laptop" and ev == "Wi-Fi network name":
-                eq = "Agency network"          # older builds: an access point named "govt"
-            r["summary"] = {"equipment": eq, "evidence": ev, "strength": strength(r["tier"], ev)}
+            label = r["label"]
+            if label == "Govt laptop" and ev == "Wi-Fi network name":
+                label = "Govt network"         # older builds: an access point named "govt"
+            eq, _, uncertain = label_info(label)
+            r["summary"] = {"equipment": eq, "uncertain": uncertain, "evidence": ev,
+                            "strength": strength(r["tier"], ev, label), "_label": label}
             by_drive.setdefault(r["drive"], []).append(r)
         for r in rows:
             sm, mac = r["summary"], r["mac"]
@@ -779,6 +877,7 @@ class Store:
                 sm["where_m"] = r["moved"]
             else:
                 sm["where"] = "unknown"
+            sm["vehicle"] = vehicle_association(sm.pop("_label"), sm["where"])
         for r in rows:
             sm = r["summary"]
             # other kinds of police gear alerting at the same time: not silenced,
@@ -787,7 +886,8 @@ class Store:
             other = set()
             for o in by_drive.get(r["drive"], []):
                 if (o is r or o["tier"] not in ALERT_TIERS or o["summary"]["equipment"] == sm["equipment"]
-                        or o["summary"].get("where") == "fixed spot" or o["summary"]["equipment"] == "Agency network"):
+                        or o["summary"].get("where") == "fixed spot" or o["summary"]["equipment"] in NAME_ONLY_FAMILIES
+                        or o["summary"]["strength"] in ("indirect", "silenced")):
                     continue
                 o0, o1 = o["up"] or 0, (o["up"] or 0) + (o["dur"] or 0)
                 if o0 - with_s <= t0 <= o1 + with_s or t0 - with_s <= o0 <= t0 + (r["dur"] or 0) + with_s:

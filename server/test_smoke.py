@@ -34,10 +34,29 @@ assert evidence("[PRF_HI|ECHO|]", "WIFI", None) == "echo only"
 assert evidence("[PRF_HI|]", "WIFI", -80) == "Wi-Fi address"
 assert evidence("[BLE_ADDR|BLE_SVC|]", "BLE", -70) == "BT address + service"
 assert evidence("[SSID_LO|PROBE|]", "WIFI", -58) == "Wi-Fi searched name"
-from store import equipment, strength
+from store import equipment, strength, label_info, LABELS, NAME_ONLY_FAMILIES
+# every label the firmware can write has an explicit mapping (no "Other")
+_ino = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "airwatch_v2", "airwatch_v2.ino")
+if os.path.exists(_ino):
+    import re as _re
+    _src = open(_ino, encoding="utf-8").read()
+    _fw = (set(_re.findall(r'"([^"]+)",\s*CAT_[A-Z_]+', _src)) | set(_re.findall(r'_LABEL(?:\[\])?\s*=\s*"([^"]+)"', _src))
+           | set(_re.findall(r'suppressDevice\([^,]+,\s*"([^"]+)"', _src)) | {"Govt network"})
+    assert len(_fw) > 90 and not (_fw - set(LABELS)), sorted(_fw - set(LABELS))
 assert equipment("Axon Body Cam") == "Body camera" and equipment("Axon") == "Axon device (camera, TASER or dock)"
 assert equipment("VA State Police") == "Agency network" and equipment("Cradlepoint GW") == "Cellular router"
-assert strength("HIGH", "Wi-Fi address") == "police-specific" and strength("LOW", "echo only") == "indirect"
+assert label_info("Axon? (WNC)")[2] and not label_info("Axon")[2]           # "?" stays visible as uncertain
+# a network NAME is never a police-equipment identification, whatever its tier
+for _l, (_eq, _, _) in LABELS.items():
+    for _t in ("HIGH", "LOW", "ECHO"):
+        for _ev in ("Wi-Fi network name", "Wi-Fi searched name", "Wi-Fi address + network name", "echo only"):
+            if _eq in NAME_ONLY_FAMILIES or _ev in ("Wi-Fi network name", "Wi-Fi searched name", "echo only"):
+                assert strength(_t, _ev, _l) != "police equipment ID", (_l, _t, _ev)
+assert strength("HIGH", "Wi-Fi network name", "VA State Police") == "agency network"
+assert strength("HIGH", "Wi-Fi address", "Axon") == "police equipment ID"
+assert strength("HIGH", "Wi-Fi address", "Axon? (WNC)") == "possible"           # uncertain ID: never more
+assert strength("HIGH", "Wi-Fi address + network name", "Police Dept") == "police-type name"
+assert strength("LOW", "echo only", "Axon") == "indirect" and strength("HIGH", "BT company", "Axon/TASER BLE") == "maker code only"
 
 # Microsoft CDP beacons: scenario 0x01, then device type in the low 5 bits (drive 220)
 from store import ble_ms_device
@@ -290,5 +309,51 @@ with tempfile.TemporaryDirectory() as d:
     receiver.STORE = s
     receiver.QUIET, receiver.KEEP = os.path.join(d, "quiet.txt"), os.path.join(d, "keep.txt")
     assert [e["mac"] for e in receiver.le_sites_list()] == ["24:62:CE:00:00:01"]
+    del os.environ["AIRWATCH_DB"]
+# Historical scenarios (made-up addresses and places, modelled on drives 220,
+# 168, 173 and 219): each alert's what / how strong / where / vehicle.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "hist.db")
+    day = os.path.join(d, "2026-11-05")
+    os.makedirs(day)
+    A = lambda drive, up, tier, mac, label, why, at, mph, extra="": (
+        f'A drive={drive} up={up} time=2026-11-0{drive % 9 + 1}T12:{up % 60:02d}:00Z tier={tier} src={"BLE" if "BLE" in why else "WIFI"} '
+        f'mac={mac} best={"--" if "ECHO" in why and "PRF_HI|ECHO" in why and "best" not in extra else -70} ch=6 dur=5 seen=3 '
+        f'label="{label}" at={at} mph={mph} {extra} why={why}')
+    al = [
+        # 220: an Axon probing while you drive past, a laptop searching for "govt" at the same moment
+        A(20, 100, "HIGH", "00:25:DF:00:00:01", "Axon", "[PRF_HI|]", "40.10000,-75.10000", 29, "moved=119"),
+        A(20, 101, "LOW", "04:E8:B9:00:00:02", "Govt laptop", "[SSID_LO|PROBE|]", "40.10010,-75.10000", 29, "moved=0"),
+        # 173: Axon Bluetooth while you are stopped, and traffic merely sent to an Axon address
+        A(73, 200, "HIGH", "00:25:DF:00:00:03", "Axon", "[BLE_ADDR|BLE_SVC|]", "40.20000,-75.20000", 0, "moved=0"),
+        A(73, 205, "LOW", "00:25:DF:00:00:04", "Axon", "[PRF_HI|ECHO|]", "40.20000,-75.20000", 0, "moved=0"),
+        A(73, 210, "HIGH", "AA:BB:CC:00:00:05", "Axon Body Cam", "[BLE_NAME|]", "40.20000,-75.20000", 0, "moved=0"),
+        # 219: Fire/EMS router silenced, an old weak "govt" laptop
+        A(19, 300, "IGNORED_FLEET", "00:30:44:00:00:06", "Fire/EMS/school", "[PRF_LO|FLEET_SSID|]", "40.30000,-75.30000", 35),
+        A(19, 240, "LOW", "64:D6:9A:00:00:07", "Govt laptop", "[SSID_LO|PROBE|]", "40.30500,-75.30000", 0, "moved=0"),
+    ]
+    # 168: a State Police office's own Wi-Fi and a building router, same spot on 3 drives
+    for drv in (61, 62, 68):
+        al.append(A(drv, 400, "HIGH", "24:62:CE:00:00:08", "VA State Police", "[SSID_HI|]", "40.40000,-75.40000", 0, 'ssid="COVA-VASP"'))
+        al.append(A(drv, 401, "LOW", "00:30:44:00:00:09", "Cradlepoint GW", "[PRF_LO|]", "40.40010,-75.40000", 0))
+    al.append(A(68, 402, "LOW", "10:74:6F:00:00:0A", "Motorola Solutions", "[PRF_LO|]", "40.40020,-75.40000", 0))
+    with open(os.path.join(day, "1_drive99_alerts.log"), "w") as f:
+        f.write("\n".join(al) + "\n")
+    s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    s.ingest_all()
+    J = {(a["drive"], a["mac"][-2:]): a["summary"] for a in s.journal()["alerts"]}
+    axon, laptop = J[(20, "01")], J[(20, "02")]
+    assert axon["strength"] == "police equipment ID" and axon["vehicle"] == "in a vehicle or carried", axon
+    assert laptop["strength"] == "possible" and laptop["equipment"] in axon["with"], (axon, laptop)
+    # stopped, not moving with a cruiser: still identified, still relevant
+    assert J[(73, "03")]["strength"] == "police equipment ID" and J[(73, "03")]["where"] == "you were stopped"
+    assert J[(73, "05")]["strength"] == "police equipment ID" and J[(73, "05")]["vehicle"].startswith("worn")
+    assert J[(73, "04")]["strength"] == "indirect" and J[(73, "04")]["equipment"] not in J[(73, "03")]["with"]
+    assert J[(19, "06")]["strength"] == "silenced" and J[(19, "07")]["strength"] == "possible"
+    assert not any(v["strength"] == "police equipment ID" for (dr, _), v in J.items() if dr == 19)
+    site, router = J[(68, "08")], J[(68, "09")]
+    assert site["strength"] == "agency network" and site["where"] == "fixed spot" and site["vehicle"] == "fixed infrastructure", site
+    assert router["where"] == "fixed spot" and "Cellular router" not in J[(68, "0A")]["with"], J[(68, "0A")]
+    assert "Agency network" not in J[(68, "0A")]["with"]
     del os.environ["AIRWATCH_DB"]
 print("smoke test ok")
