@@ -901,7 +901,7 @@ constexpr size_t NUM_IGNORED_SSID_TARGETS = sizeof(ignoredSsidTargets) / sizeof(
 // home and is kept in QUIET_FILE_PATH. Both lists are used.
 constexpr size_t QUIET_ROUTERS_MAX = 128;
 constexpr float  QUIET_RADIUS_M    = 300.0f;
-struct QuietRouter { uint8_t mac[6]; float lat; float lon; };
+struct QuietRouter { uint8_t mac[6]; float lat; float lon; bool site; };
 QuietRouter quietRouters[QUIET_ROUTERS_MAX];
 size_t      numQuietRouters = 0;
 
@@ -914,6 +914,7 @@ const char* const quietSsidTargets[] = {
 };
 constexpr size_t NUM_QUIET_SSID_TARGETS = 0;   // empty: see above
 constexpr char QUIET_LABEL[] = "Cradlepoint E-series";
+constexpr char SITE_LABEL[]  = "LE site";   // agency network silenced at its own spot
 
 // Bluetooth company IDs of phone / laptop / watch makers. Adverts from a
 // random address carrying one of these, and matching no signature, are
@@ -1158,6 +1159,7 @@ struct Sighting {
   bool        ssidSeen;    // came from a beacon / probe response (network name was checked)
   bool        quiet;       // that network name is on the quiet list
   bool        needsSecond; // HIGH evidence that counts as LOW until heard twice
+  bool        site;        // an LE site's own network at its spot (silent, label "LE site")
   const char* ssid;        // network name it broadcast (printable), or nullptr
   const char* asked;       // network name it searched for (probe request), or nullptr
   const char* wps;         // WPS field that matched, or nullptr
@@ -2602,13 +2604,15 @@ static bool macsAreSiblings(const uint8_t a[6], const uint8_t b[6]) {
 }
 
 // Quiet only at its own spot: needs a fresh GPS fix within QUIET_RADIUS_M.
-static bool isQuietMac(const uint8_t mac[6]) {
+// sitesOnly: only LE sites (the server's "=site" entries).
+static bool isQuietMac(const uint8_t mac[6], bool sitesOnly) {
   if (numQuietRouters == 0) return false;
   const uint32_t now = millis();
   if (!gpsFixFresh(now)) return false;
   const float lat = static_cast<float>(gps.lat), lon = static_cast<float>(gps.lon);
   for (size_t i = 0; i < numQuietRouters; ++i) {
     const QuietRouter& q = quietRouters[i];
+    if (sitesOnly && !q.site) continue;
     if (memcmp(q.mac, mac, 6) != 0 && !macsAreSiblings(q.mac, mac)) continue;
     const float dy = (lat - q.lat) * 111320.0f;
     const float dx = (lon - q.lon) * 111320.0f * cosf(q.lat * 0.01745329f);
@@ -2635,6 +2639,7 @@ static size_t parseQuietRouters(const char* list) {
       for (int k = 0; k < 6; ++k) q.mac[k] = static_cast<uint8_t>(m[k]);
       q.lat = lat;
       q.lon = lon;
+      q.site = (strncmp(p + used, "=site", 5) == 0);   // an LE site (see isSiteMac)
       ++numQuietRouters;                  // counted only once complete
       p += used;
     } else {
@@ -2686,21 +2691,23 @@ static bool isIgnoredFleetMac(const uint8_t mac[6], uint32_t now) {
 }
 
 // Is a sibling radio of this address currently capped as a quiet-list router?
-static bool hasQuietSibling(const uint8_t mac[6], uint32_t now) {
+// The quiet label of another radio of the same router heard this encounter,
+// or nullptr when there is none.
+static const char* quietSiblingLabel(const uint8_t mac[6], uint32_t now) {
   for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
     const TrackedDevice& d = deviceCache[i];
     if (!d.valid || !d.quietCap) continue;
     if ((now - d.lastSeen) >= ENCOUNTER_GAP_MS) continue;
-    if (macsAreSiblings(d.mac, mac)) return true;
+    if (macsAreSiblings(d.mac, mac)) return d.label ? d.label : QUIET_LABEL;
   }
-  return false;
+  return nullptr;
 }
 
 // Caps one device at QUIET. A device that already has HIGH evidence is left alone.
-static void applyQuietCap(TrackedDevice& d, uint32_t now) {
+static void applyQuietCap(TrackedDevice& d, uint32_t now, const char* label) {
   if (d.quietCap || d.suppressed || d.tier >= TIER_HIGH) return;
   d.quietCap = true;
-  d.label     = QUIET_LABEL;
+  d.label     = label;
   d.labelRank = LABEL_RANK_LOW;
   if (d.tier == TIER_LOW) {
     d.tier = TIER_ECHO;          // already announced as LOW: the heartbeat just stops
@@ -2768,15 +2775,17 @@ static void noteSighting(const Sighting& s, uint32_t now) {
   if (s.tier >= TIER_HIGH) {
     d->quietCap = false;
   } else if (!d->quietCap && d->tier < TIER_HIGH) {
+    const char* sibLabel = nullptr;
     if (s.quiet) {
-      applyQuietCap(*d, now);
+      const char* label = s.site ? SITE_LABEL : QUIET_LABEL;
+      applyQuietCap(*d, now, label);
       for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {       // its other radios too
         TrackedDevice& o = deviceCache[i];
         if (&o != d && o.valid && macsAreSiblings(o.mac, d->mac) &&
-            (now - o.lastSeen) < ENCOUNTER_GAP_MS) applyQuietCap(o, now);
+            (now - o.lastSeen) < ENCOUNTER_GAP_MS) applyQuietCap(o, now, label);
       }
-    } else if (newEncounter && hasQuietSibling(d->mac, now)) {
-      applyQuietCap(*d, now);
+    } else if (newEncounter && (sibLabel = quietSiblingLabel(d->mac, now)) != nullptr) {
+      applyQuietCap(*d, now, sibLabel);
     }
   }
 
@@ -4265,7 +4274,7 @@ static void reportEcho(const uint8_t mac[6], const MacPrefixTarget* prefixMatch,
     s.reasons |= REASON_PREFIX_LOW;
   }
   if (event.frameType == WIFI_PKT_DATA) s.reasons |= REASON_DATA_FRAME;
-  s.quiet = isQuietMac(mac);   // a reviewed fixed router: silent here too
+  s.quiet = isQuietMac(mac, false);   // a reviewed fixed router: silent here too
   considerLabel(s, prefixMatch->label, LABEL_RANK_ECHO);
   noteSighting(s, now);
 }
@@ -4374,7 +4383,16 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
     s.channel = event.channel;
     s.ssidSeen = (event.frameType == WIFI_PKT_MGMT &&
                   (event.subtype == 0x08 || event.subtype == 0x05));
-    s.quiet    = (isQuietSsid && s.ssidSeen) || isQuietMac(event.addr2) ||
+    // An LE site (a State Police office's own Wi-Fi): a POLICE match on its
+    // network NAME alone is silenced at that spot, at the owner's request -
+    // never its address, WPS or anything else heard there, and the same name
+    // anywhere else alerts as usual.
+    const bool atSite = ssidHigh && ssidMatch && ssidMatch->category == CAT_HIGH_CONF &&
+                        !(prefixMatch2 && prefixMatch2->category == CAT_HIGH_CONF) &&
+                        !(wpsMatch && wpsMatch->category == CAT_HIGH_CONF) &&
+                        isQuietMac(event.addr2, true);
+    s.site     = atSite;
+    s.quiet    = (isQuietSsid && s.ssidSeen) || isQuietMac(event.addr2, false) || atSite ||
                  dashcamV300(event.addr2, ssidMatch);
     s.ssid     = s.ssidSeen ? ssidText : nullptr;   // its own name, not one it is asking for
     s.asked    = (event.frameType == WIFI_PKT_MGMT && event.subtype == 0x04 && ssidText && ssidText[0])
@@ -4405,7 +4423,7 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
       // An access point broadcasting "govt" is a building's network, not a laptop.
       const char* ssidLabel = (s.ssidSeen && strcmp(ssidMatch->pattern, "GOVT") == 0)
                                   ? "Govt network" : ssidMatch->label;
-      if (ssidHigh) {
+      if (ssidHigh && !atSite) {
         high = true;
         s.reasons |= REASON_SSID_HIGH;
         considerLabel(s, ssidLabel, LABEL_RANK_HIGH_SSID);

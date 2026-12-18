@@ -124,6 +124,12 @@ TIER_RANK = {"HIGH": 5, "LOW": 4, "ECHO": 3, "QUIET": 2, "SILENCED": 1}
 # every name rule (GRTC, VSP, COVA-, govt, Sheriff ...) keep alerting.
 GENERIC_ROUTER_LABELS = ("Cradlepoint", "Sierra AirLink", "Peplink", "Pepwave")
 
+# Agency network names (a State Police office, a campus police building, a
+# "govt" building): when one is stationary and always there it is an LE site,
+# silent at its spot. "LE site" is what the board labels one it has silenced.
+SITE_LABELS = ("VA State Police", "State Police", "VA State Hotspot", "VA State network",
+               "Police Network", "Govt network", "Sheriff Dept", "LE site")
+
 
 def mac_siblings(a, b):
     """Same rule as the board's macsAreSiblings(): another radio of the same router."""
@@ -259,6 +265,52 @@ def bad_ie_trailer(header):
     wrong and fp= often differs from the same router's real fingerprint. The
     raw lines are kept as they are; the index leaves those two fields out."""
     return "phone_shed=" in (header or "") and "build=" not in (header or "")
+
+
+# Button presses on one drive that say the same thing (police / nothing) within
+# this many seconds of the previous one - or written as a follow-up - are one
+# encounter: five quick presses at one cruiser are one sighting, not five.
+ENCOUNTER_GAP_S = 120
+
+
+def encounters(marks):
+    """mark id -> encounter key. Background samples are each their own."""
+    out, last = {}, {}
+    for m in sorted(marks, key=lambda m: (m["drive"], m["uptime"] or 0, m["mark"])):
+        if m["saw"] == "AUTO":
+            out[m["id"]] = ("s", m["id"])
+            continue
+        k = (m["drive"], m["saw_effective"])
+        prev = last.get(k)
+        same = prev and (m["followup_of"] or (m["uptime"] is not None and prev[0] is not None
+                                              and m["uptime"] - prev[0] <= ENCOUNTER_GAP_S))
+        key = prev[1] if same else ("e", m["id"])
+        last[k] = (m["uptime"], key)
+        out[m["id"]] = key
+    return out
+
+
+def evidence(why, src, best):
+    """What an alert rested on, from its why= flags: 'Wi-Fi address', 'BT service',
+    'echo only' (only traffic sent to it was heard, never the device) ..."""
+    w = why or ""
+    if "ECHO" in w and best is None:
+        return "echo only"
+    parts = []
+    if src == "BLE":
+        for tok, name in (("BLE_ADDR", "address"), ("BLE_SVC", "service"), ("BLE_NAME", "name"), ("BLE_CID", "company")):
+            if tok in w:
+                parts.append(name)
+        return "BT " + " + ".join(parts) if parts else "BT"
+    if "PRF_" in w:
+        parts.append("address")
+    if "SSID_" in w:
+        parts.append("searched name" if "PROBE" in w else "network name")
+    if "WPS_" in w:
+        parts.append("WPS")
+    if "DRONE" in w:
+        parts.append("Remote ID")
+    return "Wi-Fi " + " + ".join(parts) if parts else "Wi-Fi"
 
 
 def wifi_names(ssid, frames, probes, joined, logs_joins):
@@ -537,7 +589,7 @@ class Store:
 
     def _mark_context(self, c, m, lines, same_spot_m=300, far_m=1609):
         """Adds to each line of one mark (review only, nothing reaches the board):
-        pn = [police marks, nothing marks] it was heard at on other drives;
+        pn = [police, nothing] encounters it was heard at on other drives;
         names = the same for each network name it broadcast / searched for;
         spot = heard on another drive at this same spot (a house, a parked car)
                or at least far_m (a mile) away (it moves: a line is placed where the
@@ -552,7 +604,9 @@ class Store:
         police = {i for i, r in marks.items() if r["saw_effective"] == "POLICE"}
         nothing = {i for i, r in marks.items() if r["saw_effective"] == "NOTHING"}
         same_drive = {i for i, r in marks.items() if r["drive"] == m["drive"]}   # follow-ups would double count
-        pn = lambda ids: [len((ids - same_drive) & police), len((ids - same_drive) & nothing)]
+        enc = encounters(marks.values())                                       # quick presses: one sighting
+        pn = lambda ids: [len({enc[i] for i in (ids - same_drive) & police}),
+                          len({enc[i] for i in (ids - same_drive) & nothing})]
         heard = [l for l in lines if l["kind"] in ("WIFI", "BLE") and l["mac"]]
         macs = sorted({l["mac"] for l in heard})
         if not macs:
@@ -834,6 +888,63 @@ class Store:
         out.sort(key=lambda e: (-e["drives"], e["mac"]))
         return out
 
+    def le_sites(self, keep=(), min_days=2, min_ratio=0.8, radius_m=300):
+        """Agency networks that are always at the same spot: an LE site (a State
+        Police office, a campus police building). The owner's choice: no beep for
+        one that is stationary and always there. All of: every label it alerted
+        under is an agency network name (SITE_LABELS; an old "Govt laptop" that
+        broadcast rather than searched counts); it alerted on its network NAME
+        only - never its address, WPS or Bluetooth; stationary (fixed(): 3+
+        drives within radius_m); on min_days different days; heard on min_ratio
+        of the drives that passed its spot; never seen moving; not on the keep
+        list. Unlike auto_quiet(), a police mark nearby does not stop it: police
+        near a police site is expected. The board silences that one radio (and
+        its siblings) at that spot only: anything else there - an Axon camera, a
+        radio - alerts as usual, and the same name anywhere else alerts."""
+        keep = {k.upper() for k in keep}
+        movers = {m["mac"] for m in self.moves(min_places=3)}
+        with self.db() as c:
+            labels, whys, days, track = {}, {}, {}, {}
+            for r in c.execute("SELECT mac, label, why, time FROM alerts"):
+                labels.setdefault(r["mac"], set()).add(r["label"] or "")
+                whys.setdefault(r["mac"], set()).add(r["why"] or "")
+                if r["time"]:
+                    days.setdefault(r["mac"], set()).add(r["time"][:10])
+            for r in c.execute("SELECT mac, label, why FROM lines WHERE kind IN ('ALERT','EARLIER')"):
+                labels.setdefault(r["mac"], set()).add(r["label"] or "")
+                whys.setdefault(r["mac"], set()).add(r["why"] or "")
+            for r in c.execute("SELECT drive, lat, lon, from_lat, from_lon, to_lat, to_lon FROM alerts"):
+                for la, lo in ((r["lat"], r["lon"]), (r["from_lat"], r["from_lon"]), (r["to_lat"], r["to_lon"])):
+                    if la is not None:
+                        track.setdefault(r["drive"], []).append((la, lo))
+            for r in c.execute("SELECT drive, lat, lon FROM marks WHERE lat IS NOT NULL"):
+                track.setdefault(r["drive"], []).append((r["lat"], r["lon"]))
+
+        def agency_name_only(mac):
+            ls, ws = labels.get(mac, set()), whys.get(mac, set())
+            if not ls or any(t in w for w in ws for t in ("PRF_", "WPS_", "BLE_", "PROBE")):
+                return False
+            return all(l in SITE_LABELS or l == "Govt laptop" for l in ls)
+        out = []
+        for f in self.fixed():
+            mac = f["mac"]
+            if not f["stationary"] or mac in keep or mac in movers or not agency_name_only(mac):
+                continue
+            if len(days.get(mac, ())) < min_days:
+                continue
+            passed = {d for d, pts in track.items()
+                      if any(dist_m(f["lat"], f["lon"], la, lo) <= radius_m for la, lo in pts)}
+            heard = set(f["drives"]) & passed
+            ratio = len(heard) / max(len(passed), 1)
+            if ratio < min_ratio:
+                continue
+            out.append({"mac": mac, "lat": f["lat"], "lon": f["lon"], "ssid": f["ssid"], "label": f["label"],
+                        "drives": len(f["drives"]), "days": len(days[mac]), "passed": len(passed),
+                        "ratio": round(ratio, 2), "spread_m": f["spread_m"],
+                        "near_police_m": f["near_police_m"]})
+        out.sort(key=lambda e: (-e["drives"], e["mac"]))
+        return out
+
     def moves(self, place_m=500, min_places=3, with_you_m=1000):
         """Devices heard in several separate places: a vehicle, not a building.
         place_m apart counts as another place; min_places needed to be listed.
@@ -900,17 +1011,24 @@ class Store:
             total = len(marks)
             # per transmitter: distinct snapshots it was heard in, and how many of
             # those were "nothing there" marks (after corrections)
-            nothing_ids = {m["id"] for m in marks if m["saw_effective"] == "NOTHING"}
+            enc = encounters(marks)
+            # counted in encounters: several presses at one sighting are one
+            nothing_e = {enc[m["id"]] for m in marks if m["saw_effective"] == "NOTHING"}
             seen_in = {}
             for r in c.execute("SELECT DISTINCT mac, mark_id FROM lines WHERE kind IN ('WIFI','BLE')"):
-                seen_in.setdefault(r["mac"], set()).add(r["mark_id"])
-            counts = {mac: (len(ids), len(ids & nothing_ids)) for mac, ids in seen_in.items()}
+                if r["mark_id"] in enc:
+                    seen_in.setdefault(r["mac"], set()).add(enc[r["mark_id"]])
+            counts = {mac: (len(ids), len(ids & nothing_e)) for mac, ids in seen_in.items()}
+            groups = {}
+            for m in marks:
+                if m["saw_effective"] == "POLICE":
+                    groups.setdefault(enc[m["id"]], []).append(m)
             out = []
-            for m in reversed(marks):
-                if m["saw_effective"] != "POLICE":
-                    continue
-                cand = []
-                for l in c.execute("SELECT * FROM lines WHERE mark_id=? AND kind IN ('WIFI','BLE')", (m["id"],)):
+            for ms in sorted(groups.values(), key=lambda g: (g[0]["drive"], g[0]["uptime"] or 0), reverse=True):
+                m = ms[0]
+                best = {}
+                ids = ",".join(str(x["id"]) for x in ms)
+                for l in c.execute(f"SELECT * FROM lines WHERE mark_id IN ({ids}) AND kind IN ('WIFI','BLE')"):
                     n, nothing = counts.get(l["mac"], (1, 0))
                     vendor = self.vendor(l["mac"], l["cid"], l["adv"])
                     hint = any(h in vendor.upper() for h in POLICE_HINTS) or l["alerted"] in ALERT_TIERS
@@ -922,16 +1040,20 @@ class Store:
                     heard = min(l["secs"] or 0, 15) / 3 * move_w
                     score = ((3.0 if hint else 0) - (3.0 if home and not hint else 0)
                              + max(0, 4 - (n - 1)) + max(0, ((l["rssi"] or -100) + 90) / 10) + heard)
-                    cand.append({"mac": l["mac"], "kind": l["kind"], "rssi": l["rssi"], "ssid": l["ssid"],
-                                 "name": l["name"], "vendor": vendor, "frames": l["frames"], "peer": l["peer"],
-                                 "alerted": l["alerted"], "other_marks": n - 1, "nothing_marks": nothing or 0,
-                                 "secs": l["secs"],
-                                 "hint": hint, "score": round(score, 1)})
-                cand.sort(key=lambda x: -x["score"])
-                out.append({"id": m["id"], "drive": m["drive"], "mark": m["mark"], "kind": m["kind"],
+                    if l["mac"] in best and best[l["mac"]]["score"] >= score:
+                        continue          # the press where it scored best
+                    best[l["mac"]] = {"mac": l["mac"], "kind": l["kind"], "rssi": l["rssi"], "ssid": l["ssid"],
+                                      "name": l["name"], "vendor": vendor, "frames": l["frames"], "peer": l["peer"],
+                                      "alerted": l["alerted"], "other_marks": n - 1, "nothing_marks": nothing or 0,
+                                      "secs": l["secs"], "hint": hint, "score": round(score, 1)}
+                cand = sorted(best.values(), key=lambda x: -x["score"])
+                kinds = {x["kind"] for x in ms}
+                out.append({"id": m["id"], "drive": m["drive"], "mark": m["mark"],
+                            "presses": [x["mark"] for x in ms],
+                            "kind": "hit" if "hit" in kinds else m["kind"],
                             "time": m["time"], "lat": m["lat"], "lon": m["lon"], "mph": m["mph"],
                             "lead": m["lead"], "alerting": m["alerting"], "candidates": cand[:25]})
-            return {"sightings": out, "total_marks": total}
+            return {"sightings": out, "total_marks": total, "encounters": len(set(enc.values()))}
 
     def channels(self):
         """Wi-Fi channels heard: for devices that say which channel they are on
@@ -954,15 +1076,23 @@ class Store:
             marks = {m["id"]: m for m in self._marks(c)}
             rows = {}
 
-            def row(label, tier):
-                e = rows.setdefault(label or "(no label)", {
-                    "label": label or "(no label)", "tiers": set(), "alerts": 0, "drives": set(),
-                    "cluster": 0, "moved": [], "hit": set(), "false": set(), "macs": set()})
+            enc = encounters(marks.values())
+
+            # one row per label AND what it rested on: a direct Axon Wi-Fi address,
+            # an Axon Bluetooth service and traffic merely sent to an Axon address
+            # are different evidence and get their own hit rates
+            def row(label, tier, ev):
+                key = (label or "(no label)", ev)
+                e = rows.setdefault(key, {
+                    "label": key[0], "evidence": ev, "tiers": set(), "alerts": 0, "drives": set(),
+                    "cluster": 0, "moved": [], "hit": set(), "false": set(), "hit_presses": 0,
+                    "false_presses": 0, "macs": set()})
                 if tier:
                     e["tiers"].add(tier)
                 return e
-            for a in c.execute(f"SELECT label, tier, drive, mac, moved, cluster FROM alerts WHERE tier IN {BEEP_SQL}"):
-                e = row(a["label"], a["tier"])
+            for a in c.execute(f"SELECT label, tier, drive, mac, moved, cluster, why, src, best FROM alerts "
+                               f"WHERE tier IN {BEEP_SQL}"):
+                e = row(a["label"], a["tier"], evidence(a["why"], a["src"], a["best"]))
                 e["alerts"] += 1
                 e["drives"].add(a["drive"])
                 e["macs"].add(a["mac"])
@@ -971,16 +1101,20 @@ class Store:
                     e["moved"].append(a["moved"])
             # only lines that actually made a sound: silenced Fire/EMS and quiet routers
             # can't be a false alarm (or a confirmation)
-            for l in c.execute("SELECT mark_id, label, tier FROM lines WHERE kind IN ('ALERT','EARLIER') "
+            for l in c.execute("SELECT mark_id, label, tier, why, src, best, rssi FROM lines WHERE kind IN ('ALERT','EARLIER') "
                                "AND tier IN ('HIGH','LOW','ECHO')"):
                 m = marks.get(l["mark_id"])
                 if m and m["kind"] in ("hit", "false"):
-                    row(l["label"], l["tier"])[m["kind"]].add(m["id"])
+                    e = row(l["label"], l["tier"], evidence(l["why"], l["src"], l["best"] if l["best"] is not None else l["rssi"]))
+                    if enc[m["id"]] not in e[m["kind"]]:
+                        e[m["kind"]].add(enc[m["id"]])      # one encounter, however many presses
+                    e[m["kind"] + "_presses"] += 1
         out = []
         for e in rows.values():
             mv = sorted(e["moved"])
             hit, false = len(e["hit"]), len(e["false"])
-            out.append({"label": e["label"], "tiers": sorted(e["tiers"]), "alerts": e["alerts"],
+            out.append({"label": e["label"], "evidence": e["evidence"], "tiers": sorted(e["tiers"]), "alerts": e["alerts"],
+                        "hit_presses": e["hit_presses"], "false_presses": e["false_presses"],
                         "drives": len(e["drives"]), "devices": len(e["macs"]), "cluster": e["cluster"],
                         "moved_median": mv[len(mv) // 2] if mv else None, "confirmed": hit, "false": false,
                         "hit_rate": round(100 * hit / (hit + false)) if hit + false else None})
@@ -1083,11 +1217,13 @@ class Store:
                     if mid in police and len(e["ex"]) < 3:
                         m = snaps[mid]
                         e["ex"].append({"mac": l["mac"], "rssi": l["rssi"], "drive": m["drive"], "mark": m["mark"]})
-        n_pol, n_base = len(police), len(base)
+        enc = encounters(snaps.values())
+        n_pol, n_base = len({enc[i] for i in police}), len({enc[i] for i in base})
         out = []
         for (typ, val), e in feats.items():
             if not e["police"]:
                 continue
+            pol_e, base_e = {enc[i] for i in e["police"]}, {enc[i] for i in e["base"]}
             # separate places (500 m apart) among the police sightings it was heard at
             # (marks without a GPS fix count together as at most one extra place)
             places, no_fix = [], False
@@ -1100,13 +1236,13 @@ class Store:
             if no_fix:
                 places.append(None)
             drives = {snaps[i]["drive"] for i in e["police"]}
-            rate_p = len(e["police"]) / max(n_pol, 1)
-            rate_b = (len(e["base"]) + 0.5) / (n_base + 1)
+            rate_p = len(pol_e) / max(n_pol, 1)
+            rate_b = (len(base_e) + 0.5) / (n_base + 1)
             lift = rate_p / rate_b
             score = len(places) * math.log2(1 + lift) * (1.0 if len(drives) > 1 else 0.6)
             out.append({"type": typ, "value": val, "label": self._feature_label(typ, val),
-                        "places": len(places), "drives": sorted(drives), "police_marks": len(e["police"]),
-                        "base_hits": len(e["base"]), "lift": round(lift, 1), "score": round(score, 2),
+                        "places": len(places), "drives": sorted(drives), "police_marks": len(pol_e),
+                        "police_presses": len(e["police"]), "base_hits": len(base_e), "lift": round(lift, 1), "score": round(score, 2),
                         "caught": e["caught"], "devices": len(e["macs"]), "examples": e["ex"],
                         "early": len(drives) < 3,      # fewer than 3 drives: could be coincidence
                         "suggest": self._suggest(typ, val, e["macs"])})

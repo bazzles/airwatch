@@ -63,6 +63,7 @@ QUIET_LOCK = threading.Lock()
 KEEP = os.path.join(DATA, "quiet_keep.txt")       # routers the owner wants to keep alerting
 AUTO_QUIET = os.environ.get("AIRWATCH_AUTO_QUIET", "1") != "0"
 AUTO_QUIET_MAX = 48                               # + up to 64 by hand: the board takes 128
+LE_SITES_MAX = 16                                 # 64 by hand + 48 automatic + 16 sites = 128
 QUIET_ENTRY = re.compile(r"^([0-9A-F]{2}(?::[0-9A-F]{2}){5})@(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$")
 
 
@@ -181,8 +182,17 @@ def auto_quiet_list():
     return [e for e in STORE.auto_quiet(keep=keep_read()) if e["mac"] not in manual][:AUTO_QUIET_MAX]
 
 
+def le_sites_list():
+    """LE sites silent at their spot (store.le_sites): agency networks that are
+    stationary and always there. Same switch and keep list as automatic quiet."""
+    if not AUTO_QUIET:
+        return []
+    manual = {e["mac"] for e in quiet_read()}
+    return [e for e in STORE.le_sites(keep=keep_read()) if e["mac"] not in manual][:LE_SITES_MAX]
+
+
 def auto_quiet_read():
-    return {"enabled": AUTO_QUIET, "auto": auto_quiet_list(), "keep": keep_read()}
+    return {"enabled": AUTO_QUIET, "auto": auto_quiet_list(), "sites": le_sites_list(), "keep": keep_read()}
 
 
 def quiet_write(entries):
@@ -414,8 +424,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.token_ok("quiet list"):
             return
         manual, auto = quiet_read(), auto_quiet_list()
+        auto_macs = {e["mac"] for e in auto}
+        sites = [e for e in le_sites_list() if e["mac"] not in auto_macs]
         body = "".join(f"{e['mac']}@{e['lat']:.5f},{e['lon']:.5f};\n" for e in manual + auto)
-        log(f"quiet list sent to {self.client_address[0]}: {len(manual)} by hand + {len(auto)} automatic")
+        # "=site": the board may also silence a POLICE network-NAME match from it
+        # there (older firmware ignores the tag and treats it as a quiet router)
+        body += "".join(f"{e['mac']}@{e['lat']:.5f},{e['lon']:.5f}=site;\n" for e in sites)
+        log(f"quiet list sent to {self.client_address[0]}: {len(manual)} by hand + {len(auto)} automatic"
+            f" + {len(sites)} LE sites")
         self.reply(200, body)
 
     # ---- quiet list (review page buttons) ----

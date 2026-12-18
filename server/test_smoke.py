@@ -21,6 +21,20 @@ WIFI 00:30:44:12:34:57 frames=BR ch=6 rssi=-60 secs=5 ago=500ms first=9000ms ssi
 ALERTS = """A drive=7 up=467 time=2026-11-25T18:29:02Z tier=LOW src=WIFI mac=00:30:44:12:34:56 best=-48 ch=6 dur=32 seen=44 label="Cradlepoint GW" ssid="GRTC-MT Wifi" at=40.64222,-75.49419 mph=8 tl=-70,-60 from=40.642,-75.495 to=40.6423,-75.4941 moved=640 cluster=yes why=[PRF_LO|]
 """
 
+# encounters: quick presses on one drive that say the same thing are one sighting
+from store import encounters, evidence
+_ms = [{"id": 1, "drive": 5, "mark": 1, "uptime": 100, "saw": "POLICE", "saw_effective": "POLICE", "followup_of": None},
+       {"id": 2, "drive": 5, "mark": 2, "uptime": 150, "saw": "POLICE", "saw_effective": "POLICE", "followup_of": None},
+       {"id": 3, "drive": 5, "mark": 3, "uptime": 400, "saw": "POLICE", "saw_effective": "POLICE", "followup_of": None},
+       {"id": 4, "drive": 5, "mark": 4, "uptime": 160, "saw": "NOTHING", "saw_effective": "NOTHING", "followup_of": None},
+       {"id": 5, "drive": 6, "n": 1, "mark": 1, "uptime": 120, "saw": "AUTO", "saw_effective": "AUTO", "followup_of": None}]
+_e = encounters(_ms)
+assert _e[1] == _e[2] != _e[3] and _e[4] != _e[2] and _e[5] == ("s", 5)
+assert evidence("[PRF_HI|ECHO|]", "WIFI", None) == "echo only"
+assert evidence("[PRF_HI|]", "WIFI", -80) == "Wi-Fi address"
+assert evidence("[BLE_ADDR|BLE_SVC|]", "BLE", -70) == "BT address + service"
+assert evidence("[SSID_LO|PROBE|]", "WIFI", -58) == "Wi-Fi searched name"
+
 # Microsoft CDP beacons: scenario 0x01, then device type in the low 5 bits (drive 220)
 from store import ble_ms_device
 assert ble_ms_device("1EFF0600010F2022B68D78AA44E23CF440F77F572703BA44E6A1771F5945DC") == "Windows laptop"
@@ -243,5 +257,32 @@ with tempfile.TemporaryDirectory() as d:
     receiver.quiet_write([])
     receiver.keep_write(["00:30:44:AA:00:01"])
     assert receiver.auto_quiet_list() == [] and receiver.auto_quiet_read()["keep"] == ["00:30:44:AA:00:01"]
+    del os.environ["AIRWATCH_DB"]
+# LE sites: an agency network NAME at one spot on 3 drives over 2+ days is a
+# site even beside a POLICE mark; an Axon there, or a name alerting by address
+# too, is not; the keep list overrides.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "site.db")
+    day = os.path.join(d, "2026-11-05")
+    os.makedirs(day)
+    al = []
+    for drive, date in ((1, "2026-11-01"), (2, "2026-11-02"), (3, "2026-11-03")):
+        for mac, label, tier, why in (("24:62:CE:00:00:01", "VA State Police", "HIGH", "[SSID_HI|]"),
+                                      ("00:25:DF:AA:00:02", "Axon", "HIGH", "[PRF_HI|]"),
+                                      ("24:62:CE:00:00:09", "State Police", "LOW", "[PRF_LO|SSID_LO|]")):
+            al.append(f'A drive={drive} up=100 time={date}T12:00:00Z tier={tier} src=WIFI mac={mac} best=-70 ch=6 '
+                      f'dur=3 seen=3 label="{label}" ssid="COVA-VASP" at=40.70000,-75.40000 mph=30 why={why}')
+    with open(os.path.join(day, "1_drive3_alerts.log"), "w") as f:
+        f.write("\n".join(al) + "\n")
+    with open(os.path.join(day, "2_drive4_marks.log"), "w") as f:
+        f.write("#MARK drive=3 mark=1 saw=POLICE type=DURING_ALERT uptime=100s heard=0 obs_dropped=0 "
+                "time=2026-11-03T12:00:01Z lat=40.70010 lon=-75.40000 mph=20 alerting=HIGH\n")
+    s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    s.ingest_all()
+    assert [e["mac"] for e in s.le_sites()] == ["24:62:CE:00:00:01"], s.le_sites()
+    assert s.le_sites(keep=["24:62:ce:00:00:01"]) == []
+    receiver.STORE = s
+    receiver.QUIET, receiver.KEEP = os.path.join(d, "quiet.txt"), os.path.join(d, "keep.txt")
+    assert [e["mac"] for e in receiver.le_sites_list()] == ["24:62:CE:00:00:01"]
     del os.environ["AIRWATCH_DB"]
 print("smoke test ok")

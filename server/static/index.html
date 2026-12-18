@@ -344,26 +344,28 @@ async marks(){
 async score(){
   const r=await get("api/scorecard");
   const pct=v=>v==null?'<span class="msg">—</span>':`<b style="color:${v>=50?"var(--hit)":"var(--false)"}">${v}%</b>`;
-  $("#score").innerHTML=`${help(`Every signature that has alerted, and how its alerts lined up with your marks. <b>Confirmed</b> = it was alerting at a mark
-   where you saw police; <b>false alarm</b> = alerting at a mark where you said nothing was there. <b>Moved</b> is how far you usually drove while hearing it
+  $("#score").innerHTML=`${help(`Every signature that has alerted, and how its alerts lined up with your marks. One row per signature <i>and</i> what it
+   rested on (<b>Evidence</b>): a device's own address, its network name, a name it searched for, WPS, Bluetooth address / service / company, or
+   <b>echo only</b> (only traffic sent to it was heard, never the device itself). <b>Confirmed</b> = it was alerting when you saw police;
+   <b>false alarm</b> = alerting when you said nothing was there. Both count encounters: several presses within 2 minutes on one drive are one. <b>Moved</b> is how far you usually drove while hearing it
    (a roadside router: a few hundred feet). Silenced Fire/EMS and quiet routers never count as false alarms. <b>Cluster</b> = alerts heard together with other police-type gear. A "?" signature that collects false alarms
    and no confirmations after a few weeks is a candidate to delete; one with confirmations, a candidate to promote. Click a column to sort.`)}
-   <div class="scroll"><table><thead><tr><th class="s">Signature</th><th class="s">Alerts</th><th class="s">Drives</th><th class="s">Devices</th>
+   <div class="scroll"><table><thead><tr><th class="s">Signature</th><th class="s">Evidence</th><th class="s">Alerts</th><th class="s">Drives</th><th class="s">Devices</th>
    <th class="s">Confirmed</th><th class="s">False alarms</th><th class="s">Hit rate</th><th class="s">Cluster</th><th class="s">Moved (median)</th></tr></thead><tbody>
-   ${r.map(s=>`<tr><td>${s.tiers.map(t=>tier(t)).join(" ")} ${esc(s.label)}</td><td>${s.alerts}</td><td>${s.drives}</td><td>${s.devices}</td>
-    <td>${s.confirmed}</td><td>${s.false}</td><td data-v="${s.hit_rate??-1}">${pct(s.hit_rate)}</td><td>${s.cluster||""}</td>
+   ${r.map(s=>`<tr><td>${s.tiers.map(t=>tier(t)).join(" ")} ${esc(s.label)}</td><td>${esc(s.evidence||"")}</td><td>${s.alerts}</td><td>${s.drives}</td><td>${s.devices}</td>
+    <td title="${s.hit_presses} presses">${s.confirmed}</td><td title="${s.false_presses} presses">${s.false}</td><td data-v="${s.hit_rate??-1}">${pct(s.hit_rate)}</td><td>${s.cluster||""}</td>
     <td data-v="${s.moved_median??-1}">${s.moved_median!=null?dist(s.moved_median):""}</td></tr>`).join("")
-    ||'<tr><td colspan="9" class="msg">No alerts yet.</td></tr>'}</tbody></table></div>`;
+    ||'<tr><td colspan="10" class="msg">No alerts yet.</td></tr>'}</tbody></table></div>`;
 },
 async police(){
   const p=await get("api/police");
-  $("#police").innerHTML=`${help(`Every mark where you saw police. Under each, what was heard there ranked by how interesting it is:
+  $("#police").innerHTML=`${help(`Every time you saw police (presses within 2 minutes on one drive are one sighting; what each press heard is merged). Under each, what was heard there ranked by how interesting it is:
    heard rarely anywhere else, strong (close), heard for a while as you drove (more likely in the vehicle than a house you passed),
    a police-type vendor (<span class="hint">green</span>), and not home internet gear.
    This is the comparison to use when the board missed a cruiser.`)}`+(p.sightings.length?p.sightings.map(s=>`<div class="card fcard">
-   <b>Drive ${s.drive} · mark ${s.mark}</b> ${kindTag(s.kind)} <span class="msg">${when(s.time)} · ${s.mph!=null?Math.round(s.mph)+" mph":""}
+   <b>Drive ${s.drive} · mark${s.presses&&s.presses.length>1?"s "+s.presses.join(", "):" "+s.mark}</b> ${kindTag(s.kind)} <span class="msg">${when(s.time)} · ${s.mph!=null?Math.round(s.mph)+" mph":""}
    ${s.lead?" · alerting on "+esc(s.lead):""}</span> ${mapLink(s.lat,s.lon)} · <a href="#drives/${s.drive}">drive ${s.drive}</a>
-   <div class="scroll"><table><thead><tr><th>Score</th><th>Transmitter</th><th>Vendor</th><th>Name</th><th>Signal</th><th title="Seconds it was heard in the 30 s before the mark">Heard</th><th>Other marks</th></tr></thead><tbody>
+   <div class="scroll"><table><thead><tr><th>Score</th><th>Transmitter</th><th>Vendor</th><th>Name</th><th>Signal</th><th title="Seconds it was heard in the 30 s before the mark">Heard</th><th title="Other sightings (encounters) it was heard at">Other sightings</th></tr></thead><tbody>
    ${s.candidates.map(c=>`<tr><td>${c.score}</td><td><span class="mac">${esc(c.kind)} ${esc(c.mac)}</span>${c.alerted?` <span class="t-LOW">alerted</span>`:""}</td>
      <td class="${c.hint?"hint":""}">${vend(c.vendor)}</td><td>${esc(c.ssid||c.name||"")}</td><td>${c.rssi??""}</td><td>${c.secs!=null?c.secs+" s":""}</td>
      <td>${c.other_marks}${c.nothing_marks?` (${c.nothing_marks} "nothing")`:""}</td></tr>`).join("")}</tbody></table></div></div>`).join(""):'<p class="msg">No police marks yet.</p>');
@@ -373,7 +375,8 @@ async finder(){
   const types=[...new Set(f.candidates.map(c=>c.type))].sort();
   $("#finder").innerHTML=`${help(`Every detail the board logged about each device (network names, names it searched for, vendor, codes in its
    beacons, WPS model, Bluetooth company / services / name), counted where you saw police
-   (${f.police_snapshots} sightings) versus everywhere else (${f.baseline_snapshots} other marks and background samples).
+   (${f.police_snapshots} sightings) versus everywhere else (${f.baseline_snapshots} other marks and background samples). Several presses within
+   2 minutes on one drive count as one sighting.
    Top of the list = heard at police sightings in several places and rarely otherwise: a candidate signature.
    "Already caught" = it already makes the board alert (silenced Fire/EMS and quiet routers don't count). "Too early" = seen at police marks on fewer than
    3 different drives: wait for more before trusting it. Wi-Fi fingerprints and Bluetooth maker data are recorded for discovery only; nothing alerts on them yet. Copy the suggested line and send it to Claude (or edit the firmware) to add it, at MAYBE first.`)}
@@ -424,7 +427,7 @@ async repeat(){
 // ---------------- Routers ----------------
 async fixed(){
   const [f,q,mv,aq]=await Promise.all([get("api/fixed"),get("api/quiet"),get("api/moves"),get("api/autoquiet")]),quiet=new Set(q.map(e=>e.mac));
-  const auto=new Map(aq.auto.map(e=>[e.mac,e])),kept=new Set(aq.keep);
+  const auto=new Map(aq.auto.map(e=>[e.mac,e])),kept=new Set(aq.keep),sites=new Map((aq.sites||[]).map(e=>[e.mac,e]));
   // quiet through another radio of the same router, listed near this spot (what the board does)
   const viaSib=e=>q.find(x=>x.mac!==e.mac&&sib(x.mac,e.mac)&&distM(x.lat,x.lon,e.lat,e.lon)<=300);
   $("#fixed").innerHTML=`<div class="card"><b>Alerting in the same spot</b>${help(`Things that alerted and were heard at the same spot (within 1,000 ft) on different drives: most likely a router on a building,
@@ -437,6 +440,7 @@ async fixed(){
     <td>${e.drives.length} <span class="msg">(${e.drives.join(", ")})</span></td><td>${dist(e.spread_m)}</td><td>${e.stationary?'<b>stationary</b>':e.watching?'<span class="msg">same spot</span>':'<span class="msg">moves</span>'}</td><td>${mapLink(e.lat,e.lon)}</td>
     <td>${quiet.has(e.mac)?`<span class="t-QUIET">quiet</span> <button class="b" data-rm="${esc(e.mac)}">unquiet</button>`
       :auto.has(e.mac)?`<span class="t-QUIET" title="Quiets itself: see Automatic quiet below">auto-quiet</span> <button class="b" data-keep="${esc(e.mac)}">keep alerting</button>`
+      :sites.has(e.mac)?`<span class="t-QUIET" title="An agency network that is always here: see LE sites below">LE site</span> <button class="b" data-keep="${esc(e.mac)}">keep alerting</button>`
       :kept.has(e.mac)?`<span class="msg">kept alerting</span> <button class="b" data-unkeep="${esc(e.mac)}">allow auto-quiet</button>`
       :viaSib(e)?`<span class="t-QUIET" title="Another radio of the same router is on the quiet list">quiet (via ${esc(viaSib(e).mac)})</span>`
       :e.at_police?`<span class="t-HIGH" title="Heard at a mark where you said police were there">police mark: can't quiet</span>`
@@ -453,6 +457,20 @@ async fixed(){
    ${aq.auto.length?`<div class="scroll"><table><thead><tr><th>Device</th><th>Drives</th><th>Days</th><th>Passes heard</th><th>Spread</th><th></th><th></th></tr></thead><tbody>
    ${aq.auto.map(e=>`<tr><td>${esc(e.label||"")} ${e.ssid?`"${esc(e.ssid)}"`:""}<div class="mac">${esc(e.mac)}</div></td><td>${e.drives}</td><td>${e.days}</td>
     <td>${Math.round(e.ratio*100)}% <span class="msg">of ${e.passed}</span></td><td>${dist(e.spread_m)}</td><td>${mapLink(e.lat,e.lon)}</td>
+    <td><button class="b" data-keep="${esc(e.mac)}">keep alerting</button></td></tr>`).join("")}</tbody></table></div>`
+   :'<p class="msg">Nothing qualifies right now.</p>'}
+   </div>
+   <div class="card"><b>LE sites</b> <span class="msg">(${aq.enabled?`${(aq.sites||[]).length} now`:"switched off with automatic quiet"})</span>
+   ${help(`Agency networks that are always in the same place - a State Police office's own Wi-Fi ("COVA-VASP", "VSP-RM", "Virginia_Hotspot"),
+   a campus police building, a "govt" building. An LE site means officers are often around, but its Wi-Fi being there every time you pass is not news,
+   so it doesn't beep. All of these must hold: it alerted only on its network <i>name</i> (an agency name, never a police device address, WPS or Bluetooth);
+   the same spot (within 1,000 ft) on 3+ drives on 2+ different days; heard on 80% or more of the drives that passed; never seen moving. Unlike automatic quiet,
+   a police mark nearby doesn't stop it - police near a police site is expected. Silent only within 1,000 ft of that spot and only that radio (and its other
+   radios): an Axon camera, a radio or anything else police-specific there alerts as usual, and the same name anywhere else alerts. Logged as "LE site".
+   <b>keep alerting</b> stops it for one.`)}
+   ${(aq.sites||[]).length?`<div class="scroll"><table><thead><tr><th>Network</th><th>Drives</th><th>Days</th><th>Passes heard</th><th>Spread</th><th>Police mark</th><th></th><th></th></tr></thead><tbody>
+   ${aq.sites.map(e=>`<tr><td>${esc(e.label||"")} ${e.ssid?`"${esc(e.ssid)}"`:""}<div class="mac">${esc(e.mac)}</div></td><td>${e.drives}</td><td>${e.days}</td>
+    <td>${Math.round(e.ratio*100)}% <span class="msg">of ${e.passed}</span></td><td>${dist(e.spread_m)}</td><td>${e.near_police_m!=null?dist(e.near_police_m)+" away":""}</td><td>${mapLink(e.lat,e.lon)}</td>
     <td><button class="b" data-keep="${esc(e.mac)}">keep alerting</button></td></tr>`).join("")}</tbody></table></div>`
    :'<p class="msg">Nothing qualifies right now.</p>'}
    ${aq.keep.length?`<p class="msg">Kept alerting: ${aq.keep.map(m=>`<span class="mono">${esc(m)}</span> <button class="b" data-unkeep="${esc(m)}">allow</button>`).join(" ")}</p>`:""}</div>
