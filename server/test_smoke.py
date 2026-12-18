@@ -34,6 +34,10 @@ assert evidence("[PRF_HI|ECHO|]", "WIFI", None) == "echo only"
 assert evidence("[PRF_HI|]", "WIFI", -80) == "Wi-Fi address"
 assert evidence("[BLE_ADDR|BLE_SVC|]", "BLE", -70) == "BT address + service"
 assert evidence("[SSID_LO|PROBE|]", "WIFI", -58) == "Wi-Fi searched name"
+from store import equipment, strength
+assert equipment("Axon Body Cam") == "Body camera" and equipment("Axon") == "Axon device (camera, TASER or dock)"
+assert equipment("VA State Police") == "Agency network" and equipment("Cradlepoint GW") == "Cellular router"
+assert strength("HIGH", "Wi-Fi address") == "police-specific" and strength("LOW", "echo only") == "indirect"
 
 # Microsoft CDP beacons: scenario 0x01, then device type in the low 5 bits (drive 220)
 from store import ble_ms_device
@@ -62,6 +66,8 @@ with tempfile.TemporaryDirectory() as d:
     s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
     s.ingest_all()
     assert s.summary()["marks"] == 1 and s.summary()["samples"] == 2
+    _j = s.journal()["alerts"]
+    assert _j and all({"equipment", "strength", "where", "with"} <= set(a["summary"]) for a in _j)
     for fn in (s.marks, s.journal, s.repeat, s.fixed, s.police, s.map, s.drives, s.finder, s.moves):
         fn()
     _m = s.mark(s.marks()[0]["id"])

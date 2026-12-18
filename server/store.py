@@ -313,6 +313,41 @@ def evidence(why, src, best):
     return "Wi-Fi " + " + ".join(parts) if parts else "Wi-Fi"
 
 
+# What kind of equipment each signature label points to (first match wins).
+# Review only: the board's labels and tiers are unchanged.
+EQUIPMENT = [
+    (r"Body ?Cam|BodyWorn|Vievu", "Body camera"),
+    (r"TASER", "Axon camera or TASER"),
+    (r"^Axon", "Axon device (camera, TASER or dock)"),
+    (r"WatchGuard|Digital Ally|Coban|ICOP|L-?3 ?Mobile|Arbitrator|PRO-Vision|Safety Vision|Utility|i-PRO",
+     "In-car or body video"),
+    (r"Radar|Stalker|Kustom|Decatur", "Speed radar"),
+    (r"ALPR", "Plate reader (ALPR)"),
+    (r"Drone", "Drone"),
+    (r"Federal Signal", "Lights / siren controller"),
+    (r"Motorola|Harris|L-3 Comms|Cobham", "Radio / Motorola gear"),
+    (r"Getac|Toughbook|Toughpad|Panasonic|Mobile Terminal|Govt laptop|Zebra|Havis|Gamber", "Laptop / terminal / dock"),
+    (r"LE site|State Police|VA State|Police Network|Govt network|Sheriff", "Agency network"),
+    (r"Cradlepoint|Sierra|Peplink|Pepwave|FirstNet|GRTC|Patrol Unit|Police Dept", "Cellular router"),
+]
+
+
+def equipment(label):
+    for pat, name in EQUIPMENT:
+        if re.search(pat, label or "", re.I):
+            return name
+    return "Other"
+
+
+def strength(tier, ev):
+    """How much the alert says about police being near, in words."""
+    if tier in ("QUIET", "IGNORED_FLEET", "SILENCED"):
+        return "silenced"
+    if ev == "echo only":
+        return "indirect"            # only traffic sent to it was heard
+    return {"HIGH": "police-specific", "LOW": "possible", "ECHO": "faint clue"}.get(tier, "other")
+
+
 def wifi_names(ssid, frames, probes, joined, logs_joins):
     """Network names a Wi-Fi line shows the device joined / searched for.
     logs_joins: the firmware writes joined= (mark header has phone_shed=), so
@@ -697,6 +732,7 @@ class Store:
                 r["vendor"] = self.vendor(r["mac"])
                 r["end"] = iso_plus_s(r["time"], r["dur"])
                 r.pop("raw", None)
+            self._summarise(rows)
             freq = [dict(r) for r in c.execute(
                 "SELECT mac, MAX(label) AS label, MAX(ssid) AS ssid, COUNT(*) AS alerts, COUNT(DISTINCT drive) AS drives, "
                 f"MAX(time) AS last, MAX(best) AS best FROM alerts WHERE tier IN {BEEP_SQL} GROUP BY mac HAVING drives > 1 "
@@ -704,6 +740,59 @@ class Store:
             for r in freq:
                 r["vendor"] = self.vendor(r["mac"])
             return {"alerts": rows, "frequent": freq}
+
+    def _summarise(self, rows, with_s=60):
+        """One plain summary per alert, kept apart: WHAT it is (equipment),
+        HOW strong the evidence is, and WHERE it was - a fixed spot, something
+        that moves, travelled with you, you were stopped, or you drove past
+        (which says nothing either way). Plus the other kinds of police gear
+        alerting on the same drive within with_s seconds: independent families
+        of equipment together say more than any one. Review only."""
+        fixed = {f["mac"]: f for f in self.fixed() if f["stationary"]}
+        movers = {m["mac"]: m for m in self.moves(min_places=3)}
+        by_drive = {}
+        for r in rows:
+            ev = evidence(r["why"], r["src"], r["best"])
+            eq = equipment(r["label"])
+            if r["label"] == "Govt laptop" and ev == "Wi-Fi network name":
+                eq = "Agency network"          # older builds: an access point named "govt"
+            r["summary"] = {"equipment": eq, "evidence": ev, "strength": strength(r["tier"], ev)}
+            by_drive.setdefault(r["drive"], []).append(r)
+        for r in rows:
+            sm, mac = r["summary"], r["mac"]
+            if mac in fixed:
+                sm["where"] = "fixed spot"
+                sm["where_note"] = f"same spot on {len(fixed[mac]['drives'])} drives"
+            elif mac in movers:
+                m = movers[mac]
+                sm["where"] = "moves"
+                sm["where_note"] = f"heard in {m['places']} places" + (
+                    f", went {m['with_you'][0]['km'] / 1.60934:.1f} mi with you on drive {m['with_you'][0]['drive']}"
+                    if m["with_you"] else "")
+            elif (r["moved"] or 0) >= 1200:
+                sm["where"] = "travelled with you"
+                sm["where_m"] = r["moved"]
+            elif r["mph"] is not None and r["mph"] < 3:
+                sm["where"] = "you were stopped"
+            elif r["moved"] is not None:
+                sm["where"] = "drove past"
+                sm["where_m"] = r["moved"]
+            else:
+                sm["where"] = "unknown"
+        for r in rows:
+            sm = r["summary"]
+            # other kinds of police gear alerting at the same time: not silenced,
+            # not a fixed spot, not an agency site's own Wi-Fi
+            t0 = r["up"] or 0
+            other = set()
+            for o in by_drive.get(r["drive"], []):
+                if (o is r or o["tier"] not in ALERT_TIERS or o["summary"]["equipment"] == sm["equipment"]
+                        or o["summary"].get("where") == "fixed spot" or o["summary"]["equipment"] == "Agency network"):
+                    continue
+                o0, o1 = o["up"] or 0, (o["up"] or 0) + (o["dur"] or 0)
+                if o0 - with_s <= t0 <= o1 + with_s or t0 - with_s <= o0 <= t0 + (r["dur"] or 0) + with_s:
+                    other.add(o["summary"]["equipment"])
+            sm["with"] = sorted(other)
 
     def repeat(self):
         with self.db() as c:

@@ -181,9 +181,32 @@ let stackQueued=false;new MutationObserver(()=>{if(stackQueued)return;stackQueue
  .observe($("#main"),{childList:true,subtree:true});
 
 // ---- shared pieces ----
+// One line per alert, three separate questions: WHAT it is, HOW strong the
+// evidence is, WHERE it was (fixed / moves / with you / you stopped / drove past).
+const STRENGTH={"police-specific":"var(--high)","possible":"var(--low)","indirect":"var(--echo)","faint clue":"var(--echo)","silenced":"var(--mute)"};
+function summaryLine(a){const s=a.summary;if(!s)return"";
+  const where={"fixed spot":`fixed spot (${esc(s.where_note||"")})`,"moves":`moves: ${esc(s.where_note||"")}`,
+    "travelled with you":`travelled with you for ${dist(s.where_m)}`,"you were stopped":"you were stopped nearby",
+    "drove past":s.where_m>=30?`you drove past (heard over ${dist(s.where_m)})`:"heard briefly as you drove",
+    "unknown":"no position"}[s.where]||esc(s.where);
+  return `<div class="msg sum"><b>${esc(s.equipment)}</b> · <span style="color:${STRENGTH[s.strength]||"inherit"}" title="${esc(s.evidence)}">${esc(s.strength)}</span>
+   <span class="msg">(${esc(s.evidence)})</span> · ${where}${s.with&&s.with.length?` · <span title="Other kinds of police gear alerting within a minute on this drive (fixed spots and agency sites left out)">with ${s.with.map(esc).join(", ")}</span>`:""}</div>`}
+// A drive in three lines: police-type equipment by how strong the evidence was
+// (fixed spots counted apart), and agency sites passed.
+function driveSummary(alerts){
+  const live=alerts.filter(a=>a.summary&&["HIGH","LOW","ECHO"].includes(a.tier));
+  const fam=(list)=>{const m={};for(const a of list){const k=a.summary.equipment;(m[k]=m[k]||{n:0,fixed:0}).n++;if(a.summary.where==="fixed spot")m[k].fixed++}
+    return Object.entries(m).sort((x,y)=>y[1].n-x[1].n).map(([k,v])=>`${esc(k)} ${v.n}${v.fixed?` <span class="msg">(${v.fixed} at fixed spots)</span>`:""}`).join(", ")};
+  const notSite=live.filter(a=>a.summary.equipment!=="Agency network");
+  const strong=notSite.filter(a=>a.summary.strength==="police-specific"),maybe=notSite.filter(a=>a.summary.strength!=="police-specific");
+  const sites=alerts.filter(a=>a.summary&&a.summary.equipment==="Agency network");
+  const row=(t,c,x)=>x?`<div><span style="color:${c}">${t}</span>: ${x}</div>`:"";
+  const out=row("Police-specific equipment","var(--high)",fam(strong))+row("Possible / indirect","var(--low)",fam(maybe))
+   +(sites.length?`<div><span style="color:var(--echo)">Agency networks / sites</span>: ${[...new Set(sites.map(a=>a.ssid||a.label))].map(esc).join(", ")}</div>`:"");
+  return out?`<div class="msg" style="margin-top:6px">${out}<div>No alert is not proof no officer was near: the board only hears 2.4 GHz Wi-Fi and Bluetooth.</div></div>`:""}
 function journalRow(a,i){return `<tr class="click" data-i="${i}"><td data-v="${esc(a.time||"")}">${when(a.time)}<div class="msg">drive ${a.drive}</div></td><td data-v="${esc(a.end||"")}">${clock(a.end)}</td>
   <td>${tier(a.tier)} ${esc(a.label||"")} ${a.ssid?`"${esc(a.ssid)}"`:""}${asked(a)}
-  <div class="mac">${esc(a.src)} ${esc(a.mac)} · ${vend(a.vendor)}${a.ongoing?" · cut short":""}${a.ended?" · ended: "+esc(a.ended):""}</div>${a.cluster?'<span class="tag" style="background:var(--low)" title="Heard together with other police-type gear">cluster</span>':""}</td>
+  <div class="mac">${esc(a.src)} ${esc(a.mac)} · ${vend(a.vendor)}${a.ongoing?" · cut short":""}${a.ended?" · ended: "+esc(a.ended):""}</div>${summaryLine(a)}${a.cluster?'<span class="tag" style="background:var(--low)" title="Heard together with other police-type gear">cluster</span>':""}</td>
   <td>${a.best??""}</td><td>${spark(a.tl)||'<span class="msg">—</span>'}</td><td data-v="${a.dur??""}">${a.dur!=null?a.dur+" s":""}</td><td>${a.mph!=null?Math.round(a.mph)+" mph":""}</td><td data-v="${a.moved??""}">${a.moved!=null?dist(a.moved):""}</td><td>${mapLink(a.lat,a.lon)}</td></tr>`}
 function alertDetail(a){return `${a.tl?spark(a.tl,620,150,true)+`<p class="msg">Strongest signal in each second from ${clock(a.time)}. A single rise and fall = something you drove past;
    a long flat line = something moving with you; a short sharp spike = something passing the other way.</p>`:'<p class="msg">No signal timeline (logged before the board recorded them).</p>'}
@@ -542,7 +565,7 @@ async function driveDetail(n,ds,j,ms,dr){
    <div class="card"><b>Drive ${n}</b> <span class="msg">${d.first?`${day(d.first)}, ${hm(d.first)}–${hm(d.last)}${len!=null?" · "+dur(len):""}`:"no GPS time"}</span>
    <div class="msg" style="margin:6px 0 0">${cnt("HIGH")?`<span class="t-HIGH">${cnt("HIGH")} POLICE</span> · `:""}${cnt("LOW")} MAYBE${cnt("ECHO")?` · ${cnt("ECHO")} MINOR`:""}${cnt("QUIET")?` · ${cnt("QUIET")} quiet`:""}${cnt("IGNORED_FLEET")?` · ${cnt("IGNORED_FLEET")} silenced`:""}
     · ${marks.length} mark${marks.length===1?"":"s"} ${marks.map(m=>kindTag(m.kind)).join(" ")}
-    ${health?` · board: ${health.drops||health.ble_drops?`<span class="t-HIGH">${health.drops+health.ble_drops} target frames lost</span>`:"no frames lost"}${health.ble==="off"?' · <span class="t-HIGH">Bluetooth OFF</span>':""}`:""}</div></div>
+    ${health?` · board: ${health.drops||health.ble_drops?`<span class="t-HIGH">${health.drops+health.ble_drops} target frames lost</span>`:"no frames lost"}${health.ble==="off"?' · <span class="t-HIGH">Bluetooth OFF</span>':""}`:""}</div>${driveSummary(alerts)}</div>
    <div class="card" style="padding:8px"><div class="legend msg" style="margin:0 0 6px">${legend()}<span><i class="dot" style="background:#5aa9ff"></i>route (from background samples, marks and alerts)</span></div><div id="dmap"></div></div>
    <div class="card"><b>What happened, in order</b><p class="msg">Alerts (tap one for its signal over time) and your marks (tap one for everything heard, or to fix it).</p>
    <div class="scroll"><table><thead><tr>${JHEAD}</tr></thead><tbody id="dt">
