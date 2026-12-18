@@ -20,3 +20,4 @@ build/
 
 # Written by the log server builder
 airwatch_v2/build_id.h
+__pycache__/
