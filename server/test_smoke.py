@@ -114,6 +114,10 @@ with tempfile.TemporaryDirectory() as d:
     assert f[("Wi-Fi fingerprint", "1A2B3C4D")]["base_hits"] == 0   # the DURING_ALERT sample is left out
     assert not f[("Bluetooth maker data", "004C:1202")]["caught"]   # alerted=QUIET is not "caught"
     assert any(c["value"] == "govt" for c in s.finder()["candidates"])
+    # ranking: a lead that is far more common at police sightings beats one heard everywhere
+    import math as _m
+    for _c in s.finder()["candidates"]:
+        assert _c["score"] <= max(0.0, _m.log2(_c["lift"])) * _m.log2(1 + _c["places"]) + 1e-6, _c
     assert any(c["type"] == "Network name" and c["value"] == "GRTC-Fleet" for c in s.finder()["candidates"])
     # newer firmware (phone_shed= in the header): joins only from joined=, so a
     # probed name followed by an auth / deauth frame (M) is not a "Network name"

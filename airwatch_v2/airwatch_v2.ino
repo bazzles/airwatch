@@ -809,6 +809,11 @@ const SSIDTarget ssidTargets[] = {
   // "PD-R1900" on a Cradlepoint at a confirmed police sighting (drive 191,
   // Dec 2026). POLICE, prefix only; drop to MAYBE if it ever gets noisy.
   {"PD-",         "Police Dept",       CAT_HIGH_CONF, MATCH_PREFIX},
+  // "NextDVP-U<serial>" on MikroTik radios: one at a confirmed police sighting
+  // (drive 91) that also sits at a State Police office (drives 168, 204), and
+  // another beside a confirmed cruiser (drive 143). Product unidentified -
+  // possibly in-car video that uploads at the station. MAYBE, to gather more.
+  {"NEXTDVP-",    "NextDVP unit?",     CAT_LOW_CONF,  MATCH_PREFIX},
   // Laptops probing for "govt" at three police sightings (drives 129, 173,
   // 220), but also on drives 204, 205, 209, 211, 215 and 219 with no police
   // confirmed (two of them beside a "govt" building). Whole word, MAYBE.

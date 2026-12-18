@@ -62,6 +62,10 @@ POLICE_HINTS = ("AXON", "TASER", "WATCHGUARD", "DIGITAL ALLY", "MOTOROLA SOLUTIO
 # Home internet gateways and extenders: never the cruiser, so ranked down.
 HOME_SSID = re.compile(r"^(FIOS|VERIZON|TMOBILE|XFINITY|ATT|SPECTRUM|MYSPECTRUM|CBCI|NETGEAR\d|ORBI|"
                        r"LINKSYS|TP-LINK|DIRECT-|HP-|EERO|GOOGLE|NEST|RING|ROKU|ARLO|SONOS)", re.I)
+# Bluetooth company IDs the board treats as phone-type (blePhoneCompanyIds):
+# Apple, Microsoft, Samsung. Kept in marks, left out of background samples.
+PHONE_TYPE_CIDS = {"004C", "0006", "0075"}
+
 # Bluetooth names of smart-home gear (lights, garage openers, solar, plugs).
 HOME_BLE_NAME = re.compile(r"^(GOVEE|IHOMENT|ELK-BLE|NANOLEAF|MYQ|C-BY-GE|ENVOY|DREO|IOTBT|\[TV\]|"
                            r"SAMSUNG.*TV|LG.*TV|HUE|WYZE|KASA|TUYA|SMART ?PLUG)", re.I)
@@ -391,6 +395,7 @@ LABELS = {
     "VA State network": (_E["agency"], "unknown", False), "Govt network": (_E["agency"], "building", False),
     "LE site": (_E["agency"], "building", False), "Sheriff Dept": (_E["named"], "unknown", True),
     "Police Network": (_E["named"], "unknown", True), "Police Dept": (_E["named"], "unknown", False),
+    "NextDVP unit?": ("NextDVP unit (unidentified; MikroTik radio)", "unknown", True),
     "Patrol Unit": (_E["named"], "unknown", False),
 }
 NAME_ONLY_FAMILIES = (_E["agency"], _E["named"])
@@ -1394,7 +1399,7 @@ class Store:
             logs_joins = {i for i, m in snaps.items() if "phone_shed=" in (m["header"] or "")}
             feats = {}   # (type, value) -> {"police": set(mark ids), "base": set(mark ids), "ex": [...], "caught": bool}
             for l in c.execute("SELECT mark_id, kind, mac, rssi, ssid, name, cid, adv, wps, vie, frames, probes, "
-                               "joined, fp, alerted FROM lines WHERE kind IN ('WIFI','BLE')"):
+                               "joined, fp, alerted, addr FROM lines WHERE kind IN ('WIFI','BLE')"):
                 mid = l["mark_id"]
                 if mid not in snaps or mid in during:
                     continue
@@ -1428,7 +1433,13 @@ class Store:
                 if v and v != "(random)":
                     keys.append(("Vendor", v))
                 for k in keys:
-                    e = feats.setdefault(k, {"police": set(), "base": set(), "ex": [], "caught": False, "macs": set()})
+                    e = feats.setdefault(k, {"police": set(), "base": set(), "ex": [], "caught": False, "macs": set(),
+                                             "phone": False})
+                    # The board keeps phone-type adverts (a random address with an
+                    # Apple / Microsoft / Samsung ID, no signature) out of background
+                    # samples, so they may only be compared with other marks.
+                    e["phone"] |= (l["kind"] == "BLE" and l["addr"] != "public"
+                                   and (l["cid"] or "").upper() in PHONE_TYPE_CIDS and not l["alerted"])
                     (e["police"] if mid in police else e["base"]).add(mid)
                     e["caught"] |= l["alerted"] in ALERT_TIERS
                     e["macs"].add(l["mac"])
@@ -1437,11 +1448,17 @@ class Store:
                         e["ex"].append({"mac": l["mac"], "rssi": l["rssi"], "drive": m["drive"], "mark": m["mark"]})
         enc = encounters(snaps.values())
         n_pol, n_base = len({enc[i] for i in police}), len({enc[i] for i in base})
+        base_marks = {i for i in base if snaps[i]["saw"] != "AUTO"}
+        n_base_marks = len({enc[i] for i in base_marks})
         out = []
         for (typ, val), e in feats.items():
             if not e["police"]:
                 continue
-            pol_e, base_e = {enc[i] for i in e["police"]}, {enc[i] for i in e["base"]}
+            pol_e = {enc[i] for i in e["police"]}
+            if e["phone"]:                     # marks only: samples never hold these
+                base_e, n_b = {enc[i] for i in e["base"] & base_marks}, n_base_marks
+            else:
+                base_e, n_b = {enc[i] for i in e["base"]}, n_base
             # separate places (500 m apart) among the police sightings it was heard at
             # (marks without a GPS fix count together as at most one extra place)
             places, no_fix = [], False
@@ -1455,12 +1472,18 @@ class Store:
                 places.append(None)
             drives = {snaps[i]["drive"] for i in e["police"]}
             rate_p = len(pol_e) / max(n_pol, 1)
-            rate_b = (len(base_e) + 0.5) / (n_base + 1)
+            rate_b = (len(base_e) + 0.5) / (n_b + 1)
             lift = rate_p / rate_b
-            score = len(places) * math.log2(1 + lift) * (1.0 if len(drives) > 1 else 0.6)
+            # How much MORE common at police sightings than elsewhere, then how
+            # many places: something every car or house has (lift ~1) scores ~0
+            # however many places it turns up in, instead of topping the list.
+            # Fewer than 3 drives ranks lower: two can be a coincidence.
+            score = (max(0.0, math.log2(lift)) * math.log2(1 + len(places))
+                     * (1.0 if len(drives) >= 3 else 0.5 if len(drives) == 2 else 0.3))
             out.append({"type": typ, "value": val, "label": self._feature_label(typ, val),
                         "places": len(places), "drives": sorted(drives), "police_marks": len(pol_e),
-                        "police_presses": len(e["police"]), "base_hits": len(base_e), "lift": round(lift, 1), "score": round(score, 2),
+                        "police_presses": len(e["police"]), "base_hits": len(base_e), "base_of": n_b,
+                        "lift": round(lift, 1), "score": round(score, 2),
                         "caught": e["caught"], "devices": len(e["macs"]), "examples": e["ex"],
                         "early": len(drives) < 3,      # fewer than 3 drives: could be coincidence
                         "suggest": self._suggest(typ, val, e["macs"])})
