@@ -242,6 +242,13 @@ with tempfile.TemporaryDirectory() as d:
     m = receiver.STORE.mark(mid)
     assert m["saw_effective"] == "POLICE" and any(n["text"] == "it was  there" for n in m["notes"])
     assert note({"drive": 7, "mark": 1, "saw": "MAYBE"}) == 400
+    # unsure: kept, shown, counted as neither police nor nothing
+    assert note({"drive": 7, "mark": 1, "saw": "UNSURE"}) == 200
+    m = receiver.STORE.mark(mid)
+    assert m["saw_effective"] == "UNSURE" and m["kind"] == "unsure"
+    assert receiver.STORE.police()["sightings"] == [] and receiver.STORE.finder()["police_snapshots"] == 0
+    assert all(r["confirmed"] == 0 and r["false"] == 0 for r in receiver.STORE.scorecard())
+    assert note({"drive": 7, "mark": 1, "saw": "POLICE"}) == 200
     # a rebuilt database keeps the corrections
     os.environ["AIRWATCH_DB"] = os.path.join(d, "rebuilt", "airwatch.db")
     rebuilt = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)

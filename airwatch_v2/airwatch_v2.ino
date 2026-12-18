@@ -6368,7 +6368,8 @@ static void maintEnter(uint32_t now, const char* why) {
   WiFi.setHostname(DEVICE_HOSTNAME);
   WiFi.setAutoReconnect(true);
   // Mesh (UniFi etc.): look on every channel and join the strongest access
-  // point with this name, not the first one heard.
+  // point with this name, not the first one heard. (Not for the fast join
+  // below, which goes straight to the one just heard.)
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
   WiFi.setTxPower(WEB_TX_POWER_HOME);
@@ -6407,10 +6408,18 @@ static void maintEnter(uint32_t now, const char* why) {
   const int8_t bestRssi = homeBestRssi;
   portEXIT_CRITICAL(&homeBestMux);
   maintFastJoin = (ch >= 1 && ch <= 14 && (millis() - bestAt) < 10000UL);
+  // Parked at home: Bluetooth scanning shares the one radio with Wi-Fi, so it
+  // pauses from the start of joining (it used to pause only once joined, for
+  // the upload). Every way out of home mode reboots, which restarts it.
+  uploadPause();
   if (maintFastJoin) {
     Console.printf("[HOME] fast join: %02X:%02X:%02X:%02X:%02X:%02X on channel %u (%d dBm)\n",
                    bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5],
                    static_cast<unsigned>(ch), static_cast<int>(bestRssi));
+    // That exact access point on that channel: no scan. With the all-channel
+    // scan method the channel is only where the scan STARTS - it still swept
+    // every channel first, which took ~5 s of every arrival (assoc_ms).
+    WiFi.setScanMethod(WIFI_FAST_SCAN);
     WiFi.begin(HOME_WIFI_SSID, HOME_WIFI_PASSWORD, ch, bssid);
   } else {
     WiFi.begin(HOME_WIFI_SSID, HOME_WIFI_PASSWORD);
@@ -6885,6 +6894,7 @@ static void maintTick(uint32_t now) {
         maintFastJoin = false;
         Console.println(F("[HOME] fast join did not connect: scanning all channels"));
         WiFi.disconnect(false, false);
+        WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);   // the strongest access point with this name
         WiFi.begin(HOME_WIFI_SSID, HOME_WIFI_PASSWORD);
       } else if ((now - maintStartedAt) >= MAINT_JOIN_TIMEOUT_MS) {
         maintExit("could not join home Wi-Fi in 20 s (out of range, or check secrets.h) - will retry", MAINT_EXIT_RETRY);

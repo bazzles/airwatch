@@ -400,8 +400,9 @@ class Handler(BaseHTTPRequestHandler):
         except (KeyError, TypeError, ValueError):
             return self.reply(400, "need drive and mark")
         saw = str(req.get("saw") or "").upper()
-        if saw not in ("", "POLICE", "NOTHING"):
-            return self.reply(400, "saw is POLICE or NOTHING")
+        # UNSURE: kept, but counted as neither police nor nothing anywhere
+        if saw not in ("", "POLICE", "NOTHING", "UNSURE"):
+            return self.reply(400, "saw is POLICE, NOTHING or UNSURE")
         text = re.sub(r'[\r\n"]', " ", str(req.get("text") or ""))[:200].strip()
         if not saw and not text:
             return self.reply(400, "nothing to save")

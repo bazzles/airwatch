@@ -47,7 +47,10 @@ CREATE INDEX IF NOT EXISTS alerts_tier ON alerts(tier);
 """
 
 KINDS = {("POLICE", "DURING_ALERT"): "hit", ("POLICE", "NO_ALERT"): "miss",
-         ("NOTHING", "DURING_ALERT"): "false", ("NOTHING", "NO_ALERT"): "none"}
+         ("NOTHING", "DURING_ALERT"): "false", ("NOTHING", "NO_ALERT"): "none",
+         # the owner's "not sure what was there": kept and shown, but counted as
+         # neither police nor nothing in any analysis
+         ("UNSURE", "DURING_ALERT"): "unsure", ("UNSURE", "NO_ALERT"): "unsure"}
 
 # Vendors worth pointing out in the police-sighting comparison.
 POLICE_HINTS = ("AXON", "TASER", "WATCHGUARD", "DIGITAL ALLY", "MOTOROLA SOLUTIONS", "GETAC",
@@ -1386,7 +1389,8 @@ class Store:
             # Background samples taken while something was alerting are left out of
             # the baseline: they would count the alerting device against itself.
             during = {i for i, m in snaps.items() if m["saw"] == "AUTO" and m["type"] == "DURING_ALERT"}
-            base = set(snaps) - police - during
+            unsure = {i for i, m in snaps.items() if m["saw_effective"] == "UNSURE"}
+            base = set(snaps) - police - during - unsure      # "not sure" is not evidence either way
             logs_joins = {i for i, m in snaps.items() if "phone_shed=" in (m["header"] or "")}
             feats = {}   # (type, value) -> {"police": set(mark ids), "base": set(mark ids), "ex": [...], "caught": bool}
             for l in c.execute("SELECT mark_id, kind, mac, rssi, ssid, name, cid, adv, wps, vie, frames, probes, "

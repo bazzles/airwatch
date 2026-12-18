@@ -34,7 +34,7 @@ details.help[open] summary{margin-bottom:4px}details.help .msg{margin:4px 0 6px}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--mute);font-weight:500;font-size:12px}tr.click{cursor:pointer}tr.click:hover{background:#1d232b}
 .tag{display:inline-block;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:600;color:#000}
-.k-hit{background:var(--hit)}.k-miss{background:var(--miss)}.k-false{background:var(--false)}.k-none,.k-unknown{background:var(--none)}
+.k-hit{background:var(--hit)}.k-miss{background:var(--miss)}.k-false{background:var(--false)}.k-none,.k-unknown{background:var(--none)}.k-unsure{background:#8957e5;color:#fff}
 .t-HIGH{color:var(--high)}.t-LOW{color:var(--low)}.t-ECHO,.t-QUIET{color:var(--echo)}.t-IGNORED_FLEET,.t-SILENCED{color:var(--mute)}.t-OK{color:var(--hit)}
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin:0 0 12px}
 .stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
@@ -90,7 +90,7 @@ const TABS=[
  {id:"board",label:"Board",views:[["board","Board health"]]},
  {id:"export",label:"Export",views:[["export","Export for Claude"]]}];
 const VIEW_TAB={};TABS.forEach(t=>t.views.forEach(([v])=>VIEW_TAB[v]=t.id));
-const KIND={hit:"Confirmed",miss:"Missed",false:"False alarm",none:"Nothing there",unknown:"?"};
+const KIND={hit:"Confirmed",miss:"Missed",false:"False alarm",none:"Nothing there",unsure:"Unsure",unknown:"?"};
 const $=s=>document.querySelector(s);
 // Distances are kept in metres; shown in feet (short) or miles.
 const dist=m=>m==null||m===""?"":(m<322?Math.round(m*3.28084/10)*10+" ft":(m/1609.34).toFixed(1)+" mi");
@@ -539,8 +539,8 @@ async export(){
 }};
 
 // ---------------- Drives: the list, and one drive ----------------
-const KCOL={hit:"#3fb950",miss:"#f85149",false:"#d29922",none:"#6e7681",unknown:"#6e7681"},TCOL={HIGH:"#f85149",LOW:"#d29922",ECHO:"#5aa9ff",QUIET:"#5aa9ff",IGNORED_FLEET:"#6e7681"};
-const legend=()=>Object.entries({hit:"confirmed",miss:"missed",false:"false alarm",none:"nothing there"}).map(([k,l])=>`<span><i class="dot" style="background:${KCOL[k]}"></i>${l}</span>`).join("")+
+const KCOL={hit:"#3fb950",miss:"#f85149",false:"#d29922",none:"#6e7681",unsure:"#8957e5",unknown:"#6e7681"},TCOL={HIGH:"#f85149",LOW:"#d29922",ECHO:"#5aa9ff",QUIET:"#5aa9ff",IGNORED_FLEET:"#6e7681"};
+const legend=()=>Object.entries({hit:"confirmed",miss:"missed",false:"false alarm",none:"nothing there",unsure:"unsure"}).map(([k,l])=>`<span><i class="dot" style="background:${KCOL[k]}"></i>${l}</span>`).join("")+
   `<span><i class="dot" style="border:2px solid #f85149"></i>POLICE alert</span><span><i class="dot" style="border:2px solid #d29922"></i>MAYBE alert (dashed: first → last heard)</span><span><i class="dot" style="border:2px solid #a371f7"></i>fixed router</span>`;
 let DRV=null;   // drives, journal and marks, loaded once per refresh
 async function driveData(){if(!DRV||!loaded.drives){loaded.drives=true;const [ds,j,ms,dr]=await Promise.all([get("api/drives"),get("api/journal"),get("api/marks"),get("api/drops")]);DRV={ds,j,ms,dr}}return DRV}
@@ -621,8 +621,8 @@ function boardProblems(fw,dr,rs,hl){
 function markFix(m){
   const cur=m.saw_effective,b=(v,l)=>`<button class="b" data-fix="${v}" style="${cur===v?"outline:2px solid var(--acc)":""}">${l}</button>`;
   return `<div class="fix" data-drive="${m.drive}" data-mark="${m.mark}" style="margin:6px 0 10px">
-   <b>You said:</b> ${cur==="POLICE"?"police were there":cur==="NOTHING"?"nothing was there":esc(cur||"?")}${cur!==m.saw?` <span class="msg">(corrected; board said ${esc(m.saw)})</span>`:""}
-   &nbsp; ${b("POLICE","Police")} ${b("NOTHING","Nothing")}
+   <b>You said:</b> ${cur==="POLICE"?"police were there":cur==="NOTHING"?"nothing was there":cur==="UNSURE"?"not sure (counted as neither)":esc(cur||"?")}${cur!==m.saw?` <span class="msg">(corrected; board said ${esc(m.saw)})</span>`:""}
+   &nbsp; ${b("POLICE","Police")} ${b("NOTHING","Nothing")} <span title="Keep the press, but count it as neither police nor nothing anywhere">${b("UNSURE","Unsure")}</span>
    <input class="fixtext" placeholder="note (optional)" maxlength="200" style="width:220px;max-width:100%"> <button class="b" data-fix="">save note</button>
    ${(m.notes||[]).filter(n=>n.text).map(n=>`<div class="msg">note: ${esc(n.text)}</div>`).join("")}</div>`}
 document.addEventListener("click",async ev=>{const b=ev.target.closest("[data-fix]");if(!b)return;const box=b.closest(".fix");
