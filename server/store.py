@@ -845,7 +845,7 @@ class Store:
                 r["vendor"] = self.vendor(r["mac"])
             return {"alerts": rows, "frequent": freq}
 
-    def _summarise(self, rows, with_s=60):
+    def _summarise(self, rows, with_s=60, with_m=305):
         """One plain summary per alert, kept apart: WHAT it is (equipment),
         HOW strong the evidence is, and WHERE it was - a fixed spot, something
         that moves, travelled with you, you were stopped, or you drove past
@@ -898,8 +898,17 @@ class Store:
                         or o["summary"]["strength"] in ("indirect", "silenced")):
                     continue
                 o0, o1 = o["up"] or 0, (o["up"] or 0) + (o["dur"] or 0)
-                if o0 - with_s <= t0 <= o1 + with_s or t0 - with_s <= o0 <= t0 + (r["dur"] or 0) + with_s:
-                    other.add(o["summary"]["equipment"])
+                if not (o0 - with_s <= t0 <= o1 + with_s or t0 - with_s <= o0 <= t0 + (r["dur"] or 0) + with_s):
+                    continue
+                # and close enough that the board could hear both from about the
+                # same spot: at 70 mph a minute is over a mile. Strongest points
+                # within with_m (1,000 ft); without positions, within 20 s.
+                if None not in (r["lat"], o["lat"]):
+                    if dist_m(r["lat"], r["lon"], o["lat"], o["lon"]) > with_m:
+                        continue
+                elif abs(o0 - t0) > 20:
+                    continue
+                other.add(o["summary"]["equipment"])
             sm["with"] = sorted(other)
 
     def device(self, mac):

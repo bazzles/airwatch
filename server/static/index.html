@@ -198,7 +198,7 @@ function summaryLine(a){const s=a.summary;if(!s)return"";
     "unknown":"no position"}[s.where]||esc(s.where);
   return `<div class="msg sum"><b>${esc(s.equipment)}</b>${s.uncertain?' <span title="The identification itself is uncertain">(unconfirmed)</span>':""}
    · <span style="color:${STRENGTH[s.strength]||"inherit"}" title="${esc(STRENGTH_HELP[s.strength]||"")}">${esc(s.strength)}</span>
-   <span class="msg">(${esc(s.evidence)})</span> · ${where} · <span title="Tied to a vehicle? From what this equipment usually is and where it was">${esc(s.vehicle||"")}</span>${s.with&&s.with.length?` · <span title="Other kinds of police gear alerting within a minute on this drive (fixed spots, agency or police-named networks and indirect clues left out)">with ${s.with.map(esc).join(", ")}</span>`:""}</div>`}
+   <span class="msg">(${esc(s.evidence)})</span> · ${where} · <span title="Tied to a vehicle? From what this equipment usually is and where it was">${esc(s.vehicle||"")}</span>${s.with&&s.with.length?` · <span title="Other kinds of police gear alerting within a minute AND within 1,000 ft on this drive (fixed spots, agency or police-named networks and indirect clues left out)">with ${s.with.map(esc).join(", ")}</span>`:""}</div>`}
 // A drive in three lines: police-type equipment by how strong the evidence was
 // (fixed spots counted apart), and agency sites passed.
 function driveSummary(alerts){

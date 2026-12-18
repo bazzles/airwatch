@@ -4290,6 +4290,14 @@ static void reportEcho(const uint8_t mac[6], const MacPrefixTarget* prefixMatch,
 // Quiet (silent, still logged and journaled); V300- from anyone else alerts.
 static const uint32_t V300_DASHCAM_OUIS[] = { 0x8CBD37, 0x044A69 };
 
+// A Sony TV's Wi-Fi Direct network ("DIRECT-xx-BRAVIA"): Sony uses WNC Wi-Fi
+// modules, so its address matches "Axon? (WNC)". Quiet (still logged) when
+// the name says BRAVIA; every other WNC device, DIRECT- names included,
+// alerts as before (drive 228, Dec 2026).
+static bool sonyTvWnc(const MacPrefixTarget* p, const char* ssidText) {
+  return p && ssidText && strcmp(p->label, "Axon? (WNC)") == 0 && strcasestr(ssidText, "BRAVIA") != nullptr;
+}
+
 static bool dashcamV300(const uint8_t mac[6], const SSIDTarget* t) {
   if (!t || strcmp(t->pattern, "V300-") != 0) return false;
   const uint32_t oui = (static_cast<uint32_t>(mac[0]) << 16) | (static_cast<uint32_t>(mac[1]) << 8) | mac[2];
@@ -4398,7 +4406,7 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
                         isQuietMac(event.addr2, true);
     s.site     = atSite;
     s.quiet    = (isQuietSsid && s.ssidSeen) || isQuietMac(event.addr2, false) || atSite ||
-                 dashcamV300(event.addr2, ssidMatch);
+                 dashcamV300(event.addr2, ssidMatch) || (s.ssidSeen && sonyTvWnc(prefixMatch2, ssidText));
     s.ssid     = s.ssidSeen ? ssidText : nullptr;   // its own name, not one it is asking for
     s.asked    = (event.frameType == WIFI_PKT_MGMT && event.subtype == 0x04 && ssidText && ssidText[0])
                      ? ssidText : nullptr;
