@@ -417,9 +417,11 @@ constexpr uint32_t DWELL_EXTEND_MS            = 150;   // once per channel stop,
 constexpr bool    ENABLE_CAPTURE_RSSI_FLOOR   = true;
 constexpr int8_t  CAPTURE_RSSI_MIN            = -100;
 
-// Channel plan. 1/6/11 carry most traffic and get 3/4 of the time; 3 and 9
+// Channel plan. 1/6/11 carry most traffic and get 6/7 of the time; 3 and 9
 // sit between them so access points on 2-5 and 7-10 are still heard.
-constexpr uint8_t SCAN_CHANNELS[] = {1, 6, 11, 3, 1, 6, 11, 9};
+// Was 3/4: in the logs to Dec 2026, stops on 3 and 9 (1/4 of the time)
+// gave 4% of the Wi-Fi alerts and 3% at 45+ mph.
+constexpr uint8_t SCAN_CHANNELS[] = {1, 6, 11, 1, 6, 11, 3, 1, 6, 11, 1, 6, 11, 9};
 constexpr size_t NUM_SCAN_CHANNELS = sizeof(SCAN_CHANNELS) / sizeof(SCAN_CHANNELS[0]);
 
 // BLE passive scan duty: listen WINDOW out of every INTERVAL. The rest of
