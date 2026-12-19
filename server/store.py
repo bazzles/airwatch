@@ -1145,14 +1145,15 @@ class Store:
                     bad.add(r["mac"])
             # Merely alerting alongside the real thing is not enough (a fleet
             # router passing at the same moment): the device must have LED the
-            # encounter (the strongest alert under the mark's lead label), or
-            # have alerted at two separate confirmed encounters.
+            # encounter - the only device alerting under the mark's lead label
+            # (with several, say "Cradlepoint GW" twice, which one was police
+            # can't be told) - or have alerted at two separate confirmed encounters.
             led = set()
             for mid, rows in at_hit.items():
                 lead = marks[mid].get("lead")
-                cands = [r for r in rows if lead and r["label"] == lead]
-                if cands:
-                    led.add(max(cands, key=lambda r: (r["best"] if r["best"] is not None else r["rssi"] or -127))["mac"])
+                cands = {r["mac"] for r in rows if lead and r["label"] == lead}
+                if len(cands) == 1:
+                    led |= cands
             seen = {m: ids for m, ids in seen.items() if m in led or len({enc[i] for i in ids}) >= 2}
             if not seen:
                 return []
