@@ -64,7 +64,7 @@ KEEP = os.path.join(DATA, "quiet_keep.txt")       # routers the owner wants to k
 AUTO_QUIET = os.environ.get("AIRWATCH_AUTO_QUIET", "1") != "0"
 AUTO_QUIET_MAX = 48                               # + up to 64 by hand: the board takes 128
 LE_SITES_MAX = 16                                 # 64 by hand + 48 automatic + 16 sites = 128
-KNOWN_UNITS_MAX = 16                              # + 16 known units: the board takes 160 (older builds 128)
+KNOWN_UNITS_MAX = 16                              # + 16 known units + 16 police spots: the board takes 176
 FORGET = os.path.join(DATA, "units_forget.txt")   # known police units the owner told it to forget
 QUIET_ENTRY = re.compile(r"^([0-9A-F]{2}(?::[0-9A-F]{2}){5})@(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$")
 
@@ -217,7 +217,7 @@ def le_sites_list():
 
 def auto_quiet_read():
     return {"enabled": AUTO_QUIET, "auto": auto_quiet_list(), "sites": le_sites_list(), "keep": keep_read(),
-            "units": known_units_list(), "forgotten": forget_read()}
+            "units": known_units_list(), "forgotten": forget_read(), "spots": STORE.police_spots()}
 
 
 def quiet_write(entries):
@@ -460,8 +460,12 @@ class Handler(BaseHTTPRequestHandler):
         # unused; older firmware takes it as a quiet router at 0,0, i.e. nowhere)
         units = known_units_list()
         body += "".join(f"{e['mac']}@0.00000,0.00000=unit;\n" for e in units)
+        # "=spot": a known police spot (no device; older firmware takes it as a
+        # quiet router with an address nothing has)
+        spots = STORE.police_spots()
+        body += "".join(f"00:00:00:00:00:00@{e['lat']:.5f},{e['lon']:.5f}=spot;\n" for e in spots)
         log(f"quiet list sent to {self.client_address[0]}: {len(manual)} by hand + {len(auto)} automatic"
-            f" + {len(sites)} LE sites + {len(units)} known police units")
+            f" + {len(sites)} LE sites + {len(units)} known police units + {len(spots)} police spots")
         self.reply(200, body)
 
     # ---- quiet list (review page buttons) ----

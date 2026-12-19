@@ -356,6 +356,16 @@ with tempfile.TemporaryDirectory() as d:
     _rcv2.forget_write(["00:30:44:67:00:01"])
     assert _rcv2.known_units_list() == [] and _rcv2.auto_quiet_read()["forgotten"] == ["00:30:44:67:00:01"]
     assert label_info("Known police unit")[0].startswith("Known police unit")
+    # police spots: presses at one place on 3 different days; 2 days is not enough
+    with open(os.path.join(day, "3_drive201_marks.log"), "w") as f:
+        for drv, date in ((201, "2026-11-10"), (202, "2026-11-11"), (203, "2026-11-12"), (204, "2026-11-12")):
+            f.write(f"#MARK drive={drv} mark=1 saw=POLICE type=NO_ALERT uptime=100s heard=0 obs_dropped=0 "
+                    f"time={date}T20:00:00Z lat=40.90000 lon=-75.9000{drv % 3} mph=70 alerting=NONE\n")
+        f.write("#MARK drive=205 mark=1 saw=POLICE type=NO_ALERT uptime=100s heard=0 obs_dropped=0 "
+                "time=2026-11-13T20:00:00Z lat=41.20000 lon=-75.90000 mph=70 alerting=NONE\n")
+    s.ingest_all()
+    sp = s.police_spots()
+    assert len(sp) == 1 and len(sp[0]["days"]) == 3 and sp[0]["presses"] == 4, sp
     del os.environ["AIRWATCH_DB"]
 # Historical scenarios (made-up addresses and places, modelled on drives 220,
 # 168, 173 and 219): each alert's what / how strong / where / vehicle.

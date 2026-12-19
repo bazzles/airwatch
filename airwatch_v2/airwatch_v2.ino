@@ -907,9 +907,19 @@ constexpr size_t NUM_IGNORED_SSID_TARGETS = sizeof(ignoredSsidTargets) / sizeof(
 #endif
 // The review page's Quiet list arrives from the receiver on each arrival
 // home and is kept in QUIET_FILE_PATH. Both lists are used.
-constexpr size_t QUIET_ROUTERS_MAX = 160;   // by hand 64 + automatic 48 + LE sites 16 + known units 16 + secrets.h
+constexpr size_t QUIET_ROUTERS_MAX = 176;   // by hand 64 + automatic 48 + LE sites 16 + known units 16 + police spots 16
 constexpr float  QUIET_RADIUS_M    = 300.0f;
-struct QuietRouter { uint8_t mac[6]; float lat; float lon; bool site; bool unit; };
+struct QuietRouter { uint8_t mac[6]; float lat; float lon; bool site; bool unit; bool spot; };
+// Known police spots (the server's "=spot" entries): where the owner saw
+// police on 3+ different days. Passing one shows "POLICE SPOT" and flashes the
+// LED yellow (no sound); while there, a MAYBE alert gets the POLICE sound.
+constexpr float    SPOT_NEAR_M    = 400.0f;   // ~1,300 ft: about 12 s of notice at 75 mph
+constexpr float    SPOT_LEAVE_M   = 600.0f;   // ...and re-armed past ~2,000 ft
+constexpr uint8_t  SPOT_FLASHES   = 3;
+constexpr uint32_t SPOT_FLASH_MS  = 250;
+bool     atPoliceSpot   = false;
+bool     spotFlashing   = false;
+uint32_t spotFlashStart = 0;
 QuietRouter quietRouters[QUIET_ROUTERS_MAX];
 size_t      numQuietRouters = 0;
 
@@ -2620,7 +2630,7 @@ static bool isQuietMac(const uint8_t mac[6], bool sitesOnly) {
   const float lat = static_cast<float>(gps.lat), lon = static_cast<float>(gps.lon);
   for (size_t i = 0; i < numQuietRouters; ++i) {
     const QuietRouter& q = quietRouters[i];
-    if (q.unit) continue;                     // a known police unit is never quiet
+    if (q.unit || q.spot) continue;           // a known police unit / spot is never a quiet router
     if (sitesOnly && !q.site) continue;
     if (memcmp(q.mac, mac, 6) != 0 && !macsAreSiblings(q.mac, mac)) continue;
     const float dy = (lat - q.lat) * 111320.0f;
@@ -2662,6 +2672,7 @@ static size_t parseQuietRouters(const char* list) {
       q.lon = lon;
       q.site = (strncmp(p + used, "=site", 5) == 0);   // an LE site (see isQuietMac)
       q.unit = (strncmp(p + used, "=unit", 5) == 0);   // a known police unit (see isKnownUnit)
+      q.spot = (strncmp(p + used, "=spot", 5) == 0);   // a known police spot (see spotTick)
       ++numQuietRouters;                  // counted only once complete
       p += used;
     } else {
@@ -2745,26 +2756,29 @@ static void announceDevice(TrackedDevice& d, uint32_t now) {
   if (tier == TIER_NONE || tier > TIER_HIGH) return;
   if (d.quietCap) return;          // quiet-list router: logged and journaled, never heard
 
-  const bool rateOk = !announcedOnce[tier] ||
-                      ((now - lastAnnounceAt[tier]) >= ALERT_RETRIGGER_MS);
+  // At a known police spot a MAYBE gets the POLICE sound (only the sound:
+  // the journal still says what it matched).
+  const uint8_t sound = (tier == TIER_LOW && atPoliceSpot) ? static_cast<uint8_t>(TIER_HIGH) : tier;
+  const bool rateOk = !announcedOnce[sound] ||
+                      ((now - lastAnnounceAt[sound]) >= ALERT_RETRIGGER_MS);
   if (!rateOk) return;   // the heartbeat still covers it
 
   const Note* jingle = JINGLE_NEW_ECHO;
   uint8_t count      = sizeof(JINGLE_NEW_ECHO) / sizeof(Note);
   uint8_t priority   = AUDIO_PRIO_ECHO;
-  if (tier == TIER_HIGH) {
+  if (sound == TIER_HIGH) {
     jingle   = JINGLE_NEW_HIGH;
     count    = sizeof(JINGLE_NEW_HIGH) / sizeof(Note);
     priority = AUDIO_PRIO_HIGH;
-  } else if (tier == TIER_LOW) {
+  } else if (sound == TIER_LOW) {
     jingle   = JINGLE_NEW_LOW;
     count    = sizeof(JINGLE_NEW_LOW) / sizeof(Note);
     priority = AUDIO_PRIO_LOW;
   }
 
   if (audioPlay(jingle, count, priority, now)) {
-    lastAnnounceAt[tier] = now;
-    announcedOnce[tier]  = true;
+    lastAnnounceAt[sound] = now;
+    announcedOnce[sound]  = true;
     // Let the jingle finish before the heartbeat takes over.
     nextHeartbeatAt = now + jingleDurationMs(jingle, count) + 250;
   }
@@ -4973,6 +4987,44 @@ static void updateLed() {
     }
   }
   strip.show();
+}
+
+// Known police spots: once per pass, "POLICE SPOT" on the screen and three
+// yellow flashes (unless an alert already has the LED). No sound.
+static void spotTick(uint32_t now) {
+  if (spotFlashing) {
+    const uint32_t phase = (now - spotFlashStart) / SPOT_FLASH_MS;
+    if (phase >= SPOT_FLASHES * 2U) {
+      spotFlashing = false;
+      updateLed();
+    } else if (!alertView.active && !ledTestActive) {
+      if (phase % 2 == 0) strip.setPixelColor(0, 200, 170, 0);   // yellow
+      else                strip.setPixelColor(0, 0, 0, 0);
+      strip.show();
+    }
+  }
+  static uint32_t lastCheck = 0;
+  if (now - lastCheck < 1000) return;
+  lastCheck = now;
+  if (maintActive || !gpsFixFresh(now)) return;
+  const float lat = static_cast<float>(gps.lat), lon = static_cast<float>(gps.lon);
+  float best = 1e9f;
+  for (size_t i = 0; i < numQuietRouters; ++i) {
+    const QuietRouter& q = quietRouters[i];
+    if (!q.spot) continue;
+    const float dy = (lat - q.lat) * 111320.0f;
+    const float dx = (lon - q.lon) * 111320.0f * cosf(q.lat * 0.01745329f);
+    best = std::min(best, sqrtf(dx * dx + dy * dy));
+  }
+  if (!atPoliceSpot && best <= SPOT_NEAR_M) {
+    atPoliceSpot   = true;
+    spotFlashing   = true;
+    spotFlashStart = now;
+    showNotice("POLICE SPOT", "seen here 3+ days", now);
+    Console.printf("[SPOT] known police spot %.0f m ahead\n", static_cast<double>(best));
+  } else if (atPoliceSpot && best > SPOT_LEAVE_M) {
+    atPoliceSpot = false;
+  }
 }
 
 // ============================================================
@@ -7633,6 +7685,7 @@ static void serviceCore() {
 
   // 4. Presence tracking, display lead selection, proximity heartbeat
   alertTick(now);
+  spotTick(now);
   audioTick(now);
 
   // 5. Channel hopping state machine (not while joined to home Wi-Fi)

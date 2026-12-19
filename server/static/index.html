@@ -507,6 +507,14 @@ async fixed(){
     <td><button class="b" data-keep="${esc(e.mac)}">keep alerting</button></td></tr>`).join("")}</tbody></table></div>`
    :'<p class="msg">Nothing qualifies right now.</p>'}
    </div>
+   <div class="card"><b>Known police spots</b> <span class="msg">(${(aq.spots||[]).length} now)</span>
+   ${help(`Places (within 1,000 ft) where you pressed "police" on <b>3 or more different days</b> - a spot where officers often sit, like a
+   radar spot on the highway, even when they transmit nothing the board can hear. Passing one, the screen shows <b>POLICE SPOT</b> and the LED
+   flashes yellow three times, with no sound. While you are there, a MAYBE alert gets the POLICE sound. Unsure marks don't count; marking
+   presses there Unsure removes a spot.`)}
+   ${(aq.spots||[]).length?`<div class="scroll"><table><thead><tr><th>Days</th><th>Presses</th><th>Drives</th><th></th></tr></thead><tbody>
+   ${aq.spots.map(e=>`<tr><td>${e.days.length} <span class="msg">(${e.days.join(", ")})</span></td><td>${e.presses}</td><td>${e.drives.join(", ")}</td><td>${mapLink(e.lat,e.lon)}</td></tr>`).join("")}</tbody></table></div>`
+   :'<p class="msg">None yet: it needs presses at the same place on 3 different days.</p>'}</div>
    <div class="card"><b>Known police units</b> <span class="msg">(${(aq.units||[]).length} now)</span>
    ${help(`One exact device that was the alert when you saw police (it led that encounter, or alerted at two of them), and that has since been
    heard a mile or more away - so it travels, it is not a building's router near where police park. The board alerts on that exact device, and its

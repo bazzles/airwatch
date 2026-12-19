@@ -1120,6 +1120,35 @@ class Store:
         out.sort(key=lambda e: (-e["drives"], e["mac"]))
         return out
 
+    def police_spots(self, min_days=3, radius_m=300, max_spots=16):
+        """Known police spots: places (within radius_m, ~1,000 ft) where the
+        owner pressed "police" on min_days or more different days (Eastern
+        dates; several presses on one day count once). Unsure marks don't
+        count. The board shows them silently - "POLICE SPOT" and a yellow
+        flash - and while there gives a MAYBE alert the POLICE sound."""
+        with self.db() as c:
+            marks = [m for m in self._marks(c) if m["saw_effective"] == "POLICE" and m["lat"] is not None]
+        spots = []
+        for m in sorted(marks, key=lambda m: m["time"] or ""):
+            local = iso_minus(m["time"], 5 * 3600 * 1000)           # Eastern date (EST)
+            day = local[:10] if local else f"drive {m['drive']}"
+            near = [s for s in spots if dist_m(s["lat"], s["lon"], m["lat"], m["lon"]) <= radius_m]
+            if near:
+                s = min(near, key=lambda s: dist_m(s["lat"], s["lon"], m["lat"], m["lon"]))
+            else:
+                s = {"pts": [], "days": set(), "drives": set()}
+                spots.append(s)
+            s["pts"].append((m["lat"], m["lon"]))
+            s["days"].add(day)
+            s["drives"].add(m["drive"])
+            s["lat"] = sum(p[0] for p in s["pts"]) / len(s["pts"])
+            s["lon"] = sum(p[1] for p in s["pts"]) / len(s["pts"])
+        out = [{"lat": round(s["lat"], 5), "lon": round(s["lon"], 5), "days": sorted(s["days"]),
+                "drives": sorted(s["drives"]), "presses": len(s["pts"])}
+               for s in spots if len(s["days"]) >= min_days]
+        out.sort(key=lambda s: -len(s["days"]))
+        return out[:max_spots]
+
     def known_units(self, forget=(), moved_m=1609, max_units=16):
         """Known police units: one exact device that was alerting at an encounter
         where the owner saw police, and that has since been heard at least

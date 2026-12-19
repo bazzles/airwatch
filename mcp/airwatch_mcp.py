@@ -207,6 +207,7 @@ def t_routers(limit=60):
     aq = get("api/autoquiet")
     return {"fixed": get("api/fixed")[:limit], "auto_quiet": aq.get("auto"), "le_sites": aq.get("sites"),
             "known_police_units": aq.get("units"), "forgotten_units": aq.get("forgotten"),
+            "known_police_spots": aq.get("spots"),
             "kept_alerting": aq.get("keep"), "quiet_by_hand": get("api/quiet")}
 
 
