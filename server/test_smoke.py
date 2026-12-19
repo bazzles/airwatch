@@ -321,6 +321,42 @@ with tempfile.TemporaryDirectory() as d:
     receiver.QUIET, receiver.KEEP = os.path.join(d, "quiet.txt"), os.path.join(d, "keep.txt")
     assert [e["mac"] for e in receiver.le_sites_list()] == ["24:62:CE:00:00:01"]
     del os.environ["AIRWATCH_DB"]
+# Known police units: the device that LED a confirmed encounter and has since
+# been heard a mile away is learned; one merely alerting alongside is not;
+# forget works; the board's list carries it as "=unit".
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "units.db")
+    day = os.path.join(d, "2026-11-05")
+    os.makedirs(day)
+    with open(os.path.join(day, "1_drive43_marks.log"), "w") as f:
+        f.write('#MARK drive=43 mark=1 saw=POLICE type=DURING_ALERT uptime=600s heard=2 obs_dropped=0 '
+                'time=2026-11-03T17:30:26Z lat=40.50000 lon=-75.50000 mph=0 alerting=LOW lead="Cradlepoint R1900"\n'
+                'ALERT 00:30:44:67:00:01 tier=LOW src=WIFI rssi=-61 ch=6 ago=500ms seen=9 in_range_for=40s beeped=yes '
+                'label="Cradlepoint R1900" ssid="R1900-001" best=-61 why=[PRF_LO|SSID_LO|]\n'
+                'ALERT 00:30:44:43:00:02 tier=LOW src=WIFI rssi=-80 ch=1 ago=900ms seen=3 in_range_for=5s beeped=yes '
+                'label="Cradlepoint GW" ssid="FLEETNAME" best=-80 why=[PRF_LO|]\n')
+    al = []
+    for drv, lat in ((43, 40.50000), (128, 40.58000)):          # ~5.5 mi apart
+        for mac, label, ssid in (("00:30:44:67:00:01", "Cradlepoint R1900", "R1900-001"),
+                                 ("00:30:44:43:00:02", "Cradlepoint GW", "FLEETNAME")):
+            al.append(f'A drive={drv} up=600 time=2026-11-0{3 if drv == 43 else 4}T17:30:00Z tier=LOW src=WIFI mac={mac} '
+                      f'best=-60 ch=6 dur=40 seen=9 label="{label}" ssid="{ssid}" at={lat:.5f},-75.50000 mph=20 why=[PRF_LO|]')
+    with open(os.path.join(day, "2_drive128_alerts.log"), "w") as f:
+        f.write("\n".join(al) + "\n")
+    s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    s.ingest_all()
+    ku = s.known_units()
+    assert [u["mac"] for u in ku] == ["00:30:44:67:00:01"] and ku[0]["span_m"] > 1609, ku
+    assert s.known_units(forget=["00:30:44:67:00:01"]) == []
+    import receiver as _rcv2
+    _rcv2.STORE = s
+    _rcv2.QUIET, _rcv2.KEEP, _rcv2.FORGET = (os.path.join(d, "quiet.txt"), os.path.join(d, "keep.txt"),
+                                             os.path.join(d, "forget.txt"))
+    assert [u["mac"] for u in _rcv2.known_units_list()] == ["00:30:44:67:00:01"]
+    _rcv2.forget_write(["00:30:44:67:00:01"])
+    assert _rcv2.known_units_list() == [] and _rcv2.auto_quiet_read()["forgotten"] == ["00:30:44:67:00:01"]
+    assert label_info("Known police unit")[0].startswith("Known police unit")
+    del os.environ["AIRWATCH_DB"]
 # Historical scenarios (made-up addresses and places, modelled on drives 220,
 # 168, 173 and 219): each alert's what / how strong / where / vehicle.
 with tempfile.TemporaryDirectory() as d:

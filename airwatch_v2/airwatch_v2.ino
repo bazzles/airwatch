@@ -613,7 +613,8 @@ enum LabelRank : uint8_t {
   LABEL_RANK_HIGH_PRF  = 4, // high-confidence MAC prefix (hardware OUI)
   LABEL_RANK_HIGH_WPS  = 5, // high-confidence WPS descriptor
   LABEL_RANK_HIGH_BLE  = 6, // high-confidence BLE company ID / service / name
-  LABEL_RANK_HIGH_SSID = 7  // high-confidence SSID (explicit network name)
+  LABEL_RANK_HIGH_SSID = 7, // high-confidence SSID (explicit network name)
+  LABEL_RANK_KNOWN     = 8  // this exact device was confirmed police before (server list)
 };
 
 enum ReasonCode : uint16_t {
@@ -906,9 +907,9 @@ constexpr size_t NUM_IGNORED_SSID_TARGETS = sizeof(ignoredSsidTargets) / sizeof(
 #endif
 // The review page's Quiet list arrives from the receiver on each arrival
 // home and is kept in QUIET_FILE_PATH. Both lists are used.
-constexpr size_t QUIET_ROUTERS_MAX = 128;
+constexpr size_t QUIET_ROUTERS_MAX = 160;   // by hand 64 + automatic 48 + LE sites 16 + known units 16 + secrets.h
 constexpr float  QUIET_RADIUS_M    = 300.0f;
-struct QuietRouter { uint8_t mac[6]; float lat; float lon; bool site; };
+struct QuietRouter { uint8_t mac[6]; float lat; float lon; bool site; bool unit; };
 QuietRouter quietRouters[QUIET_ROUTERS_MAX];
 size_t      numQuietRouters = 0;
 
@@ -2619,11 +2620,24 @@ static bool isQuietMac(const uint8_t mac[6], bool sitesOnly) {
   const float lat = static_cast<float>(gps.lat), lon = static_cast<float>(gps.lon);
   for (size_t i = 0; i < numQuietRouters; ++i) {
     const QuietRouter& q = quietRouters[i];
+    if (q.unit) continue;                     // a known police unit is never quiet
     if (sitesOnly && !q.site) continue;
     if (memcmp(q.mac, mac, 6) != 0 && !macsAreSiblings(q.mac, mac)) continue;
     const float dy = (lat - q.lat) * 111320.0f;
     const float dx = (lon - q.lon) * 111320.0f * cosf(q.lat * 0.01745329f);
     if (dx * dx + dy * dy <= QUIET_RADIUS_M * QUIET_RADIUS_M) return true;
+  }
+  return false;
+}
+
+// Known police units (the server's "=unit" entries): this exact device, or
+// another radio of it, was alerting where the owner saw police and has since
+// been heard a mile or more away. POLICE wherever it is heard; no GPS needed.
+constexpr char KNOWN_UNIT_LABEL[] = "Known police unit";
+static bool isKnownUnit(const uint8_t mac[6]) {
+  for (size_t i = 0; i < numQuietRouters; ++i) {
+    const QuietRouter& q = quietRouters[i];
+    if (q.unit && (memcmp(q.mac, mac, 6) == 0 || macsAreSiblings(q.mac, mac))) return true;
   }
   return false;
 }
@@ -2646,7 +2660,8 @@ static size_t parseQuietRouters(const char* list) {
       for (int k = 0; k < 6; ++k) q.mac[k] = static_cast<uint8_t>(m[k]);
       q.lat = lat;
       q.lon = lon;
-      q.site = (strncmp(p + used, "=site", 5) == 0);   // an LE site (see isSiteMac)
+      q.site = (strncmp(p + used, "=site", 5) == 0);   // an LE site (see isQuietMac)
+      q.unit = (strncmp(p + used, "=unit", 5) == 0);   // a known police unit (see isKnownUnit)
       ++numQuietRouters;                  // counted only once complete
       p += used;
     } else {
@@ -4466,6 +4481,11 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
     if (isWildcardProbe && prefixMatch2)  s.reasons |= REASON_WILDCARD_PROBE;
     if (event.frameType == WIFI_PKT_DATA) s.reasons |= REASON_DATA_FRAME;
 
+    if (isKnownUnit(event.addr2)) {          // confirmed before: POLICE, whatever matched
+      high = true;
+      s.quiet = false;
+      considerLabel(s, KNOWN_UNIT_LABEL, LABEL_RANK_KNOWN);
+    }
     s.tier = high ? TIER_HIGH : low ? TIER_LOW : TIER_ECHO;
     noteSighting(s, now);
   }
@@ -4567,6 +4587,12 @@ static void evaluateBleEvent(const BleEvent& event, uint32_t now) {
   s.tier      = (event.category == CAT_HIGH_CONF) ? TIER_HIGH
               : (event.category == CAT_LOW_CONF)  ? TIER_LOW : TIER_ECHO;
   s.needsSecond = event.soloCompany;
+  if (isKnownUnit(event.mac)) {              // confirmed before: POLICE, whatever matched
+    s.tier        = TIER_HIGH;
+    s.needsSecond = false;
+    s.label       = KNOWN_UNIT_LABEL;
+    s.labelRank   = LABEL_RANK_KNOWN;
+  }
   noteSighting(s, now);
 }
 

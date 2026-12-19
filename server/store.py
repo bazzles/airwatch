@@ -396,6 +396,7 @@ LABELS = {
     "LE site": (_E["agency"], "building", False), "Sheriff Dept": (_E["named"], "unknown", True),
     "Police Network": (_E["named"], "unknown", True), "Police Dept": (_E["named"], "unknown", False),
     "NextDVP unit?": ("NextDVP unit (unidentified; MikroTik radio)", "unknown", True),
+    "Known police unit": ("Known police unit (this exact device was confirmed before)", "either", False),
     "Patrol Unit": (_E["named"], "unknown", False),
 }
 NAME_ONLY_FAMILIES = (_E["agency"], _E["named"])
@@ -1118,6 +1119,71 @@ class Store:
                         "ratio": round(ratio, 2), "spread_m": f["spread_m"]})
         out.sort(key=lambda e: (-e["drives"], e["mac"]))
         return out
+
+    def known_units(self, forget=(), moved_m=1609, max_units=16):
+        """Known police units: one exact device that was alerting at an encounter
+        where the owner saw police, and that has since been heard at least
+        moved_m (a mile) away - it moves, so it is in a vehicle or carried, not
+        a building's router that happens to sit near a spot where police park.
+        Never: a device silenced as Fire/EMS, one alerting at a "nothing there"
+        mark, a changing (random) address, or one on the forget list. The board
+        alerts on these exact addresses (and their other radios) as POLICE,
+        whatever signature they match."""
+        forget = {f.upper() for f in forget}
+        with self.db() as c:
+            marks = {m["id"]: m for m in self._marks(c)}
+            hit = {i for i, m in marks.items() if m["kind"] == "hit"}
+            false = {i for i, m in marks.items() if m["kind"] == "false"}
+            enc = encounters(marks.values())
+            seen, bad, label, at_hit = {}, set(), {}, {}
+            for r in c.execute("SELECT mark_id, mac, tier, label, best, rssi FROM lines WHERE kind IN ('ALERT','EARLIER')"):
+                if r["tier"] in ("HIGH", "LOW") and r["mark_id"] in hit:
+                    seen.setdefault(r["mac"], set()).add(r["mark_id"])
+                    label.setdefault(r["mac"], r["label"])
+                    at_hit.setdefault(r["mark_id"], []).append(r)
+                if r["mark_id"] in false and r["tier"] in ("HIGH", "LOW", "ECHO"):
+                    bad.add(r["mac"])
+            # Merely alerting alongside the real thing is not enough (a fleet
+            # router passing at the same moment): the device must have LED the
+            # encounter (the strongest alert under the mark's lead label), or
+            # have alerted at two separate confirmed encounters.
+            led = set()
+            for mid, rows in at_hit.items():
+                lead = marks[mid].get("lead")
+                cands = [r for r in rows if lead and r["label"] == lead]
+                if cands:
+                    led.add(max(cands, key=lambda r: (r["best"] if r["best"] is not None else r["rssi"] or -127))["mac"])
+            seen = {m: ids for m, ids in seen.items() if m in led or len({enc[i] for i in ids}) >= 2}
+            if not seen:
+                return []
+            q = ",".join("?" * len(seen))
+            pts, last, ssid = {}, {}, {}
+            for r in c.execute(f"SELECT mac, drive, time, tier, ssid, lat, lon, from_lat, from_lon, to_lat, to_lon "
+                               f"FROM alerts WHERE mac IN ({q})", list(seen)):
+                if r["tier"] in ("IGNORED_FLEET", "SILENCED"):
+                    bad.add(r["mac"])
+                for la, lo in ((r["lat"], r["lon"]), (r["from_lat"], r["from_lon"]), (r["to_lat"], r["to_lon"])):
+                    if la is not None:
+                        pts.setdefault(r["mac"], []).append((la, lo, r["drive"]))
+                last[r["mac"]] = max(filter(None, (last.get(r["mac"]), r["time"])), default=None)
+                if r["ssid"]:
+                    ssid[r["mac"]] = r["ssid"]
+            public_ble = {r["mac"] for r in c.execute(f"SELECT DISTINCT mac FROM lines WHERE mac IN ({q}) AND kind='BLE' "
+                                                      "AND addr='public'", list(seen))}
+        out = []
+        for mac, mids in seen.items():
+            if mac in bad or mac.upper() in forget or (is_random(mac) and mac not in public_ble):
+                continue
+            p = pts.get(mac, [])
+            span = _span_m(p, moved_m) if len(p) > 1 else 0
+            if span < moved_m:
+                continue
+            out.append({"mac": mac, "label": label.get(mac), "ssid": ssid.get(mac), "vendor": self.vendor(mac),
+                        "confirmed": len({enc[i] for i in mids}), "confirmed_drives": sorted({marks[i]["drive"] for i in mids}),
+                        "drives": sorted({x[2] for x in p}), "span_m": round(span), "last": last.get(mac)})
+        out.sort(key=lambda e: e["last"] or "", reverse=True)     # newest first ...
+        out.sort(key=lambda e: -e["confirmed"])                  # ... within the most confirmed
+        return out[:max_units]
 
     def le_sites(self, keep=(), min_days=2, min_ratio=0.8, radius_m=300):
         """Agency networks that are always at the same spot: an LE site (a State

@@ -206,6 +206,7 @@ def t_police(limit=10, candidates=10):
 def t_routers(limit=60):
     aq = get("api/autoquiet")
     return {"fixed": get("api/fixed")[:limit], "auto_quiet": aq.get("auto"), "le_sites": aq.get("sites"),
+            "known_police_units": aq.get("units"), "forgotten_units": aq.get("forgotten"),
             "kept_alerting": aq.get("keep"), "quiet_by_hand": get("api/quiet")}
 
 
@@ -255,7 +256,8 @@ TOOLS = [
     ("police_sightings", t_police, "Each time the owner saw police (presses within 2 min are one), with what "
      "was heard there ranked by how interesting it is.", {"limit": INT, "candidates": INT}),
     ("routers_and_sites", t_routers, "Things alerting at the same spot on several drives, routers quieting "
-     "themselves, LE sites, the keep-alerting list and the hand-made quiet list.", {"limit": INT}),
+     "themselves, LE sites, known police units (exact devices confirmed before that alert POLICE), the "
+     "keep-alerting list and the hand-made quiet list.", {"limit": INT}),
     ("moving_devices", t_moving, "Devices heard in several places far apart (vehicles), and ones that travelled "
      "with the owner.", {"limit": INT}),
     ("board_health", t_health, "Capture health per drive (lost frames, cut-off frames, queue peaks, Bluetooth), "

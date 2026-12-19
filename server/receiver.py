@@ -64,6 +64,8 @@ KEEP = os.path.join(DATA, "quiet_keep.txt")       # routers the owner wants to k
 AUTO_QUIET = os.environ.get("AIRWATCH_AUTO_QUIET", "1") != "0"
 AUTO_QUIET_MAX = 48                               # + up to 64 by hand: the board takes 128
 LE_SITES_MAX = 16                                 # 64 by hand + 48 automatic + 16 sites = 128
+KNOWN_UNITS_MAX = 16                              # + 16 known units: the board takes 160 (older builds 128)
+FORGET = os.path.join(DATA, "units_forget.txt")   # known police units the owner told it to forget
 QUIET_ENTRY = re.compile(r"^([0-9A-F]{2}(?::[0-9A-F]{2}){5})@(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$")
 
 
@@ -165,6 +167,28 @@ def keep_read():
         return []
 
 
+def forget_read():
+    """MACs the owner told it to forget as known police units."""
+    try:
+        with open(FORGET, encoding="utf-8") as f:
+            return [l.split("#")[0].strip().upper() for l in f if l.split("#")[0].strip()]
+    except OSError:
+        return []
+
+
+def forget_write(macs):
+    tmp = FORGET + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("# Known police units to forget (review page buttons).\n")
+        f.write("".join(m + "\n" for m in macs))
+    os.replace(tmp, FORGET)
+
+
+def known_units_list():
+    """Devices confirmed at a police encounter that have since moved (store.known_units)."""
+    return STORE.known_units(forget=forget_read(), max_units=KNOWN_UNITS_MAX)
+
+
 def keep_write(macs):
     tmp = KEEP + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -192,7 +216,8 @@ def le_sites_list():
 
 
 def auto_quiet_read():
-    return {"enabled": AUTO_QUIET, "auto": auto_quiet_list(), "sites": le_sites_list(), "keep": keep_read()}
+    return {"enabled": AUTO_QUIET, "auto": auto_quiet_list(), "sites": le_sites_list(), "keep": keep_read(),
+            "units": known_units_list(), "forgotten": forget_read()}
 
 
 def quiet_write(entries):
@@ -431,8 +456,12 @@ class Handler(BaseHTTPRequestHandler):
         # "=site": the board may also silence a POLICE network-NAME match from it
         # there (older firmware ignores the tag and treats it as a quiet router)
         body += "".join(f"{e['mac']}@{e['lat']:.5f},{e['lon']:.5f}=site;\n" for e in sites)
+        # "=unit": a known police unit - POLICE wherever it is heard (the place is
+        # unused; older firmware takes it as a quiet router at 0,0, i.e. nowhere)
+        units = known_units_list()
+        body += "".join(f"{e['mac']}@0.00000,0.00000=unit;\n" for e in units)
         log(f"quiet list sent to {self.client_address[0]}: {len(manual)} by hand + {len(auto)} automatic"
-            f" + {len(sites)} LE sites")
+            f" + {len(sites)} LE sites + {len(units)} known police units")
         self.reply(200, body)
 
     # ---- quiet list (review page buttons) ----
@@ -442,6 +471,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         with QUIET_LOCK:
             entries = quiet_read()
+            if "forget" in req or "unforget" in req:      # known police units
+                mac = str(req.get("forget") or req.get("unforget")).upper()
+                if not re.fullmatch(r"[0-9A-F]{2}(?::[0-9A-F]{2}){5}", mac):
+                    return self.reply(400, "bad address")
+                gone = [m for m in forget_read() if m != mac]
+                if "forget" in req:
+                    gone.append(mac)
+                forget_write(gone)
+                log(f"known-units forget list changed from {self.client_address[0]}: {len(gone)} entries")
+                return self.json(auto_quiet_read())
             if "keep" in req or "unkeep" in req:          # keep-alerting list (automatic quieting)
                 mac = str(req.get("keep") or req.get("unkeep")).upper()
                 if not re.fullmatch(r"[0-9A-F]{2}(?::[0-9A-F]{2}){5}", mac):

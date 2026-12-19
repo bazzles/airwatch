@@ -506,6 +506,18 @@ async fixed(){
     <td>${Math.round(e.ratio*100)}% <span class="msg">of ${e.passed}</span></td><td>${dist(e.spread_m)}</td><td>${e.near_police_m!=null?dist(e.near_police_m)+" away":""}</td><td>${mapLink(e.lat,e.lon)}</td>
     <td><button class="b" data-keep="${esc(e.mac)}">keep alerting</button></td></tr>`).join("")}</tbody></table></div>`
    :'<p class="msg">Nothing qualifies right now.</p>'}
+   </div>
+   <div class="card"><b>Known police units</b> <span class="msg">(${(aq.units||[]).length} now)</span>
+   ${help(`One exact device that was the alert when you saw police (it led that encounter, or alerted at two of them), and that has since been
+   heard a mile or more away - so it travels, it is not a building's router near where police park. The board alerts on that exact device, and its
+   other radios, as <b>POLICE</b> wherever it is heard, even when the signature it matches is only MAYBE. Never a device silenced as Fire/EMS, one
+   alerting at a "nothing there" mark, or a changing address. <b>forget</b> stops it for one; the board gets the list on its next arrival home.`)}
+   ${(aq.units||[]).length?`<div class="scroll"><table><thead><tr><th>Device</th><th>Vendor</th><th>Confirmed</th><th>Heard on drives</th><th>Farthest apart</th><th>Last heard</th><th></th></tr></thead><tbody>
+   ${aq.units.map(e=>`<tr><td>${esc(e.label||"")} ${e.ssid?`"${esc(e.ssid)}"`:""}<div class="mac">${esc(e.mac)}</div></td><td>${vend(e.vendor)}</td>
+    <td>${e.confirmed} <span class="msg">(drive ${e.confirmed_drives.join(", ")})</span></td><td>${e.drives.join(", ")}</td><td>${dist(e.span_m)}</td>
+    <td data-v="${esc(e.last||"")}">${when(e.last)}</td><td><button class="b" data-forget="${esc(e.mac)}">forget</button></td></tr>`).join("")}</tbody></table></div>`
+   :'<p class="msg">None yet: it needs a press where the board was alerting on something that later turns up a mile or more away.</p>'}
+   ${(aq.forgotten||[]).length?`<p class="msg">Forgotten: ${aq.forgotten.map(m=>`<span class="mono">${esc(m)}</span> <button class="b" data-unforget="${esc(m)}">allow</button>`).join(" ")}</p>`:""}
    ${aq.keep.length?`<p class="msg">Kept alerting: ${aq.keep.map(m=>`<span class="mono">${esc(m)}</span> <button class="b" data-unkeep="${esc(m)}">allow</button>`).join(" ")}</p>`:""}</div>
    <div class="card"><b>Quiet list</b> <span class="msg">(${q.length} of 64 by hand; entries in secrets.h QUIET_ROUTERS are separate and not shown)</span>
    <table><tbody id="fxq">${q.map(e=>`<tr><td class="mono">${esc(e.mac)}</td><td>${esc(e.note)}</td><td>${mapLink(e.lat,e.lon)}</td>
@@ -522,8 +534,9 @@ async fixed(){
     <td data-v="${e.with_you.length?e.with_you[0].km:0}">${e.with_you.length?e.with_you.slice(0,3).map(w=>`<a href="#drives/${w.drive}">drive ${w.drive}</a>: ${(w.km/1.60934).toFixed(1)} mi`).join("<br>"):'<span class="msg">no</span>'}</td>
     <td data-v="${esc(e.last||"")}">${when(e.last)}</td><td>${mapLink(e.lat,e.lon)}</td></tr>`).join("")||'<tr><td colspan="7" class="msg">Nothing yet.</td></tr>'};
   $("#mvall").onchange=()=>{drawMv();applySearch()};drawMv();
-  $("#fixed").onclick=async ev=>{const b=ev.target.closest("[data-add],[data-rm],[data-keep],[data-unkeep]");if(!b)return;b.disabled=true;
-   const body=b.dataset.add?{add:JSON.parse(b.dataset.add)}:b.dataset.rm?{remove:b.dataset.rm}:b.dataset.keep?{keep:b.dataset.keep}:{unkeep:b.dataset.unkeep};
+  $("#fixed").onclick=async ev=>{const b=ev.target.closest("[data-add],[data-rm],[data-keep],[data-unkeep],[data-forget],[data-unforget]");if(!b)return;b.disabled=true;
+   const body=b.dataset.add?{add:JSON.parse(b.dataset.add)}:b.dataset.rm?{remove:b.dataset.rm}:b.dataset.keep?{keep:b.dataset.keep}
+    :b.dataset.forget?{forget:b.dataset.forget}:b.dataset.unforget?{unforget:b.dataset.unforget}:{unkeep:b.dataset.unkeep};
    try{await post("api/quiet",body);delete loaded.home;await LOADERS.fixed();applySearch()}
    catch(err){b.disabled=false;alert("Could not change the quiet list: "+err.message)}};
 },
