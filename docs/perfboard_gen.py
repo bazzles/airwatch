@@ -5,7 +5,7 @@ Grid: the whole common 7 x 9 cm board, 30 columns x 24 rows, 2.54 mm pitch. Hole
 The XIAOs' first pins are on row 1 so their USB-C ports reach the back edge (the case's lid).
 
 Run:  python3 docs/perfboard_gen.py docs
-Makes docs/perfboard.svg (overview), docs/build/step-1.svg .. step-7.svg (build steps), and
+Makes docs/perfboard.svg (overview), docs/steps/step-1.svg .. step-7.svg (build steps), and
 rewrites the wire table in docs/perfboard.md between its <!-- wires --> markers.
 
 Every wire is routed here along the grid (straight runs and right-angle bends, never over a
@@ -399,10 +399,10 @@ ALL_JOINTS = sorted(JOINTS)
 def write(name, body, h):
     open(name, "w").write(svg(body, h))
 
-os.makedirs(os.path.join(OUT, "build"), exist_ok=True)
+os.makedirs(os.path.join(OUT, "steps"), exist_ok=True)
 done = []
 for i, (title, kind, wires) in enumerate(STEPS, 1):
-    path = os.path.join(OUT, "build", f"step-{i}.svg")
+    path = os.path.join(OUT, "steps", f"step-{i}.svg")
     if kind == "place":
         body = board_panel(False, title=title,
                            sub=["Top view (the parts side). Orange outlines: what goes on in this step."],
@@ -466,7 +466,7 @@ top = board_panel(False, title="1. Top view - where the parts go",
                   parts=1.0, rails=0.3)
 bottom = board_panel(True, title="2. Underside view - every wire and its path (mirrored: what you see while soldering)",
                      sub=["Each number is one insulated wire between the two holes with that number. "
-                          "The build steps (docs/build/) go one group at a time."],
+                          "The build steps (docs/steps/) go one group at a time."],
                      parts=0.35, rails=0.9, wires_on=[w[0] for w in W])
 legend = [("5V", "5 V"), ("GND", "ground"), ("3V3", "3.3 V (screen, GPS)"), ("c5", "link: main and 5 GHz board"),
           ("bt", "link: main and Bluetooth board"), ("sig", "button / buzzer / LED / screen / GPS")]

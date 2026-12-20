@@ -61,7 +61,7 @@ unconnected, like today.
 
 ### 1. Headers and connectors (top side)
 
-![Step 1](build/step-1.svg)
+![Step 1](steps/step-1.svg)
 
 Push the female headers onto each XIAO's pins, set the XIAO on the board where the
 picture shows it (USB-C toward the back edge) and tape it down. Plugging the boards in
@@ -70,7 +70,7 @@ row 14, open side toward the front edge.
 
 ### 2. Solder them (underside)
 
-![Step 2](build/step-2.svg)
+![Step 2](steps/step-2.svg)
 
 Turn the board over. Solder one pin at each end of every header first, check that it
 still sits flat, then do the rest. Pull the XIAOs out once the headers are soldered and
@@ -78,26 +78,26 @@ keep them out until the end, so the heat doesn't reach them. Trim the pins to ab
 
 ### 3. The two rails (underside)
 
-![Step 3](build/step-3.svg)
+![Step 3](steps/step-3.svg)
 
 Bare wire along row 9 (5 V) and row 10 (GND), columns 2 to 28, soldered at the holes
 marked. With the meter on beep, the two rails must **not** beep against each other.
 
 ### 4. Power wires 1 to 6
 
-![Step 4](build/step-4.svg)
+![Step 4](steps/step-4.svg)
 
 ### 5. Board links, wires 7 to 10
 
-![Step 5](build/step-5.svg)
+![Step 5](steps/step-5.svg)
 
 ### 6. Part wires 11 to 19
 
-![Step 6](build/step-6.svg)
+![Step 6](steps/step-6.svg)
 
 ### 7. Ground hops, wires 20 to 24
 
-![Step 7](build/step-7.svg)
+![Step 7](steps/step-7.svg)
 
 For every wire in steps 4 to 7: cut it to the length in the table, strip 3 mm at each
 end, and bend it along the path in the picture (each path runs along the rows and columns
