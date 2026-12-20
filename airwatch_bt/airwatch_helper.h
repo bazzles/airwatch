@@ -26,6 +26,7 @@
 #ifndef AIRWATCH_BUILD
   #define AIRWATCH_BUILD "dev"
 #endif
+static_assert(sizeof(AIRWATCH_BUILD) <= 24, "build name must fit LinkHello.build and the guard's comparison");
 
 static void helperListenStart();               // the sketch's radio on
 static void helperListenStop();                // ... off (during an update)
@@ -38,7 +39,7 @@ static uint8_t           hChannel = 0;         // the sketch sets it (5 GHz boar
 static uint8_t           hFlags = 0;           // LinkStatus.flags bit 0 (long range), set by the sketch
 static uint8_t           hRolledBack = 0;
 static uint32_t          hConfigAt = 0;        // millis() of the last CONFIG from the main board
-static inline void hBump(volatile uint32_t& c) { c = c + 1; }
+static inline void hBump(volatile uint32_t& c) { __atomic_fetch_add(&c, 1U, __ATOMIC_RELAXED); }
 
 // ---- sending: callbacks queue whole frames, loop() writes them ----
 static RingbufHandle_t hRing = nullptr;
@@ -134,10 +135,21 @@ static void helperGuardTick(uint32_t now) {
   Preferences p;
   if (!p.begin("guard", false)) return;
   if (p.getString("pending", "") != AIRWATCH_BUILD) {
-    done = true;
+    // Not a fresh update. An old "undid an update" note has been reported by
+    // now (it is in every HELLO for a minute): clear it once the main board
+    // has heard this build, so it is not repeated for ever.
+    if (hRolledBack && hConfigAt) {
+      p.putUChar("rolled", 0);
+      hRolledBack = 0;
+      done = true;
+    } else if (!hRolledBack) {
+      done = true;
+    }
   } else if (hConfigAt) {
     p.putString("pending", "");
     p.putUChar("tries", 0);
+    p.putUChar("rolled", 0);
+    hRolledBack = 0;
     done = true;
     Serial.printf("[%s] build %s ran a minute and talks to the main board: kept\n", HELPER_NAME, AIRWATCH_BUILD);
   } else if (now >= 180000) {
@@ -266,6 +278,11 @@ static void helperHandle(const LinkParser& p) {
 }
 
 static LinkParser hParser;
+
+// Call at the end of setup() (setup runs on the same task, so not before):
+// a loop() that stops (a radio driver hang, a stuck write) then restarts the
+// board within the watchdog time, as a crash, and a bad update is undone.
+static void helperWatchdogOn() { enableLoopWDT(); }
 
 static void helperBegin() {
   helperGuardBoot();

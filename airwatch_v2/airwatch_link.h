@@ -79,8 +79,10 @@ struct __attribute__((packed)) LinkWifiHdr {
   int8_t   rssi;
   uint8_t  pktType;          // 0 management, 2 data (read from the frame itself)
   uint8_t  reserved;
-  uint16_t sigLen;           // the frame's length as received (with the 4-byte FCS)
-  // then min(sigLen, what fits) bytes of the frame
+  uint16_t sigLen;           // the frame's length as received (with the 4-byte FCS): for the record
+  // then min(sigLen, what fits) bytes of the frame. The 5 GHz board sends 4 bytes
+  // more than the main board reads (36 + 1028 + 4), so the bytes that arrive
+  // already tell a cut-short frame apart (ie_over=, no FCS trim) without sigLen.
 };
 
 struct __attribute__((packed)) LinkConfig {
@@ -110,11 +112,22 @@ struct __attribute__((packed)) LinkUpdReply {
   uint32_t offset;
 };
 
-static inline uint16_t linkCrc16(const uint8_t* p, size_t n, uint16_t crc = 0xFFFF) {
-  while (n--) {
-    crc ^= static_cast<uint16_t>(*p++) << 8;
-    for (int i = 0; i < 8; ++i) crc = (crc & 0x8000) ? static_cast<uint16_t>((crc << 1) ^ 0x1021) : static_cast<uint16_t>(crc << 1);
+// CRC-16/CCITT-FALSE, a byte at a time from a 512-byte table (built by the
+// compiler, kept in flash): ~6x faster than bit by bit at 2 Mbaud.
+struct LinkCrcTable {
+  uint16_t t[256];
+  constexpr LinkCrcTable() : t() {
+    for (int i = 0; i < 256; ++i) {
+      uint16_t c = static_cast<uint16_t>(i << 8);
+      for (int k = 0; k < 8; ++k) c = (c & 0x8000) ? static_cast<uint16_t>((c << 1) ^ 0x1021) : static_cast<uint16_t>(c << 1);
+      t[i] = c;
+    }
   }
+};
+static constexpr LinkCrcTable kLinkCrcTable{};
+
+static inline uint16_t linkCrc16(const uint8_t* p, size_t n, uint16_t crc = 0xFFFF) {
+  while (n--) crc = static_cast<uint16_t>((crc << 8) ^ kLinkCrcTable.t[((crc >> 8) ^ *p++) & 0xFF]);
   return crc;
 }
 
@@ -209,5 +222,7 @@ class LinkParser {
   uint8_t st_ = 0, hdr_[4] = {};
   size_t  want_ = 0, rawLen_ = 0;
   uint8_t raw_[LINK_MAX_PAYLOAD + LINK_OVERHEAD];        // the frame being read, from its first byte
-  uint8_t pend_[2 * (LINK_MAX_PAYLOAD + LINK_OVERHEAD)]; // bytes waiting to be (re)read
+  // Bytes waiting to be (re)read. One frame's worth is enough: the first replay
+  // holds at most a frame's bytes, and every later one is shorter than what it replaces.
+  uint8_t pend_[LINK_MAX_PAYLOAD + LINK_OVERHEAD];
 };

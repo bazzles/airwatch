@@ -42,6 +42,9 @@
 // defaults to x.x.x.1, mask to 255.255.255.0, DNS to the gateway.
 // #define HOME_STATIC_IP   "192.168.20.50"
 // #define HOME_GATEWAY     "192.168.20.1"
+// #define HOME_SUBNET      "255.255.255.0"
+// #define HOME_DNS         "192.168.20.1"
+// (Any of these that is not a valid address: the board asks the router instead.)
 
 // Optional: where home is. Normally not needed - the board learns it the
 // first time it is parked next to your Wi-Fi (GPS fix, strong signal, 8 s) and

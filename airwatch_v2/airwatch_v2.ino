@@ -504,6 +504,7 @@ constexpr uint32_t MARK_HISTORY_MS            = 15UL * 60UL * 1000UL;
 // If "Heap" in the t telemetry ever gets low (under ~20000) on a board
 // without PSRAM, drop RECENT_TABLE_SIZE_RAM to 384.
 constexpr size_t   RECENT_TABLE_SIZE_RAM      = 512;
+constexpr size_t   RECENT_WAYS                = 8;      // slots per set (both sizes divide by it)
 constexpr size_t   RECENT_TABLE_SIZE_PSRAM    = 2048;
 constexpr size_t   OBS_QUEUE_SIZE             = 64;      // without PSRAM (internal memory)
 // With PSRAM: 4x the room. The queue fills while loop() is busy writing the log
@@ -540,14 +541,13 @@ constexpr uint32_t MULTI_TAP_GAP_MS           = 400;    // ignore repeat presses
 // A press this soon after the previous mark is a follow-up: it saves only
 // transmitters that are new, or this much stronger, since they were last saved.
 constexpr uint32_t MARK_FOLLOWUP_MS           = 10000;
-constexpr int      MARK_FOLLOWUP_RSSI_DB      = 6;
 // A press counts as "during an alert" if one was showing this recently.
 constexpr uint32_t MARK_ALERT_RECENT_MS       = 15000;
 constexpr uint32_t MARK_NOTICE_MS             = 3000;    // how long the OLED confirms a mark
 // Marks are refused once the flash file system has less than this free, so a
 // mark is never cut off half-written. The usable size follows the partition
 // scheme automatically (about 2 MB with "No OTA", about 1.4 MB by default).
-constexpr size_t   MARK_LOG_RESERVE_BYTES     = 64 * 1024;
+constexpr size_t   MARK_LOG_RESERVE_BYTES     = 256 * 1024;   // a crowded mark (2048 devices, long adverts) can pass 200 KB
 #define MARK_LOG_PATH   "/marks.log"
 #define JOURNAL_PATH    "/alerts.log"
 #define JOURNAL_OLD_PATH "/alerts.1.log"
@@ -1164,8 +1164,6 @@ struct RecentEntry {
   uint8_t  probedMask;     // bit i: it searched for recentProbes[slot][i] (probe request)
   uint8_t  joinedMask;     // bit i: it asked to join recentProbes[slot][i] (assoc / reassoc)
   bool     marked;         // already written to the log during this stay in range
-  int8_t   markedRssi;     // bestRssi when it was last written
-  uint32_t markedAt;       // when it was last written
   uint32_t fp;             // Wi-Fi: layout fingerprint (see obsExtractIeDetail), 0 = none
   bool     phone;          // BLE: phone-type advert: written in marks, left out of samples
   bool     hidden;         // Wi-Fi: a hidden network's beacon / probe answer
@@ -1518,7 +1516,8 @@ uint16_t headerQueueWatermarkBoot       = 0;
 uint16_t headerQueueWatermarkInterval   = 0;
 uint16_t bleQueueWatermarkBoot          = 0;
 
-uint32_t cacheEvictions            = 0;
+uint32_t cacheEvictions            = 0;     // tracked (alert) devices pushed out of deviceCache
+uint32_t recentEvictions           = 0;     // heard devices pushed out of the recent table while still recent
 uint32_t sightingCount             = 0;
 uint32_t encounterCount[4]         = {0};   // new encounters by AlertTier
 uint32_t heartbeatCount            = 0;
@@ -2687,12 +2686,16 @@ static void suppressDevice(const uint8_t mac[6], const char* reasonLabel, const 
 // same address apart from a small step in the last byte, or apart from the
 // first byte (how multi-SSID access points derive their extra BSSIDs).
 static bool macsAreSiblings(const uint8_t a[6], const uint8_t b[6]) {
-  const int diff = static_cast<int>(a[5]) - static_cast<int>(b[5]);
-  if (memcmp(a, b, 5) == 0) return diff != 0 && diff >= -7 && diff <= 7;
-  if (memcmp(a + 1, b + 1, 4) != 0) return false;
-  // Derived (locally administered) BSSID: first byte differs, last byte the
+  // The last three bytes as one number, so ..:01:FE and ..:02:01 are 3 apart.
+  const int32_t na = (static_cast<int32_t>(a[3]) << 16) | (a[4] << 8) | a[5];
+  const int32_t nb = (static_cast<int32_t>(b[3]) << 16) | (b[4] << 8) | b[5];
+  const int32_t diff = na - nb;
+  const bool near = diff >= -7 && diff <= 7;
+  if (memcmp(a, b, 3) == 0) return diff != 0 && near;
+  if (memcmp(a + 1, b + 1, 2) != 0) return false;
+  // Derived (locally administered) BSSID: first byte differs, the rest the
   // same or a small step away (some drivers change both).
-  return (a[0] != b[0]) && ((a[0] | b[0]) & 0x02) && diff >= -7 && diff <= 7;
+  return (a[0] != b[0]) && ((a[0] | b[0]) & 0x02) && near;
 }
 
 // Quiet only at its own spot: needs a fresh GPS fix within QUIET_RADIUS_M.
@@ -2778,10 +2781,14 @@ static void loadQuietRouters(bool withFile) {
   }
 #endif
   if (!withFile) return;
-  if (numQuietRouters || bad)
+  if (numQuietRouters || bad) {
+    char extra[64] = "";
+    if (bad) snprintf(extra, sizeof(extra), " - some entries could not be read, or more than %u",
+                      static_cast<unsigned>(QUIET_ROUTERS_MAX));
     Console.printf("[INIT] Quiet routers: %u (%u from the review page; silent only within %.0f m of their spot, "
                    "with a GPS fix)%s\n", static_cast<unsigned>(numQuietRouters), static_cast<unsigned>(fromServer),
-                   QUIET_RADIUS_M, bad ? " - some entries could not be read, or more than 128" : "");
+                   QUIET_RADIUS_M, extra);
+  }
 }
 
 // Is this address (or a sibling radio of it) currently silenced as a
@@ -3159,13 +3166,14 @@ static bool ieWalkExact(const uint8_t* ies, size_t len) {
   return offset == len;
 }
 
-static void obsExtractIeDetail(Observation& o, const uint8_t* ies, size_t len) {
+static void obsExtractIeDetail(Observation& o, const uint8_t* ies, size_t len, bool mayTrimFcs) {
   // The capture ends with the frame's 4-byte checksum (FCS; ESP-IDF counts it
   // in sig_len). Since core 3.3.13 those bytes often start 00 00, which read as
   // one more, empty network-name element: every such beacon was flagged
   // hidden=yes and its fp= changed (drive 191). Leave them out whenever the
   // elements end exactly before them.
-  if (len >= 4 && ieWalkExact(ies, len - 4)) len -= 4;
+  // Only when the capture is the whole frame: cut short, it has no FCS at its end.
+  if (mayTrimFcs && len >= 4 && ieWalkExact(ies, len - 4)) len -= 4;
   size_t offset = 0;
   uint32_t fp = 2166136261UL;
   bool fpAny = false;
@@ -3235,7 +3243,7 @@ static void obsExtractIeDetail(Observation& o, const uint8_t* ies, size_t len) {
 
 static void observeWifiFrame(const HeaderEvent& h, const uint8_t* ssid, size_t ssidLen,
                              const uint8_t* ies = nullptr, size_t iesLen = 0,
-                             ObsThrottle* throttle = nullptr) {
+                             ObsThrottle* throttle = nullptr, bool iesWhole = true) {
 #if ENABLE_MARK_LOG
   if (isGroupMac(h.addr2)) return;
   // Salt: beacons separately from data, and each different searched-for or
@@ -3260,7 +3268,7 @@ static void observeWifiFrame(const HeaderEvent& h, const uint8_t* ssid, size_t s
   o.channel = h.channel;
   if (ssid && ssidLen > 0) sanitizeText(o.text, sizeof(o.text), ssid, ssidLen);
   o.joined = joinReq && o.text[0];
-  if (ies && iesLen > 0) obsExtractIeDetail(o, ies, iesLen);
+  if (ies && iesLen > 0) obsExtractIeDetail(o, ies, iesLen, iesWhole);
 
   // Who it was talking to: the receiver if that is one device, otherwise the
   // network (BSSID) the frame belongs to.
@@ -3272,7 +3280,7 @@ static void observeWifiFrame(const HeaderEvent& h, const uint8_t* ssid, size_t s
 
   if (xQueueSend(obsQueue, &o, 0) != pdTRUE) bump(obsDrops);
 #else
-  (void)h; (void)ssid; (void)ssidLen; (void)ies; (void)iesLen; (void)throttle;
+  (void)h; (void)ssid; (void)ssidLen; (void)ies; (void)iesLen; (void)throttle; (void)iesWhole;
 #endif
 }
 
@@ -3286,12 +3294,16 @@ static void recentNote(const Observation& o, uint32_t now) {
   key = (key << 1) | (ble ? 1U : 0U);
   if (key == 0) key = 2;
 
+  // 8-way sets: an address can only sit in the 8 slots of its set, so each
+  // report checks 8 entries, not the whole table (2048 with PSRAM); a new
+  // address takes the free or stalest of its 8. Same memory as before.
+  const size_t base = static_cast<size_t>(((key * 2654435761UL) >> 8) % (recentCap / RECENT_WAYS)) * RECENT_WAYS;
   size_t found = recentCap;
-  size_t spare = 0;
+  size_t spare = base;
   uint32_t spareAge = 0;
   bool haveSpare = false;
 
-  for (size_t i = 0; i < recentCap; ++i) {
+  for (size_t i = base; i < base + RECENT_WAYS; ++i) {
     const RecentIndex& x = recentIndex[i];
     if (x.key == key && macMatches(recentTable[i].mac, o.mac)) { found = i; break; }
     const uint32_t age = x.key ? (now - x.lastSeen) : 0xFFFFFFFFUL;
@@ -3300,6 +3312,9 @@ static void recentNote(const Observation& o, uint32_t now) {
 
   const bool isNew = (found == recentCap);
   const size_t slot = isNew ? spare : found;   // new transmitter: the free or stalest slot
+  // A new one pushing out a device still inside the mark window: the table is
+  // too crowded for this place (recent_evicted= in the marks).
+  if (isNew && recentIndex[slot].key && (now - recentIndex[slot].lastSeen) < MARK_WINDOW_MS) ++recentEvictions;
   RecentEntry* e = &recentTable[slot];
   RecentIndex& x = recentIndex[slot];
   if (isNew || (now - x.lastSeen) >= MARK_WINDOW_MS) {   // new, or stale: start over
@@ -3355,10 +3370,12 @@ static void recentNote(const Observation& o, uint32_t now) {
   if (o.kind & (OBS_BLE | OBS_BLE_PUBLIC)) {
     // keep the fullest advert seen (a device may alternate short and long ones)
     if (o.detailLen >= e->detailLen && o.detailLen > 0) {
-      memcpy(e->detail, o.detail, sizeof(e->detail)); e->detailLen = o.detailLen;
+      memcpy(e->detail, o.detail, o.detailLen); e->detailLen = o.detailLen;
     }
   } else if (o.detail[0]) {
-    memcpy(e->detail, o.detail, sizeof(e->detail));
+    const size_t n = strnlen(reinterpret_cast<const char*>(o.detail), sizeof(o.detail) - 1);
+    memcpy(e->detail, o.detail, n);
+    e->detail[n] = 0;
   }
 }
 
@@ -3690,13 +3707,15 @@ class BufferedFileWriter : public Print {
     return len;
   }
   void flush() override {
-    if (used_) file_.write(buf_, used_);
+    if (used_ && file_.write(buf_, used_) != used_) failed_ = true;   // storage full mid-write
     used_ = 0;
   }
   void close() { flush(); file_.close(); }
+  bool failed() const { return failed_; }
  private:
   File&  file_;
   size_t used_ = 0;
+  bool   failed_ = false;
   static uint8_t buf_[2048];   // static: keeps 2 KB off the loop task's stack
 };
 uint8_t BufferedFileWriter::buf_[2048];
@@ -3767,6 +3786,7 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
            static_cast<unsigned>(headerQueueWatermarkBoot), static_cast<unsigned>(HEADER_QUEUE_SIZE),
            static_cast<unsigned>(bleQueueWatermarkBoot), static_cast<unsigned>(BLE_QUEUE_SIZE),
            static_cast<unsigned long>(cacheEvictions));
+  f.printf(" recent_evicted=%lu", static_cast<unsigned long>(recentEvictions));
   f.printf(" phone_shed=%lu build=%s", static_cast<unsigned long>(phoneShed), AIRWATCH_BUILD);
 #if ENABLE_LINK
   // Helper boards: their build while connected, "off" when not (or never) heard.
@@ -3801,6 +3821,36 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
     f.print(" alerting=NONE\n");
   }
 
+  // Everything the detector itself was tracking, including devices it only
+  // knows from traffic addressed to them (those never appear below). First:
+  // if storage runs out partway, the evidence that matters most is in.
+  for (size_t k = 0; k < DEVICE_CACHE_SIZE; ++k) {
+    const TrackedDevice& d = deviceCache[k];
+    if (!d.valid || (now - d.lastSeen) >= MARK_EARLIER_MS) continue;
+    // ALERT = seen within the mark window; EARLIER = older, up to 90 seconds.
+    const bool current = (now - d.lastSeen) < MARK_WINDOW_MS;
+
+    char why[112];
+    formatReasonCodes(d.reasonMask, why, sizeof(why));
+    f.printf("%s %02X:%02X:%02X:%02X:%02X:%02X tier=%s src=%s ",
+             current ? "ALERT" : "EARLIER", d.mac[0], d.mac[1], d.mac[2], d.mac[3], d.mac[4], d.mac[5],
+             d.suppressed ? "IGNORED_FLEET" : shownTierName(d.tier, d.quietCap),
+             (d.src == SRC_BLE) ? "BLE" : "WIFI");
+    if (d.hasRssi) f.printf("rssi=%d ", fp8ToRssi(d.smoothedRssiFp8));
+    else           f.print("rssi=-- ");
+    if (d.src == SRC_WIFI) f.printf("ch=%u ", d.channel);
+    f.printf("ago=%lums seen=%u in_range_for=%lus beeped=%s label=\"%s\"",
+             static_cast<unsigned long>(now - d.lastSeen), static_cast<unsigned>(d.sightings),
+             static_cast<unsigned long>((d.lastSeen - d.firstSeen) / 1000UL),
+             (d.announcedTier != TIER_NONE) ? "yes" : "no",
+             d.label ? d.label : "");
+    if (d.ssid[0]) f.printf(" ssid=\"%s\"", d.ssid);
+    if (d.bestRssi > -127) f.printf(" best=%d", d.bestRssi);
+    if (d.hasPos) f.printf(" at=%.5f,%.5f mph=%u", d.posLat, d.posLon, static_cast<unsigned>(d.posMph));
+    printTimeline(f, d);
+    f.printf(" why=%s\n", why);
+  }
+
   for (size_t n = 0; n < heard; ++n) {
     RecentEntry& r = recentTable[order[n]];
 
@@ -3808,8 +3858,6 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
     // confirmation keeps everything that was heard).
     if (!sample) {               // samples leave the follow-up bookkeeping alone
       r.marked     = true;
-      r.markedAt   = now;
-      r.markedRssi = r.bestRssi;
     }
     ++written;
 
@@ -3879,37 +3927,12 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
     f.print("\n");
   }
 
-  // Everything the detector itself was tracking, including devices it only
-  // knows from traffic addressed to them (those never appear above).
-  for (size_t k = 0; k < DEVICE_CACHE_SIZE; ++k) {
-    const TrackedDevice& d = deviceCache[k];
-    if (!d.valid || (now - d.lastSeen) >= MARK_EARLIER_MS) continue;
-    // ALERT = seen within the mark window; EARLIER = older, up to 90 seconds.
-    const bool current = (now - d.lastSeen) < MARK_WINDOW_MS;
-
-    char why[112];
-    formatReasonCodes(d.reasonMask, why, sizeof(why));
-    f.printf("%s %02X:%02X:%02X:%02X:%02X:%02X tier=%s src=%s ",
-             current ? "ALERT" : "EARLIER", d.mac[0], d.mac[1], d.mac[2], d.mac[3], d.mac[4], d.mac[5],
-             d.suppressed ? "IGNORED_FLEET" : shownTierName(d.tier, d.quietCap),
-             (d.src == SRC_BLE) ? "BLE" : "WIFI");
-    if (d.hasRssi) f.printf("rssi=%d ", fp8ToRssi(d.smoothedRssiFp8));
-    else           f.print("rssi=-- ");
-    if (d.src == SRC_WIFI) f.printf("ch=%u ", d.channel);
-    f.printf("ago=%lums seen=%u in_range_for=%lus beeped=%s label=\"%s\"",
-             static_cast<unsigned long>(now - d.lastSeen), static_cast<unsigned>(d.sightings),
-             static_cast<unsigned long>((d.lastSeen - d.firstSeen) / 1000UL),
-             (d.announcedTier != TIER_NONE) ? "yes" : "no",
-             d.label ? d.label : "");
-    if (d.ssid[0]) f.printf(" ssid=\"%s\"", d.ssid);
-    if (d.bestRssi > -127) f.printf(" best=%d", d.bestRssi);
-    if (d.hasPos) f.printf(" at=%.5f,%.5f mph=%u", d.posLat, d.posLon, static_cast<unsigned>(d.posMph));
-    printTimeline(f, d);
-    f.printf(" why=%s\n", why);
-  }
-
   f.close();
   markLogRefreshUsage();
+  if (f.failed()) {               // ran out of room partway: the start of the mark is kept
+    logFull = true;
+    return false;
+  }
   return true;
 }
 
@@ -4060,7 +4083,7 @@ static void takeMark(uint32_t now, bool sawNothing) {
     lastMarkAt = now;
     snprintf(line1, sizeof(line1), "#%u %s", static_cast<unsigned>(markCount),
              sawNothing ? "NOTHING" : "POLICE");
-    if (followUp) snprintf(line2, sizeof(line2), "added: %u new", static_cast<unsigned>(written));
+    if (followUp) snprintf(line2, sizeof(line2), "saved again: %u", static_cast<unsigned>(written));
     else          snprintf(line2, sizeof(line2), "saved: %u devices", static_cast<unsigned>(written));
     if (sawNothing) {
       audioPlay(JINGLE_MARK_NOTHING, sizeof(JINGLE_MARK_NOTHING) / sizeof(Note), AUDIO_PRIO_BOOT, now);
@@ -4288,7 +4311,7 @@ static void wifiCapture(const uint8_t* payload, uint16_t sigLen, wifi_promiscuou
       parseRawIEsSingle(payload + offset, capLen, parsed);
 
       observeWifiFrame(header, reinterpret_cast<const uint8_t*>(parsed.ssid), parsed.ssidLen,
-                       payload + offset, capLen, throttle);
+                       payload + offset, capLen, throttle, capLen == avail);
 
 #if HOME_SYNC
       // Is this my home network's beacon? (exact name, optional router address)
@@ -5952,6 +5975,18 @@ static void outputDiagnostics(uint32_t now) {
                 static_cast<unsigned long>(encounterCount[TIER_LOW]),
                 static_cast<unsigned long>(encounterCount[TIER_ECHO]),
                 static_cast<unsigned long>(heartbeatCount));
+  {
+    // Headroom: the lowest free memory since start, and each busy task's
+    // smallest stack margin so far (bytes never used). A margin heading to a
+    // few hundred bytes is the warning before a crash.
+    auto margin = [](const char* name) -> long {
+      TaskHandle_t t = xTaskGetHandle(name);
+      return t ? static_cast<long>(uxTaskGetStackHighWaterMark(t)) : -1L;
+    };
+    Console.printf("Lowest free heap: %u bytes | stack margins: loop %ld, wifi %ld, bluetooth %ld, link %ld\n",
+                   static_cast<unsigned>(esp_get_minimum_free_heap_size()), margin("loopTask"), margin("wifi"),
+                   margin("nimble_host"), margin("link"));
+  }
   Console.printf("IE over limit: %lu | Channel errors: %lu | Re-arms Wi-Fi/BLE: %lu/%lu\n",
                 static_cast<unsigned long>(ieFramesOverCaptureLimit),
                 static_cast<unsigned long>(channelErrors),
@@ -6645,7 +6680,12 @@ static void webUpdateDone() {
   const bool authed = uploadAuthed;
   uploadAuthed = false;                    // never carried over to the next request
   if (!webPostAllowed()) return;           // 403, not a login prompt, without the page's header
-  if (!authed) { webServer.requestAuthentication(BASIC_AUTH, "AirWatch"); return; }
+  if (!authed) {
+    // logged in but no file came with it: a bad request, not a login prompt
+    if (maintRoad || webServer.authenticate(WEB_USER, WEB_PASSWORD)) webServer.send(400, "text/plain", "No firmware file");
+    else webServer.requestAuthentication(BASIC_AUTH, "AirWatch");
+    return;
+  }
   if (Update.hasError() || !Update.isFinished()) {
     webServer.send(500, "text/plain", String("Update failed: ") + Update.errorString());
     return;
@@ -6817,6 +6857,38 @@ static void roadEnter(uint32_t now) {
 #if HOME_SYNC
 // Stop passive Wi-Fi listening and join the home network. Bluetooth
 // detection, alerts and the mark button carry on.
+// Join home Wi-Fi without knowing the channel. With HOME_WIFI_BSSID set, only
+// one of those access points is ever tried: the one heard most recently (its
+// beacons pass the same list), else the first listed. Even trying to log in
+// to a look-alike network with your name would hand it a WPA2 handshake that
+// can be cracked offline, so the name alone is never enough.
+static void homeJoinAnyChannel() {
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);   // finds it on whatever channel it is on
+  if (!homeBssidFilter || homeBssidCount == 0) {
+    WiFi.begin(HOME_WIFI_SSID, HOME_WIFI_PASSWORD);   // no list: the strongest with this name
+    return;
+  }
+  uint8_t bssid[6];
+  portENTER_CRITICAL(&homeBestMux);
+  memcpy(bssid, const_cast<const uint8_t*>(homeBestBssid), 6);
+  portEXIT_CRITICAL(&homeBestMux);
+  bool listed = false;
+  for (uint8_t i = 0; i < homeBssidCount && !listed; ++i) listed = (memcmp(homeBssidList[i], bssid, 6) == 0);
+  if (!listed) memcpy(bssid, homeBssidList[0], 6);
+  WiFi.begin(HOME_WIFI_SSID, HOME_WIFI_PASSWORD, 0, bssid);
+}
+
+// Joined: is it really one of the listed access points? (Checked before the
+// web page, the upload token or anything else goes out.)
+static bool homeJoinedListedAp() {
+  if (!homeBssidFilter) return true;
+  const uint8_t* b = WiFi.BSSID();
+  if (!b) return false;
+  for (uint8_t i = 0; i < homeBssidCount; ++i)
+    if (memcmp(homeBssidList[i], b, 6) == 0) return true;
+  return false;
+}
+
 static void maintEnter(uint32_t now, const char* why) {
   loopWatchdog(LOOP_WDT_WEB_MS);         // uploads / updates can legitimately take a while
 #if HOME_SYNC
@@ -6850,21 +6922,23 @@ static void maintEnter(uint32_t now, const char* why) {
   // one - usually the slowest part of joining.
   {
     IPAddress ip, gw, mask(255, 255, 255, 0), dns;
-    ip.fromString(HOME_STATIC_IP);
+    bool ok = ip.fromString(HOME_STATIC_IP);
 #ifdef HOME_GATEWAY
-    gw.fromString(HOME_GATEWAY);
+    ok = gw.fromString(HOME_GATEWAY) && ok;
 #else
     gw = IPAddress(ip[0], ip[1], ip[2], 1);
 #endif
 #ifdef HOME_SUBNET
-    mask.fromString(HOME_SUBNET);
+    ok = mask.fromString(HOME_SUBNET) && ok;
 #endif
 #ifdef HOME_DNS
-    dns.fromString(HOME_DNS);
+    ok = dns.fromString(HOME_DNS) && ok;
 #else
     dns = gw;
 #endif
-    if (!WiFi.config(ip, gw, mask, dns)) Console.println(F("[HOME] HOME_STATIC_IP not accepted - asking the router instead"));
+    // A typo must not leave a broken route: then the router gives the address.
+    if (!ok) Console.println(F("[HOME] HOME_STATIC_IP / GATEWAY / SUBNET / DNS in secrets.h is not an address - asking the router instead"));
+    else if (!WiFi.config(ip, gw, mask, dns)) Console.println(F("[HOME] HOME_STATIC_IP not accepted - asking the router instead"));
   }
 #endif
   uint8_t bssid[6];
@@ -6889,7 +6963,7 @@ static void maintEnter(uint32_t now, const char* why) {
     WiFi.setScanMethod(WIFI_FAST_SCAN);
     WiFi.begin(HOME_WIFI_SSID, HOME_WIFI_PASSWORD, ch, bssid);
   } else {
-    WiFi.begin(HOME_WIFI_SSID, HOME_WIFI_PASSWORD);
+    homeJoinAnyChannel();
   }
   maintActive        = true;
   maintRoad          = false;
@@ -7290,12 +7364,11 @@ static void checkForUpdate(uint32_t now) {
 static bool linkWaitReply(uint8_t role, uint32_t seqBefore, uint32_t ms, LinkUpdReply& out) {
   const uint32_t t0 = millis();
   while (millis() - t0 < ms) {
-    if (linkReplySeq != seqBefore && linkReplyFrom == role) {
-      portENTER_CRITICAL(&linkMux);
-      out = linkReply;
-      portEXIT_CRITICAL(&linkMux);
-      return true;
-    }
+    bool got = false;
+    portENTER_CRITICAL(&linkMux);             // sequence, sender and reply read together
+    if (linkReplySeq != seqBefore && linkReplyFrom == role) { out = linkReply; got = true; }
+    portEXIT_CRITICAL(&linkMux);
+    if (got) return true;
     feedLoopWatchdog();
     delay(1);
   }
@@ -7507,6 +7580,12 @@ static void maintTick(uint32_t now) {
       maintExit("driving away", MAINT_EXIT_LEAVE);
     }
     if (!maintConnected) {
+      if (up && !homeJoinedListedAp()) {
+        Console.printf("[HOME] joined %s, which is not in HOME_WIFI_BSSID: leaving at once\n", WiFi.BSSIDstr().c_str());
+        WiFi.disconnect(false, false);
+        maintExit("joined an access point not in HOME_WIFI_BSSID", MAINT_EXIT_RETRY);
+        return;
+      }
       if (up) {
         maintConnected     = true;
         arrivalJoinMs      = now - arrivalStartAt;
@@ -7562,8 +7641,7 @@ static void maintTick(uint32_t now) {
         maintFastJoin = false;
         Console.println(F("[HOME] fast join did not connect: scanning all channels"));
         WiFi.disconnect(false, false);
-        WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);   // the strongest access point with this name
-        WiFi.begin(HOME_WIFI_SSID, HOME_WIFI_PASSWORD);
+        homeJoinAnyChannel();
       } else if ((now - maintStartedAt) >= MAINT_JOIN_TIMEOUT_MS) {
         maintExit("could not join home Wi-Fi in 20 s (out of range, or check secrets.h) - will retry", MAINT_EXIT_RETRY);
       }
@@ -8279,9 +8357,10 @@ static void serviceCore() {
     if (!progressed) break;
   }
 
-  // Mark log: drain all pending observations (RAM table lookup, cheap)
+  // Mark log: pending observations (8-entry lookup each), at most 128 per pass
+  // so a flood never holds up hopping, sound and the button.
   static Observation obsEvent;
-  while (xQueueReceive(obsQueue, &obsEvent, 0) == pdTRUE) {
+  for (int n = 0; n < 128 && xQueueReceive(obsQueue, &obsEvent, 0) == pdTRUE; ++n) {
     recentNote(obsEvent, millis());
   }
 

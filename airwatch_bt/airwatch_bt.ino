@@ -183,8 +183,8 @@ void setup() {
 
   if (!NimBLEDevice::init("")) {
     Serial.println(F("[BT] Bluetooth would not start - restarting in 5 s"));
-    delay(5000);
-    ESP.restart();
+    delay(4000);
+    abort();   // counted as a crash: a new build that keeps failing here is undone
   }
   NimBLEScan* scan = NimBLEDevice::getScan();
   scan->setScanCallbacks(&callbacks, /*wantDuplicates=*/true);
@@ -195,6 +195,7 @@ void setup() {
   helperListenStart();
   Serial.printf("[BT] scanning full time%s: %s\n", AIRWATCH_BLE5 ? " (BLE 5)" : "", hListening ? "ok" : "FAILED");
   Serial.println(F("[BT] s summary | v print every advert sent | h help"));
+  helperWatchdogOn();
 }
 
 void loop() {

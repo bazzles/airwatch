@@ -112,15 +112,17 @@ static void onFrame(void* buf, wifi_promiscuous_pkt_type_t) {
   if (helperQueue(LINK_WIFI_FRAME, &h, sizeof(h), f, fwd)) hBump(hSent);
 }
 
+// The channel frames are tagged with changes only once the radio has really
+// moved: a refused channel leaves it (and the tag) where it was.
 static bool setChannel(uint8_t ch) {
-  curCh = ch;
-  hChannel = ch;
   const esp_err_t err = esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
   if (err != ESP_OK) {
     static uint8_t warned = 0;
     if (warned < 5) { ++warned; Serial.printf("[5G] channel %u refused: %s\n", ch, esp_err_to_name(err)); }
     return false;
   }
+  curCh = ch;
+  hChannel = ch;
   return true;
 }
 
@@ -197,7 +199,11 @@ void setup() {
 
   WiFi.mode(WIFI_STA);                  // starts the driver; it never connects
   WiFi.disconnect();
-  esp_err_t err = esp_wifi_set_band_mode(WIFI_BAND_MODE_5G_ONLY);
+  // US channels (36-165, radar channels included: listening there is allowed;
+  // the board never transmits).
+  esp_err_t err = esp_wifi_set_country_code("US", false);
+  Serial.printf("[5G] country US: %s\n", esp_err_to_name(err));
+  err = esp_wifi_set_band_mode(WIFI_BAND_MODE_5G_ONLY);
   Serial.printf("[5G] 5 GHz only: %s\n", esp_err_to_name(err));
   wifi_promiscuous_filter_t filt = {};
   filt.filter_mask = WIFI_PROMIS_FILTER_MASK_ALL;   // the frame itself decides (the driver's type is unreliable)
@@ -206,6 +212,7 @@ void setup() {
   Serial.printf("[5G] listening: %s\n", hListening ? "ok" : "FAILED");
   if (setChannel(36)) Serial.println(F("[5G] channel 36 accepted"));
   help();
+  helperWatchdogOn();
 }
 
 void loop() {
