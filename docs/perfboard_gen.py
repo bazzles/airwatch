@@ -1,12 +1,22 @@
-"""Perfboard layout for the three-XIAO AirWatch build (makes docs/perfboard.svg and the wire list).
-Grid: the whole common 7 x 9 cm board, 30 columns x 24 rows, 2.54 mm pitch, (col, row), 1-based,
-long side left to right. The XIAOs' first pins are on row 1 so their USB-C ports reach the back edge
-(the case's lid); the free rows at the front take the GPS module.
-Writes perfboard.svg (top view + mirrored underside view) and wires.md (the list)."""
-import sys
+"""Perfboard layout and build pictures for the three-XIAO AirWatch build.
 
-OUT = sys.argv[1] if len(sys.argv) > 1 else "."   # python3 perfboard_gen.py docs
+Grid: the whole common 7 x 9 cm board, 30 columns x 24 rows, 2.54 mm pitch. Holes are (col, row),
+1-based, seen from the top (parts side), long side left to right, row 1 at the back edge.
+The XIAOs' first pins are on row 1 so their USB-C ports reach the back edge (the case's lid).
+
+Run:  python3 docs/perfboard_gen.py docs
+Makes docs/perfboard.svg (overview), docs/build/step-1.svg .. step-7.svg (build steps), and
+rewrites the wire table in docs/perfboard.md between its <!-- wires --> markers.
+
+Every wire is routed here along the grid (straight runs and right-angle bends, never over a
+solder joint, never along a rail), so the pictures show the exact path and the cut length."""
+import heapq, math, os, random, re, sys
+
+OUT = sys.argv[1] if len(sys.argv) > 1 else "."
 COLS, ROWS = 30, 24
+PITCH = 2.54
+
+# ---------------- what goes where ----------------
 LEFT_PINS  = ["D0", "D1", "D2", "D3", "D4", "D5", "D6"]
 RIGHT_PINS = ["5V", "GND", "3V3", "D10", "D9", "D8", "D7"]
 BOARDS = {  # key: (left col, right col, chip, role)
@@ -16,192 +26,472 @@ BOARDS = {  # key: (left col, right col, chip, role)
 }
 NAMES = {"BT": "Bluetooth", "MAIN": "Main", "C5": "5 GHz"}
 PIN_ROW0 = 1
+
+# GPS module: plugs into its own 5-pin female header, G1, like the XIAOs. It goes in upside
+# down (its pins point down into G1, the RF shield faces up) and its board reaches back over
+# rows 16-21. Set GPS_PINS to the order printed on YOUR module, read left to right while you
+# hold it the way it plugs in (pins down, body toward the back). Wires follow the labels.
+GPS_PINS = ["VCC", "GND", "TX", "RX", "PPS"]
+GPS_ROW, GPS_COL0 = 22, 19
+GPS_MODULE = (18.5, 23.5, 16, 22.5)   # module outline over the board: cols, rows (drawn only)
+
+RAILS = {"5V": (9, 2, 28), "GND": (10, 2, 28)}     # row, from col, to col (underside, bare wire)
+CONN_ROW = 14
+CONNS = {   # key: (first col, row, pin labels, title, what plugs in, kind)
+    "J5": (2,  CONN_ROW, ["SW", "GND"], "Button", "mark button", "JST-XH 2-pin"),
+    "J4": (5,  CONN_ROW, ["+", "-"], "Buzzer", "buzzer", "JST-XH 2-pin"),
+    "J3": (8,  CONN_ROW, ["DIN", "5V", "GND"], "LED", "WS2812B LED", "JST-XH 3-pin"),
+    "J2": (13, CONN_ROW, ["SDA", "SCL", "3V3", "GND"], "OLED", "screen", "JST-XH 4-pin"),
+    "G1": (GPS_COL0, GPS_ROW, GPS_PINS, "GPS", "ATGM336H GPS module", "5-pin female header"),
+}
+
 def pin(b, n):
     l, r, *_ = BOARDS[b]
     return (l, PIN_ROW0 + LEFT_PINS.index(n)) if n in LEFT_PINS else (r, PIN_ROW0 + RIGHT_PINS.index(n))
-
-RAILS = {"5V": (9, 2, 28), "GND": (10, 2, 28)}          # row, from col, to col (underside, bare wire)
-CONN_ROW = 14
-GPS_ZONE = (17, 23, 19, 23)   # cols, rows: the GPS module sits here on VHB tape (its own short wires to J1)
-CONNS = {   # key: (first col, pin labels, title, what plugs in)
-    "J5": (2,  ["SW", "GND"], "Button", "mark button"),
-    "J4": (5,  ["+", "-"], "Buzzer", "buzzer"),
-    "J3": (8,  ["DIN", "5V", "GND"], "LED", "WS2812B LED"),
-    "J2": (13, ["SDA", "SCL", "3V3", "GND"], "OLED", "screen"),
-    "J1": (22, ["TX", "3V3", "GND"], "GPS", "ATGM336H GPS (its TX)"),
-}
 def cpin(c, lab):
-    col, labs, *_ = CONNS[c]
-    return (col + labs.index(lab), CONN_ROW)
+    col, row, labs, *_ = CONNS[c]
+    return (col + labs.index(lab), row)
+def rail(net, col): return (col, RAILS[net][0])
 
 C = {"5V": "#d62728", "GND": "#1a1a1a", "3V3": "#ff7f0e", "c5": "#1f77b4", "bt": "#9467bd", "sig": "#2ca02c"}
-def rail(net, col): return (col, RAILS[net][0])
-# (n, end A, end B, colour key, group, text)
+
+# (n, end A, end B, colour key, group, note)
 W = [
-    (1,  pin("BT", "5V"),    rail("5V", 10),  "5V",  "Power", "Bluetooth board 5V -> 5V rail"),
-    (2,  pin("BT", "GND"),   rail("GND", 11), "GND", "Power", "Bluetooth board GND -> GND rail"),
-    (3,  pin("MAIN", "5V"),  rail("5V", 19),  "5V",  "Power", "Main board 5V -> 5V rail"),
-    (4,  pin("MAIN", "GND"), rail("GND", 20), "GND", "Power", "Main board GND -> GND rail"),
-    (5,  pin("C5", "5V"),    rail("5V", 28),  "5V",  "Power", "5 GHz board 5V -> 5V rail"),
-    (6,  pin("C5", "GND"),   rail("GND", 26), "GND", "Power", "5 GHz board GND -> GND rail"),
-    (7,  pin("MAIN", "D8"),  pin("C5", "D7"), "c5",  "Board links", "Main D8 -> 5 GHz board D7 (main talks to it)"),
-    (8,  pin("C5", "D6"),    pin("MAIN", "D9"), "c5", "Board links", "5 GHz board D6 -> main D9 (it talks to main)"),
-    (9,  pin("MAIN", "D0"),  pin("BT", "D7"), "bt",  "Board links", "Main D0 -> Bluetooth board D7 (main talks to it)"),
-    (10, pin("BT", "D6"),    pin("MAIN", "D10"), "bt", "Board links", "Bluetooth board D6 -> main D10 (it talks to main)"),
-    (11, pin("MAIN", "D1"),  cpin("J5", "SW"),  "sig", "Parts", "Main D1 -> J5 button"),
-    (12, pin("MAIN", "D2"),  cpin("J4", "+"),   "sig", "Parts", "Main D2 -> J4 buzzer +"),
-    (13, pin("MAIN", "D3"),  cpin("J3", "DIN"), "sig", "Parts", "Main D3 -> J3 LED DIN"),
-    (14, pin("MAIN", "D4"),  cpin("J2", "SDA"), "sig", "Parts", "Main D4 -> J2 screen SDA"),
-    (15, pin("MAIN", "D5"),  cpin("J2", "SCL"), "sig", "Parts", "Main D5 -> J2 screen SCL"),
-    (16, pin("MAIN", "D7"),  cpin("J1", "TX"),  "sig", "Parts", "Main D7 -> J1 GPS TX"),
-    (17, pin("MAIN", "3V3"), cpin("J2", "3V3"), "3V3", "Parts", "Main 3V3 -> J2 screen 3V3"),
-    (18, cpin("J2", "3V3"),  cpin("J1", "3V3"), "3V3", "Parts", "J2 3V3 -> J1 GPS 3V3 (second wire on that pin)"),
-    (19, cpin("J3", "5V"),   rail("5V", 9),     "5V",  "Parts", "J3 LED 5V -> 5V rail (crosses the GND rail)"),
-    (20, cpin("J5", "GND"),  rail("GND", 3),    "GND", "Ground hops", "J5 GND -> GND rail, straight up"),
-    (21, cpin("J4", "-"),    rail("GND", 6),    "GND", "Ground hops", "J4 buzzer - -> GND rail, straight up"),
-    (22, cpin("J3", "GND"),  rail("GND", 10),   "GND", "Ground hops", "J3 LED GND -> GND rail, straight up"),
-    (23, cpin("J2", "GND"),  rail("GND", 16),   "GND", "Ground hops", "J2 screen GND -> GND rail, straight up"),
-    (24, cpin("J1", "GND"),  rail("GND", 24),   "GND", "Ground hops", "J1 GPS GND -> GND rail, straight up"),
+    (1,  pin("BT", "5V"),    "5V",  "5V",  "Power", ""),
+    (2,  pin("BT", "GND"),   "GND", "GND", "Power", ""),
+    (3,  pin("MAIN", "5V"),  "5V",  "5V",  "Power", ""),
+    (4,  pin("MAIN", "GND"), "GND", "GND", "Power", ""),
+    (5,  pin("C5", "5V"),    "5V",  "5V",  "Power", ""),
+    (6,  pin("C5", "GND"),   "GND", "GND", "Power", ""),
+    (7,  pin("MAIN", "D8"),  pin("C5", "D7"), "c5",  "Board links", "main talks to the 5 GHz board"),
+    (8,  pin("C5", "D6"),    pin("MAIN", "D9"), "c5", "Board links", "the 5 GHz board talks to main"),
+    (9,  pin("MAIN", "D0"),  pin("BT", "D7"), "bt",  "Board links", "main talks to the Bluetooth board"),
+    (10, pin("BT", "D6"),    pin("MAIN", "D10"), "bt", "Board links", "the Bluetooth board talks to main"),
+    (11, pin("MAIN", "D1"),  cpin("J5", "SW"),  "sig", "Parts", "button"),
+    (12, pin("MAIN", "D2"),  cpin("J4", "+"),   "sig", "Parts", "buzzer"),
+    (13, pin("MAIN", "D3"),  cpin("J3", "DIN"), "sig", "Parts", "LED data"),
+    (14, pin("MAIN", "D4"),  cpin("J2", "SDA"), "sig", "Parts", "screen"),
+    (15, pin("MAIN", "D5"),  cpin("J2", "SCL"), "sig", "Parts", "screen"),
+    (16, pin("MAIN", "D7"),  cpin("G1", "TX"),  "sig", "Parts", "GPS data into the main board"),
+    (17, pin("MAIN", "3V3"), cpin("J2", "3V3"), "3V3", "Parts", "screen power"),
+    (18, cpin("J2", "3V3"),  cpin("G1", "VCC"), "3V3", "Parts", "GPS power (second wire on J2 3V3)"),
+    (19, cpin("J3", "5V"),   "5V",     "5V",  "Parts", "LED power (crosses the GND rail)"),
+    (20, cpin("J5", "GND"),  "GND",    "GND", "Ground hops", ""),
+    (21, cpin("J4", "-"),    "GND",    "GND", "Ground hops", ""),
+    (22, cpin("J3", "GND"),  "GND",   "GND", "Ground hops", ""),
+    (23, cpin("J2", "GND"),  "GND",   "GND", "Ground hops", ""),
+    (24, cpin("G1", "GND"),  "GND",             "GND", "Ground hops", ""),
+]
+# An end given as "5V" or "GND" means: any free hole on that rail. The router picks it.
+
+STEPS = [  # (title, kind, wire numbers or None)
+    ("Step 1 - Headers and connectors (top side)", "place", None),
+    ("Step 2 - Solder them (underside)", "joints", None),
+    ("Step 3 - The two rails (underside)", "rails", None),
+    ("Step 4 - Power wires 1 to 6 (underside)", "wires", [1, 2, 3, 4, 5, 6]),
+    ("Step 5 - Board links, wires 7 to 10 (underside)", "wires", [7, 8, 9, 10]),
+    ("Step 6 - Part wires 11 to 19 (underside)", "wires", list(range(11, 20))),
+    ("Step 7 - Ground hops, wires 20 to 24 (underside)", "wires", list(range(20, 25))),
 ]
 
-# sanity: no two wires end on the same rail hole; every end is a real hole
+# ---------------- checks ----------------
+PINHOLES = {pin(b, p) for b in BOARDS for p in LEFT_PINS + RIGHT_PINS}
+CONNHOLES = {(c[0] + i, c[1]) for c in CONNS.values() for i in range(len(c[2]))}
+JOINTS = PINHOLES | CONNHOLES
+RAILHOLES = {(c, row) for row, a, b in RAILS.values() for c in range(a, b + 1)}
 ends = {}
 for n, a, b, *_ in W:
+    assert a in JOINTS, (n, a)
+    assert b in JOINTS or b in RAILS, (n, b, "end must be a pin or a rail")
     for e in (a, b):
-        assert 1 <= e[0] <= COLS and 1 <= e[1] <= ROWS, (n, e)
-        if e[1] in (RAILS["5V"][0], RAILS["GND"][0]):
-            assert e not in ends, (n, e, ends.get(e))
-        ends.setdefault(e, []).append(n)
-pinholes = {pin(b, p) for b in BOARDS for p in LEFT_PINS + RIGHT_PINS}
+        if e in JOINTS: ends.setdefault(e, []).append(n)
 for e, ns in ends.items():
-    if e in pinholes: assert len(ns) == 1, (e, ns)       # one wire per header pin
+    if e in PINHOLES: assert len(ns) == 1, (e, ns)   # one wire per XIAO pin
 
-P, M, TOP = 32, 80, 120
-PW = COLS * P + 2 * M
-PH = ROWS * P + TOP + 120
-def xy(c, r, mir):
-    cc = COLS + 1 - c if mir else c
-    return M + (cc - 0.5) * P, TOP + (r - 0.5) * P
+# ---------------- routing ----------------
+# Each wire is a shortest path on the hole grid that never passes over a solder joint, never
+# runs along a rail (it may cross one), never shares a stretch with another wire, and only
+# bends where no other wire is. Crossings and bends cost extra. Wires are routed one at a
+# time; many random orders are tried and the cheapest complete layout is kept (fixed seed,
+# so the result is the same on every run).
+# The main board has 13 wires leaving its pins, but only 9 free lanes between the header rows,
+# so a wire may pass over a header pin that has no wire of its own (trimmed flush, step 2):
+# straight over it only, never bending or ending there, and at a cost so it is a last resort.
+BEND, CROSS, RAILX, PINHOP = 4, 3, 1, 6
+WIRED = {e for e in ends}
+HOPPABLE = PINHOLES - WIRED
 
-def tag(x, y, n, col, small=False):
-    r = 10
-    return (f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r}" fill="#fff" stroke="{col}" stroke-width="3"/>'
-            f'<text x="{x:.1f}" y="{y+4:.1f}" class="wn">{n}</text>')
+def route(a, b, occ):
+    def goal(h, d):
+        if isinstance(b, str):
+            return h[1] == RAILS[b][0] and h in RAILHOLES and d == "v" and not occ.get(h)
+        return h == b
+    def ok_enter(h, d):
+        if goal(h, d): return True
+        if h in JOINTS and h not in HOPPABLE: return False
+        if h in RAILHOLES and d != "v": return False          # never run along a rail
+        o = occ.get(h, {})
+        if "fixed" in o or d in o: return False
+        return True
+    best = {(a, None): 0}
+    prev = {}
+    q = [(0, a, None)]
+    while q:
+        cost, h, d = heapq.heappop(q)
+        if h != a and goal(h, d):
+            path = [h]; key = (h, d)
+            while key in prev:
+                key = prev[key]; path.append(key[0])
+            return cost, path[::-1]
+        if best.get((h, d), 1e9) < cost: continue
+        for dc, dr, nd in ((1, 0, "h"), (-1, 0, "h"), (0, 1, "v"), (0, -1, "v")):
+            nh = (h[0] + dc, h[1] + dr)
+            if not (1 <= nh[0] <= COLS and 1 <= nh[1] <= ROWS): continue
+            if not ok_enter(nh, nd): continue
+            c = cost + 1
+            if d and nd != d:
+                if occ.get(h) or h in HOPPABLE: continue   # no bend on a crossing or over a pin
+                c += BEND
+            if nh in HOPPABLE and not goal(nh, nd): c += PINHOP
+            if occ.get(nh) and not goal(nh, nd): c += CROSS
+            if nh in RAILHOLES and not goal(nh, nd): c += RAILX
+            if c < best.get((nh, nd), 1e9):
+                best[(nh, nd)] = c; prev[(nh, nd)] = (h, d)
+                heapq.heappush(q, (c, nh, nd))
+    return None
 
-def panel(oy, mir, title, sub):
-    s = [f'<g transform="translate(0,{oy})">',
-         f'<text x="{M-40}" y="28" class="t">{title}</text><text x="{M-40}" y="50" class="st">{sub}</text>',
-         f'<rect x="{M-10}" y="{TOP-10}" width="{COLS*P+20}" height="{ROWS*P+20}" rx="10" class="pcb"/>']
-    for r in range(1, ROWS + 1):
-        for c in range(1, COLS + 1):
-            x, y = xy(c, r, mir); s.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" class="hole"/>')
-    for c in (1, 5, 10, 15, 20, 25, 30):
-        x, _ = xy(c, 1, mir); s.append(f'<text x="{x:.1f}" y="{TOP + ROWS * P + 24}" class="n">{c}</text>')
-    gc0, gc1, gr0, gr1 = GPS_ZONE
-    (gx0, gy0), (gx1, gy1) = xy(gc0, gr0, mir), xy(gc1, gr1, mir)
-    s.append(f'<rect x="{min(gx0, gx1) - P / 2:.1f}" y="{gy0 - P / 2:.1f}" width="{abs(gx1 - gx0) + P:.1f}" '
-             f'height="{gy1 - gy0 + P:.1f}" rx="6" fill="#d9ead3" stroke="#6a9a5b" stroke-dasharray="6 4" '
-             f'opacity="{0.35 if mir else 1}"/>')
-    if not mir:
-        s.append(f'<text x="{(gx0 + gx1) / 2:.1f}" y="{(gy0 + gy1) / 2:.1f}" class="ct">GPS module</text>'
-                 f'<text x="{(gx0 + gx1) / 2:.1f}" y="{(gy0 + gy1) / 2 + 16:.1f}" class="n">on VHB tape, short wires to J1</text>')
-    for r in (1, 5, 10, 15, 20, 24):
-        _, y = xy(1, r, mir); xx = M - 24 if not mir else M + COLS * P + 24
-        s.append(f'<text x="{xx}" y="{y+4:.1f}" class="n">{r}</text>')
-    # rails (on the underside: drawn faint in the top view)
-    for net, (row, a, b) in RAILS.items():
-        x1, y = xy(a, row, mir); x2, _ = xy(b, row, mir)
-        s.append(f'<line x1="{x1:.1f}" y1="{y:.1f}" x2="{x2:.1f}" y2="{y:.1f}" stroke="{C[net]}" stroke-width="6" '
-                 f'stroke-linecap="round" opacity="{0.9 if mir else 0.35}"/>')
-        lx = (max(x1, x2) + 18) if not mir else (min(x1, x2) - 18)
-        s.append(f'<text x="{lx:.1f}" y="{y+4:.1f}" class="rl" text-anchor="{"start" if not mir else "end"}" fill="{C[net]}">{net} rail</text>')
-    # boards
-    for key, (l, r, chip, role) in BOARDS.items():
-        x1, y1 = xy(l, PIN_ROW0, mir); x2, y2 = xy(r, PIN_ROW0 + 6, mir)
-        lx, rx = min(x1, x2) - P * 0.6, max(x1, x2) + P * 0.6
-        ty, by = y1 - P * 1.2, y2 + P * 1.2
-        s.append(f'<rect x="{lx:.1f}" y="{ty:.1f}" width="{rx-lx:.1f}" height="{by-ty:.1f}" rx="6" class="xiao" opacity="{0.18 if mir else 0.92}"/>')
-        ux = (lx + rx) / 2
-        s.append(f'<rect x="{ux-15:.1f}" y="{ty-14:.1f}" width="30" height="16" rx="4" class="usb" opacity="{0.3 if mir else 1}"/>')
-        if not mir:
-            s.append(f'<text x="{ux:.1f}" y="{(ty+by)/2-6:.1f}" class="bl">{chip}</text>'
-                     f'<text x="{ux:.1f}" y="{(ty+by)/2+12:.1f}" class="bs">{role}</text>')
-        else:
-            s.append(f'<text x="{ux:.1f}" y="{ty-20:.1f}" class="bs2">{role}</text>')
-        for names, col, other in ((LEFT_PINS, l, r), (RIGHT_PINS, r, l)):
-            ox, _ = xy(other, PIN_ROW0, mir)
-            for i, n in enumerate(names):
-                x, y = xy(col, PIN_ROW0 + i, mir)
-                s.append(f'<rect x="{x-6:.1f}" y="{y-6:.1f}" width="12" height="12" class="pad"/>')
-                inward = 1 if ox > x else -1          # pin names inside the board, like its silkscreen
-                tx = x + inward * 15
-                cls = "pli" if not mir else "pl"
-                s.append(f'<text x="{tx:.1f}" y="{y+4:.1f}" class="{cls}" text-anchor="{"start" if inward > 0 else "end"}">{n}</text>')
-        if not mir:
-            s.append(f'<text x="{ux:.1f}" y="{by+16:.1f}" class="n">USB-C to the top edge</text>')
-    # connectors
-    for key, (col, labs, title, what) in CONNS.items():
-        xs = [xy(col + i, CONN_ROW, mir)[0] for i in range(len(labs))]
-        _, y = xy(col, CONN_ROW, mir)
-        s.append(f'<rect x="{min(xs)-14:.1f}" y="{y-13:.1f}" width="{max(xs)-min(xs)+28:.1f}" height="26" rx="3" class="jst"/>')
-        for i, lab in enumerate(labs):
-            s.append(f'<rect x="{xs[i]-5:.1f}" y="{y-5:.1f}" width="10" height="10" class="pad"/>'
-                     f'<text x="{xs[i]:.1f}" y="{y+34:.1f}" class="cl">{lab}</text>')
-        s.append(f'<text x="{(min(xs)+max(xs))/2:.1f}" y="{y+54:.1f}" class="ct">{key} {title}</text>')
-    # wire ends: numbered tags (+ faint guide line in the underside view)
-    if mir:
-        for n, a, b, key, *_ in W:
-            (xa, ya), (xb, yb) = xy(*a, True), xy(*b, True)
-            s.append(f'<line x1="{xa:.1f}" y1="{ya:.1f}" x2="{xb:.1f}" y2="{yb:.1f}" stroke="{C[key]}" stroke-width="2" '
-                     f'stroke-dasharray="5 4" opacity=".45"/>')
-    for n, a, b, key, *_ in W:
-        for e in (a, b):
-            x, y = xy(*e, mir)
-            s.append(tag(x, y, n, C[key]))
-    s.append('</g>')
-    return "\n".join(s)
+def route_order(order):
+    occ, paths, total = {}, {}, 0
+    for n, a, b, *_ in order:
+        r = route(a, b, occ)
+        if not r: return None, None
+        cost, p = r
+        total += cost
+        paths[n] = p
+        for i, h in enumerate(p):
+            o = occ.setdefault(h, {})
+            if i == 0 or i == len(p) - 1:
+                o["fixed"] = n; continue
+            pa, pb = p[i - 1], p[i + 1]
+            if pa[0] == pb[0]: o["v"] = n
+            elif pa[1] == pb[1]: o["h"] = n
+            else: o["fixed"] = n
+    return total, paths
 
-H = 2 * PH + 90
-out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {PW} {H}" width="{PW}" height="{H}" font-family="Helvetica, Arial, sans-serif">',
-       '<style>.t{font-size:22px;font-weight:700;fill:#111}.st{font-size:14px;fill:#444}'
-       '.pcb{fill:#e8d8a4;stroke:#b39b55;stroke-width:2}.hole{fill:#fff8e1;stroke:#c9b06a;stroke-width:1}'
-       '.n{font-size:11px;fill:#555;text-anchor:middle}.rl{font-size:13px;font-weight:700}'
-       '.xiao{fill:#2f6f4f;stroke:#174030;stroke-width:2}.usb{fill:#9aa0a6;stroke:#555}'
-       '.bl{font-size:13px;font-weight:700;fill:#fff;text-anchor:middle}.bs{font-size:12px;fill:#d7f5e5;text-anchor:middle}'
-       '.bs2{font-size:12px;font-weight:700;fill:#174030;text-anchor:middle}.pad{fill:#c0c0c0;stroke:#555;stroke-width:1}'
-       '.pl{font-size:10px;font-weight:700;fill:#174030}.pli{font-size:10px;font-weight:700;fill:#ffffff}.jst{fill:#f6f6f6;stroke:#666;stroke-width:1.5}'
-       '.cl{font-size:10px;fill:#222;text-anchor:middle}.ct{font-size:12px;font-weight:700;fill:#222;text-anchor:middle}'
-       '.wn{font-size:11px;font-weight:700;fill:#111;text-anchor:middle}.lg{font-size:13px;fill:#222}</style>',
-       f'<rect width="{PW}" height="{H}" fill="#fff"/>',
-       panel(0, False, "1. Top view - where the parts go",
-             "Whole 7 x 9 cm board (30 x 24 holes). XIAOs in female headers from row 1, USB-C at the back edge. "
-             "Rails underneath."),
-       panel(PH, True, "2. Underside view - the wires (mirrored: what you see while soldering)",
-             "Solder one insulated wire between the two holes with the same number. Route it any way; crossing other wires is fine.")]
-lx, ly = M - 40, 2 * PH + 30
-legend = [("5V", "5 V"), ("GND", "ground"), ("3V3", "3.3 V (screen, GPS)"), ("c5", "link: main and 5 GHz board"),
-          ("bt", "link: main and Bluetooth board"), ("sig", "button / buzzer / LED / screen / GPS")]
-for i, (k, lab) in enumerate(legend):
-    x = lx + (i % 3) * 300; y = ly + (i // 3) * 26
-    out.append(f'<line x1="{x}" y1="{y}" x2="{x+30}" y2="{y}" stroke="{C[k]}" stroke-width="5"/><text x="{x+38}" y="{y+5}" class="lg">{lab}</text>')
-out.append("</svg>")
-open(OUT + "/perfboard.svg", "w").write("\n".join(out))
+def route_all(tries=400):
+    rnd = random.Random(7)
+    best = (1e9, None)
+    for t in range(tries):
+        order = list(W)
+        if t: rnd.shuffle(order)
+        total, paths = route_order(order)
+        if paths and total < best[0]: best = (total, paths)
+    assert best[1], "no complete routing found"
+    return best[1]
+
+PATHS = route_all()
+END = {n: p[-1] for n, p in PATHS.items()}        # where each wire really ends (rail holes chosen)
+LANDINGS = {e for n, e in END.items() if e in RAILHOLES}
+HOPS = {n: [h for h in p[1:-1] if h in HOPPABLE] for n, p in PATHS.items()}
+def corners(p):
+    out = [p[0]]
+    for i in range(1, len(p) - 1):
+        a, b, c = p[i - 1], p[i], p[i + 1]
+        if (a[0] == b[0]) != (b[0] == c[0]): out.append(b)
+    out.append(p[-1])
+    return out
+def cut_mm(n):
+    run = (len(PATHS[n]) - 1) * PITCH
+    return int(math.ceil((run + 12) / 5.0) * 5)       # + 2 x 3 mm stripped ends + a little slack
+
+# Rail tacks: both ends, every hole a wire lands on, and enough in between that no stretch
+# is longer than 5 holes; never on a hole another wire crosses.
+CROSSED = {h for n, p in PATHS.items() for h in p[1:-1] if h in RAILHOLES}
+def tacks(net):
+    row, a, b = RAILS[net]
+    t = {a, b} | {c for (c, r) in LANDINGS if r == row}
+    while True:
+        s = sorted(t); add = None
+        for x, y in zip(s, s[1:]):
+            if y - x > 5:
+                for c in sorted(range(x + 1, y), key=lambda c: abs(c - (x + y) / 2)):
+                    if (c, row) not in CROSSED: add = c; break
+                if add: break
+        if not add: return sorted(t)
+        t.add(add)
+TACKS = {net: tacks(net) for net in RAILS}
 
 def where(e):
     for b in BOARDS:
         for p in LEFT_PINS + RIGHT_PINS:
             if pin(b, p) == e: return f"{NAMES[b]} {p}"
-    for k, (col, labs, title, _) in CONNS.items():
+    for k, (col, row, labs, *_) in CONNS.items():
         for i, lab in enumerate(labs):
-            if (col + i, CONN_ROW) == e: return f"{k} {lab}"
+            if (col + i, row) == e: return f"{k} {lab}"
     for net, (row, a, b) in RAILS.items():
         if e[1] == row and a <= e[0] <= b: return f"{net} rail"
     return "?"
-rows = ["| # | From | To | Hole (col,row) | Hole (col,row) | Note |", "|---|---|---|---|---|---|"]
+WIRE = {w[0]: w for w in W}
+
+# ---------------- drawing ----------------
+P, M, TOP = 30, 74, 146
+BW, BH = COLS * P, ROWS * P
+PW = BW + 2 * M
+def xy(c, r, mir):
+    cc = COLS + 1 - c if mir else c
+    return M + (cc - 0.5) * P, TOP + (r - 0.5) * P
+def esc(s): return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+STYLE = ('<style>.t{font-size:22px;font-weight:700;fill:#111}.st{font-size:14px;fill:#444}'
+         '.pcb{fill:#e8d8a4;stroke:#b39b55;stroke-width:2}.hole{fill:#fff8e1;stroke:#c9b06a;stroke-width:1}'
+         '.n{font-size:10px;fill:#666;text-anchor:middle}.nb{font-size:10px;fill:#222;font-weight:700;text-anchor:middle}'
+         '.rl{font-size:13px;font-weight:700}'
+         '.xiao{fill:#2f6f4f;stroke:#174030;stroke-width:2}.usb{fill:#9aa0a6;stroke:#555}'
+         '.bl{font-size:13px;font-weight:700;fill:#fff;text-anchor:middle}.bs{font-size:12px;fill:#d7f5e5;text-anchor:middle}'
+         '.bs2{font-size:12px;font-weight:700;fill:#174030;text-anchor:middle}.pad{fill:#c0c0c0;stroke:#555;stroke-width:1}'
+         '.pl{font-size:10px;font-weight:700;fill:#174030}.pli{font-size:10px;font-weight:700;fill:#fff}'
+         '.jst{fill:#f6f6f6;stroke:#666;stroke-width:1.5}.fem{fill:#555;stroke:#111;stroke-width:1}'
+         '.cl{font-size:10px;fill:#222;text-anchor:middle;font-weight:700}.ct{font-size:12px;font-weight:700;fill:#222;text-anchor:middle}'
+         '.wn{font-size:11px;font-weight:700;fill:#111;text-anchor:middle}.lg{font-size:13px;fill:#222}'
+         '.tx{font-size:14px;fill:#222}.txb{font-size:14px;fill:#111;font-weight:700}.mono{font-family:Menlo,Consolas,monospace;font-size:13px}'
+         '</style>')
+
+def board_panel(mir, *, title, sub, parts=1.0, rails=None, rail_tacks=False, wires_on=(), wires_done=(),
+                joints_new=(), joints_done=(), highlight=(), gps_note=True, tag_ends=True):
+    """One board picture. mir=True draws the underside (mirrored left-right, as you see it while
+    soldering). parts = opacity of the things on the top side."""
+    s = [f'<text x="{M - 50}" y="30" class="t">{esc(title)}</text>']
+    for i, line in enumerate(sub):
+        s.append(f'<text x="{M - 50}" y="{52 + i * 18}" class="st">{esc(line)}</text>')
+    s.append(f'<rect x="{M - 10}" y="{TOP - 10}" width="{BW + 20}" height="{BH + 20}" rx="10" class="pcb"/>')
+    for r in range(1, ROWS + 1):
+        for c in range(1, COLS + 1):
+            x, y = xy(c, r, mir); s.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" class="hole"/>')
+    # every column and row numbered, on both sides of the board
+    for c in range(1, COLS + 1):
+        x, _ = xy(c, 1, mir)
+        cls = "nb" if c % 5 == 0 else "n"
+        s.append(f'<text x="{x:.1f}" y="{TOP - 30}" class="{cls}">{c}</text>'
+                 f'<text x="{x:.1f}" y="{TOP + BH + 24}" class="{cls}">{c}</text>')
+    for r in range(1, ROWS + 1):
+        _, y = xy(1, r, mir)
+        cls = "nb" if r % 5 == 0 else "n"
+        s.append(f'<text x="{M - 24}" y="{y + 4:.1f}" class="{cls}">{r}</text>'
+                 f'<text x="{M + BW + 24}" y="{y + 4:.1f}" class="{cls}">{r}</text>')
+    s.append(f'<text x="{M + BW / 2}" y="{TOP - 62}" class="n">BACK EDGE (USB-C side, the case lid)</text>'
+             f'<text x="{M + BW / 2}" y="{TOP + BH + 42}" class="n">FRONT EDGE (screen side)</text>')
+    # GPS module outline (it sits above the board, over these rows)
+    c0, c1, r0, r1 = GPS_MODULE
+    (gx0, gy0), (gx1, gy1) = xy(c0 + 0.5, r0 + 0.5, mir), xy(c1 - 0.5, r1 - 0.5, mir)
+    s.append(f'<rect x="{min(gx0, gx1) - P / 2:.1f}" y="{gy0 - P / 2:.1f}" width="{abs(gx1 - gx0) + P:.1f}" '
+             f'height="{gy1 - gy0 + P:.1f}" rx="6" fill="#d9ead3" stroke="#6a9a5b" stroke-dasharray="6 4" '
+             f'opacity="{0.9 * parts:.2f}"/>')
+    if gps_note and parts > 0.5:
+        cx = (gx0 + gx1) / 2
+        s.append(f'<text x="{cx:.1f}" y="{gy0 + 6:.1f}" class="ct">GPS module</text>'
+                 f'<text x="{cx:.1f}" y="{gy0 + 22:.1f}" class="n">plugs into G1 upside down,</text>'
+                 f'<text x="{cx:.1f}" y="{gy0 + 35:.1f}" class="n">shield up, body over these rows</text>')
+    # rails
+    if rails:
+        for net, (row, a, b) in RAILS.items():
+            x1, y = xy(a, row, mir); x2, _ = xy(b, row, mir)
+            s.append(f'<line x1="{x1:.1f}" y1="{y:.1f}" x2="{x2:.1f}" y2="{y:.1f}" stroke="{C[net]}" stroke-width="6" '
+                     f'stroke-linecap="round" opacity="{rails}"/>')
+            lx = (max(x1, x2) + 16) if not mir else (min(x1, x2) - 16)
+            s.append(f'<text x="{lx:.1f}" y="{y + 4:.1f}" class="rl" text-anchor="{"start" if not mir else "end"}" '
+                     f'fill="{C[net]}" opacity="{max(rails, 0.6)}">{net}</text>')
+    # XIAOs
+    for key, (l, r, chip, role) in BOARDS.items():
+        x1, y1 = xy(l, PIN_ROW0, mir); x2, y2 = xy(r, PIN_ROW0 + 6, mir)
+        lx, rx = min(x1, x2) - P * 0.6, max(x1, x2) + P * 0.6
+        ty, by = y1 - P * 1.0, y2 + P * 1.2
+        hl = key in highlight
+        if parts > 0:
+            s.append(f'<rect x="{lx:.1f}" y="{ty:.1f}" width="{rx - lx:.1f}" height="{by - ty:.1f}" rx="6" class="xiao" '
+                     f'opacity="{0.92 * parts if not mir else 0.15 * parts:.2f}"/>')
+        ux = (lx + rx) / 2
+        if not mir and parts > 0.5:
+            s.append(f'<rect x="{ux - 15:.1f}" y="{ty - 8:.1f}" width="30" height="14" rx="4" class="usb"/>'
+                     f'<text x="{ux:.1f}" y="{(ty + by) / 2 + 2:.1f}" class="bl">{chip}</text>'
+                     f'<text x="{ux:.1f}" y="{(ty + by) / 2 + 20:.1f}" class="bs">{role}</text>')
+        for names, col, other in ((LEFT_PINS, l, r), (RIGHT_PINS, r, l)):
+            ox, _ = xy(other, PIN_ROW0, mir)
+            if hl:   # the female header strip itself
+                xa, ya = xy(col, PIN_ROW0, mir); _, yb = xy(col, PIN_ROW0 + 6, mir)
+                s.append(f'<rect x="{xa - 11:.1f}" y="{ya - 13:.1f}" width="22" height="{yb - ya + 26:.1f}" rx="3" '
+                         f'fill="none" stroke="#e8590c" stroke-width="3"/>')
+            for i, n in enumerate(names):
+                x, y = xy(col, PIN_ROW0 + i, mir)
+                s.append(f'<rect x="{x - 6:.1f}" y="{y - 6:.1f}" width="12" height="12" class="pad"/>')
+                inward = 1 if ox > x else -1
+                cls = "pli" if (not mir and parts > 0.5) else "pl"
+                s.append(f'<text x="{x + inward * 14:.1f}" y="{y + 4:.1f}" class="{cls}" '
+                         f'text-anchor="{"start" if inward > 0 else "end"}">{n}</text>')
+        if mir:
+            s.append(f'<text x="{ux:.1f}" y="{TOP - 46}" class="bs2">{NAMES[key]} board pins</text>')
+    # connectors and G1
+    for key, (col, row, labs, title, what, kind) in CONNS.items():
+        xs = [xy(col + i, row, mir)[0] for i in range(len(labs))]
+        _, y = xy(col, row, mir)
+        hl = key in highlight
+        cls = "fem" if key == "G1" else "jst"
+        if parts > 0 or hl:
+            s.append(f'<rect x="{min(xs) - 13:.1f}" y="{y - 12:.1f}" width="{max(xs) - min(xs) + 26:.1f}" height="24" rx="3" '
+                     f'class="{cls}" opacity="{1 if hl else (parts if not mir else 0.3 * parts):.2f}"/>')
+            if hl:
+                s.append(f'<rect x="{min(xs) - 17:.1f}" y="{y - 16:.1f}" width="{max(xs) - min(xs) + 34:.1f}" height="32" '
+                         f'rx="5" fill="none" stroke="#e8590c" stroke-width="3"/>')
+        for i, lab in enumerate(labs):
+            s.append(f'<rect x="{xs[i] - 5:.1f}" y="{y - 5:.1f}" width="10" height="10" class="pad"/>'
+                     f'<text x="{xs[i]:.1f}" y="{y + 26:.1f}" class="cl">{esc(lab)}</text>')
+        s.append(f'<text x="{(min(xs) + max(xs)) / 2:.1f}" y="{y + 42:.1f}" class="ct">{key} {title}</text>')
+    # solder joints: done (grey dot), new (red ring)
+    for h in joints_done:
+        x, y = xy(*h, mir); s.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="5" fill="#8a8a8a" stroke="#555"/>')
+    if rail_tacks:
+        for net, cols in TACKS.items():
+            for c in cols:
+                x, y = xy(c, RAILS[net][0], mir)
+                s.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="9" fill="none" stroke="#e03131" stroke-width="2.5"/>')
+    # wires: done ones thin grey, current ones in colour with numbered ends
+    for n in wires_done:
+        pts = " ".join(f"{xy(*h, mir)[0]:.1f},{xy(*h, mir)[1]:.1f}" for h in corners(PATHS[n]))
+        s.append(f'<polyline points="{pts}" fill="none" stroke="#9a9a9a" stroke-width="3" stroke-linejoin="round" opacity=".7"/>')
+    for n in wires_on:
+        key = WIRE[n][3]
+        pts = " ".join(f"{xy(*h, mir)[0]:.1f},{xy(*h, mir)[1]:.1f}" for h in corners(PATHS[n]))
+        s.append(f'<polyline points="{pts}" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/>'
+                 f'<polyline points="{pts}" fill="none" stroke="{C[key]}" stroke-width="4" stroke-linejoin="round"/>')
+    for h in joints_new:
+        x, y = xy(*h, mir); s.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>')
+    if tag_ends:
+        for n in wires_on:
+            key = WIRE[n][3]
+            for e in (PATHS[n][0], PATHS[n][-1]):
+                x, y = xy(*e, mir)
+                s.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="9" fill="#fff" stroke="{C[key]}" stroke-width="3"/>'
+                         f'<text x="{x:.1f}" y="{y + 4:.1f}" class="wn">{n}</text>')
+    return s
+
+def svg(parts, height):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {PW} {height}" width="{PW}" height="{height}" '
+            f'font-family="Helvetica, Arial, sans-serif">' + STYLE + f'<rect width="{PW}" height="{height}" fill="#fff"/>'
+            + "\n".join(parts) + "</svg>")
+
+PANEL_H = TOP + BH + 60
+def notes_block(y0, lines):
+    out = []
+    y = y0
+    for ln in lines:
+        cls = "txb" if ln.startswith("!") else "tx"
+        mono = " mono" if ln.startswith("|") else ""
+        t = ln.lstrip("!|")
+        out.append(f'<text x="{M - 50}" y="{y}" class="{cls}{mono}" xml:space="preserve">{esc(t)}</text>')
+        y += 20
+    return out, y
+
+def wire_line(n):
+    _, a, _, key, g, note = WIRE[n]; b = END[n]
+    return (f"|W{n:<3} {where(a):<14} hole {a[0]:>2},{a[1]:<2}  ->  {where(b):<14} hole {b[0]:>2},{b[1]:<2}"
+            f"  cut {cut_mm(n):>3} mm" + "".join(f"  (over unused pin {where(h)})" for h in HOPS[n]))
+
+ALL_JOINTS = sorted(JOINTS)
+def write(name, body, h):
+    open(name, "w").write(svg(body, h))
+
+os.makedirs(os.path.join(OUT, "build"), exist_ok=True)
+done = []
+for i, (title, kind, wires) in enumerate(STEPS, 1):
+    path = os.path.join(OUT, "build", f"step-{i}.svg")
+    if kind == "place":
+        body = board_panel(False, title=title,
+                           sub=["Top view (the parts side). Orange outlines: what goes on in this step."],
+                           parts=1.0, rails=0.25, highlight=set(BOARDS) | set(CONNS))
+        notes = ["!Female headers for the XIAOs: six 7-pin pieces (two per board) on rows 1 to 7.",
+                 "Bluetooth board: columns 3 and 9.   Main board: columns 12 and 18.   5 GHz board: columns 21 and 27.",
+                 "Push the headers onto each XIAO's pins first, then set the XIAO on the board USB-C toward the back",
+                 "edge, so the spacing is exact. Solder (step 2), then pull the XIAOs out again until the end.",
+                 "!G1, the GPS socket: one 5-pin female header, row 22, columns 19 to 23.",
+                 "!J2 to J5: JST-XH headers on row 14, the open side (where the plug goes in) toward the FRONT edge.",
+                 "J5 button: 2-3.  J4 buzzer: 5-6.  J3 LED: 8-10.  J2 screen: 13-16. The label under each pin is its job.",
+                 "Tip: hold everything down with masking tape before you turn the board over."]
+        nb, h = notes_block(PANEL_H + 10, notes)
+    elif kind == "joints":
+        body = board_panel(True, title=title,
+                           sub=["Underside view, mirrored: this is how the board looks when you turn it over.",
+                                f"Red rings: solder every one of these {len(ALL_JOINTS)} pins."],
+                           parts=0.6, rails=0.0, joints_new=ALL_JOINTS)
+        notes = ["!Solder one pin at each end of a header first, check it sits flat, then do the rest.",
+                 "Each joint: iron on the pin and the pad together for 1-2 s, feed solder in, a small shiny cone.",
+                 "Look at every pair of neighbouring pins: no solder bridge between them.",
+                 "Then trim every pin with flush cutters to about 1 mm, so the wires can lie flat.",
+                 "Wires later pass straight over these pins, which have no wire of their own: "
+                 + ", ".join(f"{where(h)} ({h[0]},{h[1]})" for n in sorted(HOPS) for h in HOPS[n]) + "."]
+        nb, h = notes_block(PANEL_H + 10, notes)
+        done = list(ALL_JOINTS)
+    elif kind == "rails":
+        tk = sum(len(v) for v in TACKS.values())
+        body = board_panel(True, title=title,
+                           sub=["Bare tinned wire along row 9 (5V) and row 10 (GND), columns 2 to 28.",
+                                f"Red rings: solder the wire down at these {tk} holes."],
+                           parts=0.35, rails=0.95, rail_tacks=True, joints_done=done)
+        notes = ["!Cut two 75 mm lengths of bare wire (22 AWG). Straighten them (pull on both ends with pliers).",
+                 f"5V rail, row 9: solder at columns {', '.join(map(str, TACKS['5V']))}.",
+                 f"GND rail, row 10: solder at columns {', '.join(map(str, TACKS['GND']))}.",
+                 "Lay the wire over the holes, solder one end, pull it tight, solder the other end, then the rest.",
+                 "!The two rails are side by side: check with the meter that they do NOT beep."]
+        nb, h = notes_block(PANEL_H + 10, notes)
+        done = done + [(c, RAILS[n][0]) for n in TACKS for c in TACKS[n]]
+    else:
+        prev = [n for s_ in STEPS[:i - 1] if s_[2] for n in s_[2]]
+        newj = [e for n in wires for e in (PATHS[n][0], PATHS[n][-1])]
+        body = board_panel(True, title=title,
+                           sub=["Underside view. Coloured: the wires for this step, with their path. Grey: wires done already.",
+                                "Red rings: the solder joints for this step (both ends of each wire)."],
+                           parts=0.35, rails=0.9, wires_on=wires, wires_done=prev, joints_done=done, joints_new=newj)
+        notes = ["!Each wire: cut to the length below, strip 3 mm at each end, bend it along the path shown,",
+                 "!lay each bare end flat against its pin (or the rail) and solder. Insulated wire may cross others.",
+                 ""] + [wire_line(n) for n in wires]
+        extra = {6: ["Wire 18 is the second wire on J2's 3V3 pin (wire 17 is the first): that is intended."],
+                 7: [f"Wire 24 goes to column {PATHS[24][-1][0]} on the GND rail, the free hole nearest G1's GND pin."]}
+        notes += [""] + extra.get(i, [])
+        nb, h = notes_block(PANEL_H + 10, notes)
+        done = done + newj
+    write(path, body + nb, h + 20)
+
+# ---------------- overview ----------------
+top = board_panel(False, title="1. Top view - where the parts go",
+                  sub=["Whole 7 x 9 cm board (30 x 24 holes). XIAOs and the GPS module in female headers, "
+                       "USB-C at the back edge. Rails underneath."],
+                  parts=1.0, rails=0.3)
+bottom = board_panel(True, title="2. Underside view - every wire and its path (mirrored: what you see while soldering)",
+                     sub=["Each number is one insulated wire between the two holes with that number. "
+                          "The build steps (docs/build/) go one group at a time."],
+                     parts=0.35, rails=0.9, wires_on=[w[0] for w in W])
+legend = [("5V", "5 V"), ("GND", "ground"), ("3V3", "3.3 V (screen, GPS)"), ("c5", "link: main and 5 GHz board"),
+          ("bt", "link: main and Bluetooth board"), ("sig", "button / buzzer / LED / screen / GPS")]
+lg = []
+for i, (k, lab) in enumerate(legend):
+    x = M - 40 + (i % 3) * 330; y = 2 * PANEL_H + 40 + (i // 3) * 26
+    lg.append(f'<line x1="{x}" y1="{y}" x2="{x + 30}" y2="{y}" stroke="{C[k]}" stroke-width="5"/>'
+              f'<text x="{x + 38}" y="{y + 5}" class="lg">{lab}</text>')
+body = top + [f'<g transform="translate(0,{PANEL_H})">'] + bottom + ["</g>"] + lg
+write(os.path.join(OUT, "perfboard.svg"), body, 2 * PANEL_H + 100)
+
+# ---------------- wire table into perfboard.md ----------------
+rows = ["| # | From | Hole | To | Hole | Cut | Note |", "|---|---|---|---|---|---|---|"]
 group = None
-for n, a, b, key, g, text in W:
+for n, a, _, key, g, note in W:
+    b = END[n]
     if g != group:
-        rows.append(f"| | **{g}** | | | | |"); group = g
-    rows.append(f"| {n} | {where(a)} | {where(b)} | {a[0]},{a[1]} | {b[0]},{b[1]} | {text.split(' -> ')[-1] if '(' in text else ''} |")
-open(OUT + "/wires.md", "w").write("\n".join(rows) + "\n")
-print("ok", len(W), "wires")
+        rows.append(f"| | **{g}** | | | | | |"); group = g
+    hop = "; ".join(f"passes over the unused {where(h)} pin" for h in HOPS[n])
+    note = "; ".join(x for x in (note, hop) if x)
+    rows.append(f"| {n} | {where(a)} | {a[0]},{a[1]} | {where(b)} | {b[0]},{b[1]} | {cut_mm(n)} mm | {note} |")
+md = os.path.join(OUT, "perfboard.md")
+if os.path.exists(md):
+    t = open(md).read()
+    new, k = re.subn(r"(<!-- wires -->\n).*?(<!-- /wires -->)", lambda m: m.group(1) + "\n".join(rows) + "\n" + m.group(2), t, flags=re.S)
+    if k: open(md, "w").write(new)
+    else: print("perfboard.md has no <!-- wires --> markers; table not written")
+print("ok", len(W), "wires routed; total wire", sum(cut_mm(n) for n in PATHS), "mm; tacks", TACKS)

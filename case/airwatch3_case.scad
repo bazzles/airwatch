@@ -7,9 +7,11 @@
 // - USB-C: the XIAOs' first pins are on the board's first row, so their ports sit at the
 //   back edge - three openings in the lid (power on the main board, flashing on the others)
 // - Front (driver side), as v4.3: 0.91" OLED C-frame, 12 mm buzzer ring, WS2812B LED ring
-// - Roof, as v4.3: exposed GPS ceramic antenna pocket (front centre) and the 6x6 button
-//   seat near the back; plus three RP-SMA bulkhead holes spread across the width
-// - GPS module: on the perfboard's free front rows on VHB tape (no pocket needed)
+// - Roof, as v4.3: exposed GPS ceramic antenna pocket (front centre), the 6x6 button seat
+//   just left of it (in front of the antennas), and three RP-SMA bulkhead holes across the width
+// - GPS module: plugs into its own 5-pin female header (G1) on the perfboard, upside down
+//   (shield up), like the XIAOs, so it slides in with the board
+// - Lid: the three USB-C openings are labelled BT / POWER / 5G (power the middle one only)
 // - Lid: 4x M3 into heat-set inserts in the back corners (the lower two sit above the
 //   board, so it still slides under them)
 //
@@ -47,12 +49,27 @@ ledge_w      = 2.5;   // side ledges the board slides on (under its hole-free ma
 lip_over     = 1.4;   // side lips over the board's edge (keep it from lifting)
 lip_gap      = 0.3;   // above the board's top surface
 
-// XIAO on 2.54 mm female headers (8.5 mm), first pins on row 1 (the back row)
+// XIAO on 2.54 mm female headers (8.5 mm), first pins on row 1 (the back row). The black
+// plastic strip on the XIAO's own pins rests on top of the female header, so the XIAO's
+// board sits hdr_h + pin_spacer above the perfboard.
 hdr_h      = 8.5;
+pin_spacer = 2.5;
 xiao_pcb_t = 1.0;
 xiao_cols  = [6, 15, 24];   // centre columns: Bluetooth S3, main S3, 5 GHz C5 (perfboard layout)
 usb_open_w = 13.5;          // fits most USB-C plug over-mouldings
 usb_open_h = 9.0;
+usb_labels = ["BT", "POWER", "5G"];   // debossed over the openings, outside of the lid
+label_size = 3.6;
+label_deep = 0.6;
+
+// GPS module (ATGM336H, 13 x 16 mm board, 5 pins along one 13 mm edge) on G1: a 5-pin
+// female header at row 22, columns 19-23; the module goes in upside down, its board
+// reaching back over rows 16-21 (docs/perfboard.md)
+gps_row      = 22;
+gps_col_mid  = 21;
+gps_brd_w    = 13.0;
+gps_brd_l    = 16.0;
+gps_pin_edge = 1.33;        // pin centre line to the module's near edge
 
 // Inner cavity
 W = pcb_w + 2 * pcb_clr;            // 90.6
@@ -123,13 +140,16 @@ board_top = board_z0 + pcb_t;
 function col_x(c) = board_x0 + pcb_margin_x + (c - 1) * pitch;
 function row_y(r) = board_y1 - pcb_margin_y - (r - 1) * pitch;   // row 1 = back
 
-usb_z = board_top + hdr_h + xiao_pcb_t + 1.6;                     // USB-C centre height (16.7)
+xiao_z = board_top + hdr_h + pin_spacer;                          // XIAO board underside (16.6)
+usb_z  = xiao_z + xiao_pcb_t + 1.6;                               // USB-C centre height (19.2)
 
 buz_c   = [13.0, oled_cz];
 led_c   = [W - 13.0, oled_cz];
 gant_x0 = (W - gant_in_w) / 2;
 gant_y0 = 8.8;
-btn_c   = [30.0, D - 7.0];
+// Button: on the roof just left of the GPS antenna trough (as seen from the front), in
+// front of the antennas
+btn_c   = [gant_x0 - gant_wall - 9.5, gant_y0 + gant_in_l / 2];
 // Antennas: the two 2.4 GHz radios (Bluetooth S3, main S3) on the outer holes, as far
 // apart as the roof allows; the 5 GHz C5 in the middle. Clear of the XIAOs behind them.
 sma_y   = 38.0;
@@ -138,11 +158,10 @@ lo_boss_z = board_top + lip_gap + 1.3 + boss / 2 + 0.2;           // lower bosse
 screws  = [[boss / 2, H - boss / 2], [W - boss / 2, H - boss / 2],
            [boss / 2, lo_boss_z],    [W - boss / 2, lo_boss_z]];
 
-// GPS module spot on the perfboard (columns 17-23, rows 19-23)
-gps_x0 = col_x(17) - pitch / 2;
-gps_x1 = col_x(23) + pitch / 2;
-gps_y0 = row_y(23) - pitch / 2;
-gps_y1 = row_y(19) + pitch / 2;
+// GPS module on G1 (upside down): its board's footprint and height
+gps_x0 = col_x(gps_col_mid) - gps_brd_w / 2;
+gps_y0 = row_y(gps_row) - gps_pin_edge;
+gps_z  = board_top + hdr_h + pin_spacer;                          // module board underside
 
 // ---------------- helpers (v4.3) ----------------
 module rounded_box(x0, x1, y0, y1, z0, z1, r) {
@@ -329,6 +348,13 @@ module lid() {
         cube([screw_clear, 2 * layer_h + 0.01, screw_clear]);
     }
 
+    // Labels over the openings, readable from behind (debossed into the outside face)
+    for (i = [0 : len(xiao_cols) - 1])
+      translate([col_x(xiao_cols[i]), D + lid_t - label_deep, usb_z + usb_open_h / 2 + 1.6 + label_size / 2])
+        rotate([90, 0, 180]) linear_extrude(label_deep + 1)
+          text(usb_labels[i], size = label_size, halign = "center", valign = "center",
+               font = "Liberation Sans:style=Bold");
+
     // Three USB-C openings (rounded, 0.8 mm outside chamfer for the plug's moulding)
     for (c = xiao_cols)
       translate([col_x(c), D - lip_h - 1, usb_z])
@@ -351,16 +377,20 @@ module preview_parts() {
     x = col_x(c);
     y_back = row_y(1) + 2.88;     // board end, 2.88 mm past the first pin
     for (dx = [-3, 3])
-      color("Black") translate([x + dx * pitch - 1.27, row_y(7) - 1.27, board_top]) cube([2.54, 7 * pitch, hdr_h]);
-    color("SteelBlue") translate([x - 8.9, y_back - 21, board_top + hdr_h]) cube([17.8, 21, xiao_pcb_t]);
-    color("Silver")    translate([x - 4.5, y_back - 7.4 + 2.0, board_top + hdr_h + xiao_pcb_t]) cube([9, 7.4, 3.2]);
-    color("Gold")      translate([x - 6, y_back - 18, board_top + hdr_h + xiao_pcb_t]) cube([12, 11, 2.6]);
+      color("Black") translate([x + dx * pitch - 1.27, row_y(7) - 1.27, board_top]) cube([2.54, 7 * pitch, hdr_h + pin_spacer]);
+    color("SteelBlue") translate([x - 8.9, y_back - 21, xiao_z]) cube([17.8, 21, xiao_pcb_t]);
+    color("Silver")    translate([x - 4.5, y_back - 7.4 + 2.0, xiao_z + xiao_pcb_t]) cube([9, 7.4, 3.2]);
+    color("Gold")      translate([x - 6, y_back - 18, xiao_z + xiao_pcb_t]) cube([12, 11, 2.6]);
   }
-  // GPS module on VHB in its spot (13 x 16 board, RF shield down)
-  color("ForestGreen") translate([(gps_x0 + gps_x1) / 2 - 8, (gps_y0 + gps_y1) / 2 - 6.5, board_top + 3.4]) cube([16, 13, 1.2]);
-  color("Silver")      translate([(gps_x0 + gps_x1) / 2 - 5, (gps_y0 + gps_y1) / 2 - 5, board_top + 1.1]) cube([10, 10, 2.3]);
-  // connectors J1-J5 (row 14)
-  for (cc = [[2, 2], [5, 2], [8, 3], [13, 4], [22, 3]])
+  // GPS module upside down on G1: female header + its pins' plastic strip, the board,
+  // the RF shield on top, battery and U.FL hanging under it
+  color("Black")       translate([col_x(gps_col_mid) - 2.5 * pitch, row_y(gps_row) - 1.27, board_top]) cube([5 * pitch, 2.54, hdr_h + pin_spacer]);
+  color("ForestGreen") translate([gps_x0, gps_y0, gps_z]) cube([gps_brd_w, gps_brd_l, 1.2]);
+  color("Silver")      translate([gps_x0 + 1.5, gps_y0 + 2.0, gps_z + 1.2]) cube([10, 10, 2.3]);
+  color("Silver")      translate([gps_x0 + 6.5, gps_y0 + 9.5, gps_z - 2.4]) cylinder(d = 5.5, h = 2.4);
+  color("Goldenrod")   translate([gps_x0 + 2.5, gps_y0 + 13.2, gps_z - 2.3]) cylinder(d = 2.6, h = 2.3);
+  // connectors J2-J5 (row 14)
+  for (cc = [[2, 2], [5, 2], [8, 3], [13, 4]])
     color("White") translate([col_x(cc[0]) - 2.5, row_y(14) - 2.9, board_top]) cube([cc[1] * pitch + 2.5, 5.8, 7]);
   // RP-SMA bulkheads (below the roof) and antennas
   for (s = smas) {

@@ -588,16 +588,18 @@ supports; shell front-face down, lid outside down). Outside it measures about
 - **Perfboard:** slides in from the back like a drawer, on ledges along both side walls
   (4 mm underneath for the wiring), held down by side lips. The lid closes behind it.
 - **USB-C:** the XIAOs' first pins sit in the board's first row, so their ports are at the
-  back edge; the lid has three openings (power on the main board, flashing on the others).
+  back edge. The lid has three openings, labelled BT / POWER / 5G: the car cable goes in
+  POWER (the main board) only; the other two are for flashing, with the car cable unplugged.
 - **Front (driver side):** the v4.3 screen frame, buzzer ring and LED ring.
-- **Roof:** the v4.3 GPS ceramic antenna pocket (front centre), the button seat near the
-  back, and three RP-SMA bulkhead holes spread across the width. The two 2.4 GHz radios
+- **Roof:** the v4.3 GPS ceramic antenna pocket (front centre), the button seat just left
+  of it (in front of the antennas), and three RP-SMA bulkhead holes spread across the width. The two 2.4 GHz radios
   (Bluetooth and main) go on the outer two, the C5 in the middle.
-- **GPS module:** on the perfboard's free front rows on VHB tape.
+- **GPS module:** plugs into its own 5-pin female header (G1) on the perfboard, upside
+  down with its shield up, so it slides in with the board.
 - **Lid:** 4 × M3 into heat-set inserts in the back corners.
 
 It's a first draft from published sizes. Before printing, measure your perfboard (hole
-margins: `pcb_margin_x`, `pcb_margin_y`), the female header height (`hdr_h`) and how far your
+margins: `pcb_margin_x`, `pcb_margin_y`), the female header height (`hdr_h`), the plastic strip on the XIAO's pins (`pin_spacer`) and how far your
 RP-SMA bulkheads hang below a 2 mm wall (`sma_below`), and adjust them at the top of the file.
 
 ## Tuning the signatures
