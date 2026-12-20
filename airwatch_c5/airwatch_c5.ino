@@ -26,8 +26,8 @@
 
 #define HELPER_ROLE  LINK_ROLE_C5
 #define HELPER_NAME  "5G"
-#define LINK_RX_PIN  12          // D7 <- main board D8
-#define LINK_TX_PIN  11          // D6 -> main board D9
+#define LINK_RX_PIN  D7          // <- main board D8 (GPIO12)
+#define LINK_TX_PIN  D6          // -> main board D9 (GPIO11)
 #include "airwatch_helper.h"
 
 // ---------------- channel plan ----------------
@@ -197,6 +197,7 @@ void setup() {
   Serial.printf("\n[5G] AirWatch 5 GHz board, build %s (listens only, never transmits)\n", AIRWATCH_BUILD);
   helperBegin();
 
+  WiFi.persistent(false);               // nothing to save: no flash write at start-up
   WiFi.mode(WIFI_STA);                  // starts the driver; it never connects
   WiFi.disconnect();
   // US channels (36-165, radar channels included: listening there is allowed;
@@ -230,9 +231,16 @@ void loop() {
       if (line == "s") summary(now);
       else if (line == "d") { dfsOn = !dfsOn; Serial.printf("[5G] radar channels %s\n", dfsOn ? "on" : "off"); }
       else if (line.startsWith("l")) {
-        lockedCh = static_cast<uint8_t>(line.substring(1).toInt());
-        if (lockedCh) setChannel(lockedCh);
-        Serial.printf("[5G] %s\n", lockedCh ? "staying on that channel" : "cycling");
+        const long ch = line.substring(1).toInt();
+        if (ch == 0) {
+          lockedCh = 0;
+          Serial.println(F("[5G] cycling"));
+        } else if (ch > 0 && ch < 200 && setChannel(static_cast<uint8_t>(ch))) {
+          lockedCh = static_cast<uint8_t>(ch);
+          Serial.printf("[5G] staying on channel %ld\n", ch);
+        } else {
+          Serial.printf("[5G] channel %ld refused: still %s\n", ch, lockedCh ? "staying" : "cycling");
+        }
       } else if (line.length()) help();
       line = "";
     } else if (line.length() < 16) {

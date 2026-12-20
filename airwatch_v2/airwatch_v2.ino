@@ -1556,6 +1556,9 @@ constexpr uint32_t MAINT_LEAVE_MAGIC = 0xA17E1EA5UL;
 RTC_NOINIT_ATTR uint32_t maintRetryMagic;
 RTC_NOINIT_ATTR uint32_t maintRetryCount;
 constexpr uint32_t MAINT_RETRY_MAGIC = 0x5E77A1A1UL;
+// The listed access point the last join went to (valid with maintRetryMagic,
+// i.e. that join failed): the next try picks another one if several are listed.
+RTC_NOINIT_ATTR uint8_t  homeTriedBssid[6];
 uint32_t homeRetryAt               = 0;     // after a failed join: not before this (millis)
 // Set while the web page is up, so a crash there is recognised on reboot.
 RTC_NOINIT_ATTR uint32_t webActiveMagic;
@@ -6872,12 +6875,30 @@ static void roadEnter(uint32_t now) {
 // handshake that can be cracked offline, so the name alone is never enough.
 // Returns false when there is nothing it may join (a HOME_WIFI_BSSID it could
 // not read): then it does not try at all.
-// fallback: the fast join to the one heard most recently did not connect. The
-// first time, that same one is tried again on every channel (usually only the
-// channel was off). If joining already failed on the try before (the retry
-// count survives the restart), the next listed one is tried instead: that one
-// may be rebooting or out of reach from the driveway.
-static bool homeJoinAnyChannel(bool fallback = false) {
+// Which listed access point to join (index into homeBssidList), given the one
+// heard most recently. Heard = it is beaconing, so normally that one. Not when
+// it is the one the last, failed join went to (beaconing but not taking us:
+// out of reach from the driveway, overloaded): then the next listed one, and
+// the next after that on the following try. A fallback inside one try (the
+// fast join to the heard one did not connect) goes to it again on every
+// channel the first time - usually only the channel was off - and to the next
+// one when that same one already failed the try before.
+static int homeListedIndex(const uint8_t* b) {
+  for (uint8_t i = 0; i < homeBssidCount; ++i)
+    if (memcmp(homeBssidList[i], b, 6) == 0) return i;
+  return -1;
+}
+static uint8_t homeJoinPick(const uint8_t* heardBssid) {
+  const bool retry = maintRetryMagic == MAINT_RETRY_MAGIC && maintRetryCount > 0;
+  const int failed = retry ? homeListedIndex(homeTriedBssid) : -1;
+  const int heard = homeListedIndex(heardBssid);
+  if (heard >= 0 && (heard != failed || homeBssidCount == 1)) return static_cast<uint8_t>(heard);
+  if (failed >= 0) return static_cast<uint8_t>((failed + 1) % homeBssidCount);
+  return static_cast<uint8_t>((retry ? maintRetryCount : 0) % homeBssidCount);
+}
+static void homeJoinTried(const uint8_t* b) { memcpy(homeTriedBssid, b, 6); }
+
+static bool homeJoinAnyChannel() {
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);   // finds it on whatever channel it is on
   if (!homeBssidFilter) {
     WiFi.begin(HOME_WIFI_SSID, HOME_WIFI_PASSWORD);   // no list: the strongest with this name
@@ -6887,21 +6908,13 @@ static bool homeJoinAnyChannel(bool fallback = false) {
     Console.println(F("[HOME] HOME_WIFI_BSSID has no address it could read: not joining by name alone"));
     return false;
   }
-  // the listed ones in turn, one more on each failed try (kept across the restart)
-  const uint32_t tries = (maintRetryMagic == MAINT_RETRY_MAGIC) ? maintRetryCount : 0;
-  const bool avoidHeard = fallback && tries > 0 && homeBssidCount > 1;
   uint8_t bssid[6];
   portENTER_CRITICAL(&homeBestMux);
   memcpy(bssid, const_cast<const uint8_t*>(homeBestBssid), 6);
   portEXIT_CRITICAL(&homeBestMux);
-  int heard = -1;
-  for (uint8_t i = 0; i < homeBssidCount && heard < 0; ++i)
-    if (memcmp(homeBssidList[i], bssid, 6) == 0) heard = i;
-  uint8_t pick;
-  if (heard >= 0 && !avoidHeard) pick = static_cast<uint8_t>(heard);
-  else if (heard >= 0) pick = static_cast<uint8_t>((heard + 1 + (tries - 1) % (homeBssidCount - 1)) % homeBssidCount);
-  else pick = static_cast<uint8_t>(tries % homeBssidCount);
+  const uint8_t pick = homeJoinPick(bssid);
   memcpy(bssid, homeBssidList[pick], 6);
+  homeJoinTried(bssid);
   Console.printf("[HOME] joining listed access point %u of %u (%02X:%02X:%02X:%02X:%02X:%02X)\n",
                  static_cast<unsigned>(pick + 1), static_cast<unsigned>(homeBssidCount),
                  bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5]);
@@ -6921,6 +6934,19 @@ static bool homeJoinedListedAp() {
 }
 
 static void maintEnter(uint32_t now, const char* why) {
+#if HOME_SYNC
+  // A HOME_WIFI_BSSID with nothing readable: there is nothing it may join, so
+  // home mode never starts (no Wi-Fi or Bluetooth stopped for a join that
+  // cannot happen). Said once; fix secrets.h.
+  if (homeBssidFilter && homeBssidCount == 0) {
+    static bool said = false;
+    if (!said) {
+      said = true;
+      Console.println(F("[HOME] HOME_WIFI_BSSID has no address it could read: home Wi-Fi is off until it is fixed"));
+    }
+    return;
+  }
+#endif
   loopWatchdog(LOOP_WDT_WEB_MS);         // uploads / updates can legitimately take a while
 #if HOME_SYNC
   {
@@ -6980,6 +7006,9 @@ static void maintEnter(uint32_t now, const char* why) {
   const int8_t bestRssi = homeBestRssi;
   portEXIT_CRITICAL(&homeBestMux);
   maintFastJoin = (ch >= 1 && ch <= 14 && (millis() - bestAt) < 10000UL);
+  if (maintFastJoin && homeBssidFilter && homeBssidCount > 1 && homeListedIndex(bssid) >= 0 &&
+      homeJoinPick(bssid) != homeListedIndex(bssid))
+    maintFastJoin = false;                     // that one failed the last try: another listed one, by scan
   // Parked at home: Bluetooth scanning shares the one radio with Wi-Fi, so it
   // pauses from the start of joining (it used to pause only once joined, for
   // the upload). Every way out of home mode reboots, which restarts it.
@@ -6992,6 +7021,7 @@ static void maintEnter(uint32_t now, const char* why) {
     // scan method the channel is only where the scan STARTS - it still swept
     // every channel first, which took ~5 s of every arrival (assoc_ms).
     WiFi.setScanMethod(WIFI_FAST_SCAN);
+    homeJoinTried(bssid);
     WiFi.begin(HOME_WIFI_SSID, HOME_WIFI_PASSWORD, ch, bssid);
   } else {
     homeJoinAnyChannel();
@@ -7666,9 +7696,9 @@ static void maintTick(uint32_t now) {
         linkUpdateHelpers();
 #endif
 #endif
-        uploadResume();
         maintLastRequestAt = millis();
 #endif
+        uploadResume();                 // Bluetooth back on (paused since the join started)
       } else if (maintFastJoin && maintAssocAt == 0 && (now - maintStartedAt) >= MAINT_FAST_JOIN_MS) {
         // Not even associated: that AP did not take us, scan every channel.
         // (Associated and only waiting for an address is left alone: giving
@@ -7676,7 +7706,7 @@ static void maintTick(uint32_t now) {
         maintFastJoin = false;
         Console.println(F("[HOME] fast join did not connect: scanning all channels"));
         WiFi.disconnect(false, false);
-        homeJoinAnyChannel(/*fallback=*/true);
+        homeJoinAnyChannel();
       } else if ((now - maintStartedAt) >= MAINT_JOIN_TIMEOUT_MS) {
         maintExit("could not join home Wi-Fi in 20 s (out of range, or check secrets.h) - will retry", MAINT_EXIT_RETRY);
       }

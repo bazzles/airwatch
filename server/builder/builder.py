@@ -263,6 +263,7 @@ def main():
         if time.time() - last_check >= INTERVAL or local != last_local:
             if last_local is not None and local != last_local:
                 log("secrets.h or the Bluetooth board's chip changed")
+                quick = 0              # new input: its own 3 quick retries
             last_check, last_local = time.time(), local
             try:
                 failed = check_once()

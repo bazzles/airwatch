@@ -500,6 +500,16 @@ with tempfile.TemporaryDirectory() as d:
         _site = _rpc(4, "tools/call", {"name": "get_device", "arguments": {"mac": "24:62:CE:00:00:08"}})["result"]
         assert "near-home" in _site["content"][0]["text"] and "40.40000" not in _site["content"][0]["text"]
         assert _rpc(5, "tools/call", {"name": "nope"})["error"]["code"] == -32602
+        # positions as bare number pairs (track points) are hidden and the JSON stays valid
+        _chk = subprocess.run([_sys.executable, "-c",
+            "import importlib.util, json; s = importlib.util.spec_from_file_location('m', %r); m = importlib.util.module_from_spec(s); "
+            "s.loader.exec_module(m); "
+            "print(json.dumps(m.scrub({'track': [[40.40001, -75.40001, 't'], [41.5, -75.4, 't']], 'at': 'lat=40.40002 lon=-75.40002', "
+            "'lat': 40.4, 'lon': -75.4})))" % _mcp],
+            capture_output=True, text=True, env=dict(os.environ, AIRWATCH_HIDE_NEAR="40.40000,-75.40000,1000"))
+        _sc = json.loads(_chk.stdout)
+        assert _sc["track"] == [["near-home", "near-home", "t"], [41.5, -75.4, "t"]], _sc
+        assert "40.40002" not in _sc["at"] and _sc["lat"] is None and _sc["position"] == "near-home", _sc
         _p.stdin.close()
         _p.wait(timeout=10)
         _srv.shutdown()

@@ -1400,7 +1400,8 @@ class Store:
             for i in range(0, len(macs), 500):
                 part = macs[i:i + 500]
                 qs = ",".join("?" * len(part))
-                for r in c.execute(f"SELECT mac, label, ssid, name FROM lines WHERE mac IN ({qs}) ORDER BY id", part):
+                for r in c.execute(f"SELECT mac, label, ssid, name FROM lines WHERE mac IN ({qs}) "
+                                   "AND (label IS NOT NULL OR ssid IS NOT NULL OR name IS NOT NULL) ORDER BY id", part):
                     e = info.setdefault(r["mac"], {"mac": r["mac"], "label": None, "ssid": None, "name": None, "kind": "WIFI"})
                     for k in ("label", "ssid", "name"):
                         if r[k]:

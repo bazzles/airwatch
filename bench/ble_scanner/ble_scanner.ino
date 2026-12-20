@@ -10,9 +10,7 @@
  * is the case for giving Bluetooth its own board.
  *
  * Build like the main firmware: esp32 core 3.3.13, NimBLE-Arduino 2.6.0,
- * board "XIAO_ESP32S3", and the BLE 5 flags
- *   --build-property "compiler.c.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1"
- *   --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1"
+ * board "XIAO_ESP32S3". BLE 5 is switched on by build_opt.h in this folder.
  *
  * Serial commands (type a letter, Enter):
  *   a  A/B test on/off (off = 100 % all the time)

@@ -66,6 +66,10 @@ _PAIR = re.compile(r"(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)")   # any decimals: 37
 _LATLON = re.compile(r"lat=(-?\d{1,2}\.\d+) lon=(-?\d{1,3}\.\d+)")
 
 
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 def scrub(x):
     """Replace positions near AIRWATCH_HIDE_NEAR, in data and in raw log text."""
     if not HIDE:
@@ -80,7 +84,19 @@ def scrub(x):
                     out[k[:-3] + "position"] = "near-home"
         return out
     if isinstance(x, (list, tuple)):
-        return [scrub(v) for v in x]
+        # a position given as two numbers side by side ([lat, lon, ...], a track point):
+        # both become "near-home", so the list keeps its shape and the JSON stays valid
+        out, i = [], 0
+        while i < len(x):
+            a = x[i]
+            b = x[i + 1] if i + 1 < len(x) else None
+            if _num(a) and _num(b) and _near(a, b):
+                out += ["near-home", "near-home"]
+                i += 2
+            else:
+                out.append(scrub(a))
+                i += 1
+        return out
     if isinstance(x, str):
         x = _PAIR.sub(lambda m: "near-home" if _near(m.group(1), m.group(2)) else m.group(0), x)
         return _LATLON.sub(lambda m: "lat=near-home lon=near-home" if _near(m.group(1), m.group(2)) else m.group(0), x)
@@ -293,8 +309,9 @@ def call(name, args):
             result, limit = t[1](**(args or {})), MAX_CHARS
             if isinstance(result, tuple):         # (text, a bigger limit asked for)
                 result, limit = result
-            # positions near home: in the data (lat / lon fields), then in the text (pairs inside lists, log lines)
-            text = scrub(result if isinstance(result, str) else json.dumps(scrub(slim(result)), separators=(",", ":")))
+            # positions near home: in the data (lat / lon fields, number pairs in lists, and
+            # inside every string), so the JSON is scrubbed and stays valid; raw text as text
+            text = scrub(result) if isinstance(result, str) else json.dumps(scrub(slim(result)), separators=(",", ":"))
             if len(text) > limit:
                 text = text[:limit] + f"\n... cut at {limit} characters: ask for less (limit, one drive) or more (max_chars)."
             return text

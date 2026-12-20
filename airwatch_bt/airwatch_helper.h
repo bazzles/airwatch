@@ -193,7 +193,7 @@ static void helperWdt(uint32_t ms) {
   cfg.idle_core_mask |= 1U << 1;
 #endif
   cfg.trigger_panic = true;
-  esp_task_wdt_reconfigure(&cfg);
+  if (esp_task_wdt_reconfigure(&cfg) != ESP_OK) esp_task_wdt_init(&cfg);   // as the main firmware
 }
 
 // ---- updates from the main board ----
@@ -236,6 +236,7 @@ static void helperHandle(const LinkParser& p) {
       b.build[sizeof(b.build) - 1] = '\0';
       if (hUpdating) Update.abort();
       helperWdt(HELPER_WDT_UPDATE_MS);
+      esp_task_wdt_reset();                              // the whole 30 s from here
       helperListenStop();
       {                                                  // drop what the radio queued: not needed now
         size_t sz = 0;

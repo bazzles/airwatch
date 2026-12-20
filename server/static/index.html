@@ -457,11 +457,15 @@ async journal(){
   const JKEY=[a=>a.time||"",a=>a.end||"",a=>((a.label||"")+" "+(a.ssid||"")).toLowerCase(),a=>a.best??-999,null,a=>a.dur??-1,a=>a.mph??-1,a=>a.moved??-1];
   $("#jt")._sort=(c,asc)=>{const k=JKEY[c];if(!k)return;const d=asc?1:-1;
    order=(x,y)=>{const u=k(x[0]),v=k(y[0]);return (u>v?1:u<v?-1:0)*d};shown=200;draw()};
-  const draw=()=>{const q=$("#jq").value.toLowerCase(),hits=idx.filter(([a,i,t])=>!q||t.includes(q));
+  // draw(): from the top (search / sort); "show more" adds only the next rows, so open
+  // rows stay open and the ones on screen are not drawn again
+  let hits=[];
+  const moreRow=()=>hits.length>shown?`<tr class="more"><td colspan="9"><button class="tb" id="jmore">Show ${Math.min(200,hits.length-shown)} more (${hits.length-shown} left)</button></td></tr>`:"";
+  const wire=()=>{const m=$("#jmore");if(m)m.onclick=e=>{e.stopPropagation();const from=shown;shown+=200;
+   m.closest("tr").remove();$("#jt").insertAdjacentHTML("beforeend",hits.slice(from,shown).map(([a,i])=>journalRow(a,i)).join("")+moreRow());wire()}};
+  const draw=()=>{const q=$("#jq").value.toLowerCase();hits=idx.filter(([a,i,t])=>!q||t.includes(q));
    if(order)hits.sort(order);
-   $("#jt").innerHTML=hits.slice(0,shown).map(([a,i])=>journalRow(a,i)).join("")+(hits.length>shown
-    ?`<tr><td colspan="9"><button class="tb" id="jmore">Show ${Math.min(200,hits.length-shown)} more (${hits.length-shown} left)</button></td></tr>`:"");
-   const m=$("#jmore");if(m)m.onclick=e=>{e.stopPropagation();shown+=200;draw()}};
+   $("#jt").innerHTML=hits.slice(0,shown).map(([a,i])=>journalRow(a,i)).join("")+moreRow();wire()};
   toggleAlert($("#jt"),j.alerts);$("#jq").oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>{shown=200;draw()},150)};draw();
 },
 async repeat(){

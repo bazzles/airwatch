@@ -66,8 +66,8 @@ xiao_pcb_t = 1.0;
 xiao_cols  = [6, 15, 24];   // centre columns: Bluetooth S3, main S3, 5 GHz C5 (perfboard layout)
 usb_open_w = 15.0;          // the ports sit 6.7 mm in from the lid's face (4 mm lid), so a plug's
 usb_open_h = 10.0;          // moulding has to go in: room for most straight cables (test-fit yours)
-usb_chamfer = 2.5;          // 45-degree lead-in on the outside; straight after it: 1.5 mm in the lid
-                            // + 1.5 mm through its lip (3 mm, as with the old 3 mm lid)
+usb_chamfer = 2.5;          // 45-degree lead-in on the outside; straight after it: 1.5 mm (the rest
+                            // of the 4 mm lid; its alignment lip runs round the edge, not past the ports)
 usb_labels = ["BT", "POWER", "5G"];   // debossed over the openings, outside of the lid
 label_size = 3.6;
 label_deep = 0.6;

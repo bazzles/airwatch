@@ -136,6 +136,7 @@ static void applyPhy(NimBLEScan* scan) {
 
 static void helperListenStart() {
   NimBLEScan* scan = NimBLEDevice::getScan();
+  applyPhy(scan);                       // the current setting (it may have changed during an update)
   hListening = scan->start(0, false, true);
   if (!hListening && bothModes()) {
     // Never deaf because of long range: regular only, and say so (once per setting)
@@ -162,7 +163,6 @@ static void helperConfig(const LinkConfig& c) {
     if (!hUpdating) {
       NimBLEScan* scan = NimBLEDevice::getScan();
       scan->stop();
-      applyPhy(scan);
       helperListenStart();
     }
   }
