@@ -372,8 +372,18 @@
 #endif
 
 #define NUM_LEDS          1
+// Screen: OLED_TALL 0 = the 0.91" 128x32 module, 1 = the 0.96" 128x64 module (the
+// three-board case). OLED_FLIP turns the picture round for a screen mounted upside down
+// (the three-board case does that, so it follows OLED_TALL unless set). Both can be set
+// in secrets.h or as build flags.
+#ifndef OLED_TALL
+#define OLED_TALL         0
+#endif
+#ifndef OLED_FLIP
+#define OLED_FLIP         OLED_TALL
+#endif
 #define SCREEN_WIDTH      128
-#define SCREEN_HEIGHT     32
+#define SCREEN_HEIGHT     (OLED_TALL ? 64 : 32)
 #define OLED_RESET        -1
 #define SCREEN_ADDRESS    0x3C
 
@@ -5169,10 +5179,10 @@ static void refreshDisplay(bool forceRedraw) {
     display.clearDisplay();
     display.setTextColor(SSD1306_WHITE);
     display.setTextSize(strlen(noticeLine1) <= 10 ? 2 : 1);   // 10 large characters fit
-    display.setCursor(0, 0);
+    display.setCursor(0, OLED_TALL ? 8 : 0);
     display.println(noticeLine1);
     display.setTextSize(1);
-    display.setCursor(0, 20);
+    display.setCursor(0, OLED_TALL ? 36 : 20);
     display.println(noticeLine2);
     display.display();
     updateLed();
@@ -5201,10 +5211,28 @@ static void refreshDisplay(bool forceRedraw) {
   display.setTextColor(SSD1306_WHITE);
 
   // The 128x32 panel holds two rows of 10 large characters, or one large
-  // row plus two small rows of 21.
+  // row plus two small rows of 21. The 128x64 panel (OLED_TALL) has room for
+  // one huge row (7 characters), a large row and two small rows.
   if (alertView.active) {
     const char* word = (alertView.tier == TIER_HIGH) ? "POLICE"
                      : (alertView.tier == TIER_LOW)  ? "MAYBE" : "MINOR";
+#if OLED_TALL
+    display.setTextSize(3);
+    display.setCursor(0, 0);
+    display.print(word);
+    if (audioMuted) drawMuteIcon(116, 0);
+    display.setTextSize(2);
+    display.setCursor(0, 26);
+    if (alertView.hasRssi && !alertView.echoOnly) display.printf("%d dBm", alertView.rssi);
+    else                                          display.print(F("echo"));
+    display.setTextSize(1);
+    display.setCursor(0, 46);
+    display.println(alertView.label);
+    display.setCursor(0, 56);
+    if (alertView.src == SRC_BLE) display.print(F("Bluetooth "));
+    else                          display.printf("Wi-Fi ch %u ", alertView.channel);
+    display.printf("x%u", alertView.count);
+#else
     display.setTextSize(2);
     display.setCursor(0, 0);
     if (alertView.hasRssi && !alertView.echoOnly) display.printf("%-6s%4d", word, alertView.rssi);
@@ -5219,23 +5247,25 @@ static void refreshDisplay(bool forceRedraw) {
     else                          display.printf("W%u ", alertView.channel);
     display.printf("x%u", alertView.count);
     if (audioMuted) drawMuteIcon(116, 24);
+#endif
   } else if (maintActive) {
     const uint32_t now = millis();
     display.setTextSize(2);
     display.setCursor(0, 0);
+    const int16_t infoY = OLED_TALL ? 24 : 16;
     if (maintRoad) {
       display.print(F("ROAD WEB"));
       display.setTextSize(1);
-      display.setCursor(0, 16);
+      display.setCursor(0, infoY);
       display.printf("%s %s", ROAD_AP_SSID, WiFi.softAPIP().toString().c_str());
     } else {
       display.print(maintConnected ? F("HOME WEB") : F("JOINING"));
       display.setTextSize(1);
-      display.setCursor(0, 16);
+      display.setCursor(0, infoY);
       if (maintConnected) display.print(WiFi.localIP());
       else                display.print(F("home Wi-Fi..."));
     }
-    display.setCursor(0, 24);
+    display.setCursor(0, OLED_TALL ? 40 : 24);
     const uint32_t idle = timeReached(now, maintLastRequestAt) ? now - maintLastRequestAt : 0;
     const uint32_t left = (idle < MAINT_IDLE_MS) ? (MAINT_IDLE_MS - idle) / 60000UL + 1 : 0;
     display.printf("BLE on, back in %lum", static_cast<unsigned long>(left));
@@ -5262,7 +5292,7 @@ static void refreshDisplay(bool forceRedraw) {
       display.print('G');
       display.setTextSize(2);
     }
-    display.setCursor(0, 16);
+    display.setCursor(0, OLED_TALL ? 20 : 16);
     if (WEB_UI && roadWindowOpen(now)) {
       display.print(F("HOLD=WEB"));            // road access offer, first 15 s only
     } else if (ENABLE_MARK_LOG && !markLogReady) {
@@ -5280,6 +5310,17 @@ static void refreshDisplay(bool forceRedraw) {
       display.printf("M%u L%u%%", static_cast<unsigned>(markCount % 1000U),
                      static_cast<unsigned>(markLogPercent));
     }
+#if OLED_TALL
+    // Two small rows the 128x64 panel has room for: GPS, then marks / log full / channel.
+    display.setTextSize(1);
+    display.setCursor(0, 40);
+    if (gpsFixFresh(now)) display.printf("GPS %u sats  %.0f mph", static_cast<unsigned>(gps.sats),
+                                         static_cast<double>(gps.speedMph));
+    else                  display.print(F("GPS: no fix yet"));
+    display.setCursor(0, 52);
+    display.printf("M%u  L%u%%  ch %u", static_cast<unsigned>(markCount % 1000U),   // <= 18 of 21 columns
+                   static_cast<unsigned>(markLogPercent), static_cast<unsigned>(currentChannel));
+#endif
   }
 
   display.display();
@@ -7398,6 +7439,7 @@ void setup() {
     fatalInitError("SSD1306 allocation failed");
   }
   displayReady = true;
+  if (OLED_FLIP) display.setRotation(2);     // screen mounted upside down
 
   display.clearDisplay();
   display.setTextColor(SSD1306_WHITE);

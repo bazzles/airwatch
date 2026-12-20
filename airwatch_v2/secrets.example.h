@@ -62,3 +62,9 @@
 // a GPS fix. Separate entries with ';'. Kept here, not in the public sketch,
 // because the spots show where you drive and park.
 // #define QUIET_ROUTERS    "00:30:44:12:34:56@37.12345,-77.12345; D4:13:F8:12:34:56@37.2,-77.3"
+
+// The 0.96" 128x64 screen (the three-board case) instead of the 0.91" 128x32 one:
+// uncomment. That case mounts the screen upside down, so this also turns the picture
+// round; add OLED_FLIP 0 if yours is the right way up.
+// #define OLED_TALL        1
+// #define OLED_FLIP        0

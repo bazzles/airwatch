@@ -605,6 +605,14 @@ supports; shell front-face down, lid outside down). Outside it measures about
   down with its shield up, under the middle antenna, so it slides in with the board.
 - **Lid:** 4 × M3 into heat-set inserts in the back corners.
 
+**Firmware for the 0.96" screen:** add `#define OLED_TALL 1` to `secrets.h` (with the
+builder, on the server's copy too). The firmware then draws a 128 × 64 layout and turns
+the picture round for the upside-down mount (`#define OLED_FLIP 0` if yours is the right
+way up). Idle: the Wi-Fi / Bluetooth counts and the status line as before, plus a GPS row
+(satellites, speed) and a marks / log / channel row. Alert: POLICE / MAYBE / MINOR in
+large letters, the signal strength, the label, and Wi-Fi channel or Bluetooth with the
+count. Without it, the 0.91" screen shows exactly what it does now.
+
 It's a first draft from published sizes. Before printing, measure your perfboard (hole
 margins: `pcb_margin_x`, `pcb_margin_y`), the female header height (`hdr_h`), the plastic strip on the XIAO's pins (`pin_spacer`) and how far your
 RP-SMA bulkheads hang below a 2 mm wall (`sma_below`), and adjust them at the top of the file.
