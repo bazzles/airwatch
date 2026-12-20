@@ -36,17 +36,18 @@ GPS_ROW, GPS_COL0 = 16, 19
 GPS_MODULE = (18.5, 23.5, 10.2, 16.5)   # module outline over the board: cols, rows (drawn only)
 
 RAILS = {"5V": (9, 2, 28), "GND": (10, 2, 28)}     # row, from col, to col (underside, bare wire)
-# Screw terminals (5.08 mm, the kit's "5.08-301" blocks): pins every second hole, wire entries
-# facing the front edge. As far forward as the parts in the case's front allow: the LED's on
-# row 23; the button's on row 22 (row 23 there would touch a nut behind the screen); the
-# buzzer's on row 21 (just behind the buzzer's body); the screen's on row 16, right behind the
-# jumper sockets on its pins, which take up the front rows in the middle.
+# Screw terminals (the kit's 5.08 mm "301" blocks: 2-way 10 x 7 x 10 mm, 3-way 15 x 7 x 10):
+# pins every second hole, wire entries facing the front edge (the screen side). LED, button
+# and buzzer on row 23, as far forward as the parts in the case's front allow; the screen's
+# on row 16, right behind the jumper sockets on its pins, which take up the front rows in
+# the middle.
+TERM_W, TERM_D = 5.0, 7.0      # mm per way, depth
 CONNS = {   # key: (first col, row, pin labels, title, what, kind, hole step)
-    "J3": (3,  23, ["DIN", "5V", "GND"], "LED", "WS2812B LED", "3-way screw terminal", 2),
-    "J5": (9,  22, ["SW", "GND"], "Button", "mark button", "2-way screw terminal", 2),
+    "J3": (1,  23, ["DIN", "5V", "GND"], "LED", "WS2812B LED", "3-way screw terminal", 2),
+    "J5": (7,  23, ["SW", "GND"], "Button", "mark button", "2-way screw terminal", 2),
     # same order as the 0.96" screen's pins (GND VCC SCL SDA): two 2-way blocks side by side
     "J2": (11, 16, ["GND", "3V3", "SCL", "SDA"], "Screen", "screen", "2 x 2-way screw terminals", 2),
-    "J4": (26, 21, ["+", "-"], "Buzzer", "buzzer", "2-way screw terminal", 2),
+    "J4": (22, 23, ["+", "-"], "Buzzer", "buzzer", "2-way screw terminal", 2),
     "G1": (GPS_COL0, GPS_ROW, GPS_PINS, "GPS", "ATGM336H GPS module", "5-pin female header", 1),
 }
 
@@ -350,8 +351,12 @@ def board_panel(mir, *, title, sub, parts=1.0, rails=None, rail_tacks=False, wir
         hl = key in highlight
         term = step == 2
         cls = "term" if term else "fem"
-        bx0, bx1 = (min(xs) - P, max(xs) + P) if term else (min(xs) - 13, max(xs) + 13)
-        by0, by1 = (y - 1.5 * P, y + 1.5 * P) if term else (y - 12, y + 12)
+        mmP = P / PITCH                   # drawing pixels per mm
+        if term:   # real block size, centred on its pins
+            cx, half = (min(xs) + max(xs)) / 2, len(labs) * TERM_W / 2 * mmP
+            bx0, bx1, by0, by1 = cx - half, cx + half, y - TERM_D / 2 * mmP, y + TERM_D / 2 * mmP
+        else:
+            bx0, bx1, by0, by1 = min(xs) - 13, max(xs) + 13, y - 12, y + 12
         if parts > 0 or hl:
             s.append(f'<rect x="{bx0:.1f}" y="{by0:.1f}" width="{bx1 - bx0:.1f}" height="{by1 - by0:.1f}" rx="3" '
                      f'class="{cls}" opacity="{1 if hl else (parts if not mir else 0.3 * parts):.2f}"/>')
@@ -453,7 +458,7 @@ for i, (title, kind, wires) in enumerate(STEPS, 1):
                  "edge, so the spacing is exact. Solder (step 2), then pull the XIAOs out again until the end.",
                  f"!G1, the GPS socket: one 5-pin female header, row {GPS_ROW}, columns {GPS_COL0} to {GPS_COL0 + 4}.",
                  "!Screw terminals (5.08 mm, pins in every second hole), wire entries toward the FRONT edge:",
-                 "J3 LED: row 23, cols 3/5/7.  J5 button: row 22, cols 9/11.  J4 buzzer: row 21, cols 26/28.",
+                 "J3 LED: row 23, cols 1/3/5.  J5 button: row 23, cols 7/9.  J4 buzzer: row 23, cols 22/24.",
                  "J2 screen: two 2-way blocks slid together, row 16, cols 11/13/15/17. The label by each pin is its job.",
                  f"!C1, 470 uF: legs through {CAP_COL},9 (+) and {CAP_COL},10 (-, striped side), body bent over flat to the right.",
                  "Tip: hold everything down with masking tape before you turn the board over."]

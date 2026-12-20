@@ -36,7 +36,10 @@ it over to solder.
   strips are plenty.
 - Header pins on all three XIAOs (the "pre-soldered" versions come with them) and on the
   GPS module (yours already has its 5 pins, pointing up from the side with the parts).
-- Screw terminals from the kit (5.08 mm pitch: their pins go in every second hole):
+- Screw terminals from the kit (5.08 mm pitch: their pins go in every second hole; 2-way
+  10 x 7 x 10 mm, 3-way 15 x 7 x 10 mm). The LED's and the button's sit side by side on
+  row 23 (0.2 mm apart, the way the blocks are made to butt together), the buzzer's on
+  the same row on the right:
   - J3, LED: one 3-way (DIN, 5V, GND);
   - J5, button: one 2-way (SW, GND);
   - J4, buzzer: one 2-way (+, -);
@@ -172,29 +175,29 @@ The cut length includes 3 mm stripped at each end and a little slack.
 | | **Power** | | | | | |
 | 1 | Bluetooth 5V | 9,1 | 5V rail | 7,9 | 40 mm |  |
 | 2 | Bluetooth GND | 9,2 | GND rail | 8,10 | 35 mm |  |
-| 3 | Main 5V | 18,1 | 5V rail | 22,9 | 45 mm | passes over the unused 5 GHz D0 pin |
-| 4 | Main GND | 18,2 | GND rail | 19,10 | 35 mm |  |
-| 5 | 5 GHz 5V | 27,1 | 5V rail | 28,9 | 35 mm |  |
-| 6 | 5 GHz GND | 27,2 | GND rail | 26,10 | 35 mm |  |
+| 3 | Main 5V | 18,1 | 5V rail | 20,9 | 40 mm |  |
+| 4 | Main GND | 18,2 | GND rail | 22,10 | 45 mm | passes over the unused 5 GHz D1 pin |
+| 5 | 5 GHz 5V | 27,1 | 5V rail | 26,9 | 35 mm |  |
+| 6 | 5 GHz GND | 27,2 | GND rail | 28,10 | 35 mm |  |
 | | **Board links** | | | | | |
 | 7 | Main D8 | 18,6 | 5 GHz D7 | 27,7 | 40 mm | main talks to the 5 GHz board; passes over the unused 5 GHz D5 pin |
 | 8 | 5 GHz D6 | 21,7 | Main D9 | 18,5 | 25 mm | the 5 GHz board talks to main |
 | 9 | Main D0 | 12,1 | Bluetooth D7 | 9,7 | 35 mm | main talks to the Bluetooth board |
 | 10 | Bluetooth D6 | 3,7 | Main D10 | 18,4 | 65 mm | the Bluetooth board talks to main |
 | | **Parts** | | | | | |
-| 11 | Main D1 | 12,2 | J5 SW | 9,22 | 75 mm | button |
-| 12 | Main D2 | 12,3 | J4 + | 26,21 | 95 mm | buzzer |
-| 13 | Main D3 | 12,4 | J3 DIN | 3,23 | 85 mm | LED data; passes over the unused Bluetooth D10 pin |
+| 11 | Main D1 | 12,2 | J5 SW | 7,23 | 80 mm | button |
+| 12 | Main D2 | 12,3 | J4 + | 22,23 | 90 mm | buzzer |
+| 13 | Main D3 | 12,4 | J3 DIN | 1,23 | 90 mm | LED data; passes over the unused Bluetooth D10 pin; passes over the unused Bluetooth D3 pin |
 | 14 | Main D4 | 12,5 | J2 SDA | 17,16 | 55 mm | screen |
 | 15 | Main D5 | 12,6 | J2 SCL | 15,16 | 50 mm | screen |
 | 16 | Main D7 | 18,7 | G1 TX | 21,16 | 45 mm | GPS data into the main board |
-| 17 | Main 3V3 | 18,3 | J2 3V3 | 13,16 | 60 mm | screen power |
+| 17 | Main 3V3 | 18,3 | J2 3V3 | 13,16 | 65 mm | screen power |
 | 18 | J2 3V3 | 13,16 | G1 VCC | 19,16 | 35 mm | GPS power (second wire on J2 3V3) |
-| 19 | J3 5V | 5,23 | 5V rail | 6,9 | 55 mm | LED power (crosses the GND rail) |
+| 19 | J3 5V | 3,23 | 5V rail | 3,9 | 50 mm | LED power (crosses the GND rail) |
 | | **Ground hops** | | | | | |
-| 20 | J5 GND | 11,22 | GND rail | 12,10 | 50 mm |  |
-| 21 | J4 - | 28,21 | GND rail | 28,10 | 40 mm |  |
-| 22 | J3 GND | 7,23 | GND rail | 7,10 | 50 mm |  |
+| 20 | J5 GND | 9,23 | GND rail | 9,10 | 50 mm |  |
+| 21 | J4 - | 24,23 | GND rail | 24,10 | 50 mm |  |
+| 22 | J3 GND | 5,23 | GND rail | 4,10 | 50 mm |  |
 | 23 | J2 GND | 11,16 | GND rail | 11,10 | 30 mm |  |
 | 24 | G1 GND | 20,16 | GND rail | 20,10 | 30 mm |  |
 <!-- /wires -->

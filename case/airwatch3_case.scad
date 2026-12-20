@@ -47,6 +47,10 @@ pcb_rows     = 24;
 pitch        = 2.54;
 pcb_margin_x = (pcb_w - (pcb_cols - 1) * pitch) / 2;  // board edge to first hole centre (8.17)
 pcb_margin_y = (pcb_l - (pcb_rows - 1) * pitch) / 2;  // (5.79)
+// screw terminal block size (per way: 5 mm wide), from the kit's spec
+term_w       = 5.0;
+term_d       = 7.0;
+term_h       = 10.0;
 under_clr    = 4.0;   // room under the board for the wiring (board sits on ledges this high)
 ledge_w      = 2.5;   // side ledges the board slides on (under its hole-free margin)
 lip_over     = 1.4;   // side lips over the board's edge (keep it from lifting)
@@ -193,18 +197,20 @@ function smas_y_back() = 38.0 + 9.2 / 2;                         // back of the 
 // apart as the roof allows; the 5 GHz C5 in the middle. Clear of the XIAOs behind them.
 sma_y   = 38.0;
 smas    = [[12.0, sma_y], [W / 2, sma_y], [W - 12.0, sma_y]];
-lo_boss_z = board_top + lip_gap + 1.3 + boss / 2 + 0.2;           // lower bosses above the board's lips
+// lower bosses: high enough that the screw terminals at the board's left and right edges
+// slide in under them
+lo_boss_z = board_top + term_h + 0.6 + boss / 2;
 screws  = [[boss / 2, H - boss / 2], [W - boss / 2, H - boss / 2],
            [boss / 2, lo_boss_z],    [W - boss / 2, lo_boss_z]];
 
-// Screw terminals (5.08 mm "301" blocks): [first column, row, ways]; about 7.6 deep, 10 tall
-terms   = [[3, 23, 3], [9, 22, 2], [11, 16, 4], [26, 21, 2]];
-term_d  = 7.6;
-term_h  = 10.0;
+// Screw terminals (5.08 mm "301" blocks, 5 mm wide per way, 7 deep, 10 tall):
+// [first column, row, ways]. Pins every second hole; the 4-way is two 2-ways side by side.
+terms   = [[1, 23, 3], [7, 23, 2], [11, 16, 4], [22, 23, 2]];
 cap_col = 5;
 module term_box(t) {
-  translate([col_x(t[0]) - pitch, row_y(t[1]) - term_d / 2, board_top])
-    cube([(t[2] - 1) * 2 * pitch + 2 * pitch, term_d, term_h]);
+  cx = (col_x(t[0]) + col_x(t[0] + 2 * (t[2] - 1))) / 2;
+  translate([cx - t[2] * term_w / 2, row_y(t[1]) - term_d / 2, board_top])
+    cube([t[2] * term_w, term_d, term_h]);
 }
 
 // GPS module on G1 (upside down): its board's footprint and height
