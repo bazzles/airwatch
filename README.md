@@ -531,7 +531,8 @@ accepts the same commands.
 | `m` | mute / unmute |
 | `led` | LED colour test |
 | `dim auto` / `dim day` / `dim night` | screen and LED brightness: dim after sunset, always bright, or always dim |
-| `ble coded on` / `ble coded off` | also listen for BLE 5 long-range (Coded PHY) adverts. Off by default: listening to both radio modes takes time from regular Bluetooth and Wi-Fi. The Board tab's Capture health shows how many were heard |
+| `ble coded on` / `ble coded off` | this board's own scan: also listen for BLE 5 long-range (Coded PHY) adverts. Off by default: listening to both radio modes takes time from regular Bluetooth and Wi-Fi. The Board tab's Capture health shows how many were heard |
+| `bt coded on` / `bt coded off` | the Bluetooth board's long range (three-board build). **On** by default: there it costs no Wi-Fi time; regular and long range get 50 of every 100 ms each. `link` shows whether it is running |
 | `w` / `a` / `x` | home web mode / road access / leave web mode |
 | `h` | help |
 
@@ -644,6 +645,15 @@ Three boards, one job each, managed as one device:
   sending, so its Wi-Fi gets the radio all the time (before, Bluetooth took
   30 of every 120 ms). If the Bluetooth board stops (unplugged, crashed), the
   main board scans Bluetooth itself again within 3 s.
+- **The Bluetooth board hears every kind of Bluetooth LE advert**: regular,
+  BLE 5 extended (their follow-up packets, which can use the fast 2 Mbps mode,
+  are followed automatically) and long range (Coded PHY), which is on by
+  default (`bt coded off` on the main board turns it off). With long range on,
+  the two radio modes get 50 of every 100 ms each; if the radio refuses that,
+  it falls back to regular only, full time, and `link` says so. Every mark
+  records `bt_long_range=on/off` (running, not just asked for). Not heard:
+  scan responses (they need a request sent, and AirWatch never transmits) and
+  Bluetooth Classic (none of these chips has a Classic radio).
 - **Repeats are left out at the source.** The same device saying the same
   thing within 250 ms (Bluetooth) or within 0.2-1 s (5 GHz, by frame type) is
   sent once.
@@ -751,7 +761,9 @@ Builds made by the builder (and the GitHub check) include BLE 5: the board also
 hears **extended adverts** (longer, newer-style Bluetooth messages) on the
 regular radio mode, at the same listening time as before. **Long range** (Coded
 PHY) is a switch, `ble coded on`, because listening to both modes splits the
-time between them. Every mark records whether Bluetooth was running and how many
+time between them (and on a single board, takes time from Wi-Fi). The
+Bluetooth board of the three-board build listens to long range by default
+(`bt coded on`). Every mark records whether Bluetooth was running and how many
 BLE 5 adverts were heard; the Board tab's Capture health shows it (a red **OFF**
 means Bluetooth failed to start). Building from the Arduino IDE gives the older
 behaviour; with `arduino-cli`, add

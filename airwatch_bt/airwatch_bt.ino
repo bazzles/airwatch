@@ -51,18 +51,23 @@
   #define AIRWATCH_BLE5 0
 #endif
 
-// Full time: the window is the whole interval. With long range on, NimBLE
-// shares the time between the regular and the long-range radio mode.
-constexpr uint16_t SCAN_INTERVAL_MS = 100;
-constexpr uint16_t SCAN_WINDOW_MS   = 100;
+// Full time: the window is the whole interval. With long range on (the
+// default with the main board's "bt coded on") the two radio modes get half
+// each, 100 % in all: the same window on both, as NimBLE sets them, and never
+// more than the radio has (asking for 100 % in both may be refused).
+constexpr uint16_t SCAN_INTERVAL_MS     = 100;
+constexpr uint16_t SCAN_WINDOW_MS       = 100;
+constexpr uint16_t SCAN_WINDOW_BOTH_MS  = 50;
 // The same device saying the same thing again within this time is not sent
 // again (counted as a repeat): 4 updates a second per device is plenty for
 // presence and signal strength, and keeps a crowd of phones off the wire.
 constexpr uint32_t REPEAT_MS        = 250;
 constexpr uint32_t STALL_RESTART_MS = 30000;   // scanning but nothing heard this long: restart it
 
-static bool longRange = false;
+static bool longRange = false;          // the main board's setting (CONFIG)
+static bool codedRefused = false;       // the radio would not scan long range: regular only
 static bool verbose = false;
+static volatile uint32_t hCoded = 0;    // long-range adverts heard
 
 // ---- repeats: a small table of (address + advert) fingerprints ----
 constexpr size_t REPEAT_SLOTS = 1024;
@@ -101,7 +106,10 @@ class Callbacks : public NimBLEScanCallbacks {
     a.rssi = static_cast<int8_t>(dev->getRSSI());
 #if AIRWATCH_BLE5
     if (!dev->isLegacyAdvertisement()) a.flags |= 1;
-    if (dev->getPrimaryPhy() == BLE_HCI_LE_PHY_CODED || dev->getSecondaryPhy() == BLE_HCI_LE_PHY_CODED) a.flags |= 2;
+    if (dev->getPrimaryPhy() == BLE_HCI_LE_PHY_CODED || dev->getSecondaryPhy() == BLE_HCI_LE_PHY_CODED) {
+      a.flags |= 2;
+      hBump(hCoded);
+    }
 #endif
     a.len = static_cast<uint8_t>(len);
     if (helperQueue(LINK_BLE_ADV, &a, sizeof(a), payload.data(), len)) {
@@ -115,17 +123,28 @@ class Callbacks : public NimBLEScanCallbacks {
 };
 static Callbacks callbacks;
 
+static bool bothModes() { return AIRWATCH_BLE5 && longRange && !codedRefused; }
+
 static void applyPhy(NimBLEScan* scan) {
 #if AIRWATCH_BLE5
-  scan->setPhy(longRange ? NimBLEScan::SCAN_ALL : NimBLEScan::SCAN_1M);
+  scan->setPhy(bothModes() ? NimBLEScan::SCAN_ALL : NimBLEScan::SCAN_1M);
 #endif
   scan->setInterval(SCAN_INTERVAL_MS);
-  scan->setWindow(SCAN_WINDOW_MS);
+  scan->setWindow(bothModes() ? SCAN_WINDOW_BOTH_MS : SCAN_WINDOW_MS);
+  hFlags = bothModes() ? 1 : 0;          // what the main board sees as "long range on"
 }
 
 static void helperListenStart() {
   NimBLEScan* scan = NimBLEDevice::getScan();
   hListening = scan->start(0, false, true);
+  if (!hListening && bothModes()) {
+    // Never deaf because of long range: regular only, and say so (once per setting)
+    codedRefused = true;
+    Serial.println(F("[BT] the radio would not scan long range: regular mode only, full time"));
+    scan->stop();
+    applyPhy(scan);
+    hListening = scan->start(0, false, true);
+  }
 }
 
 static void helperListenStop() {
@@ -138,7 +157,7 @@ static void helperConfig(const LinkConfig& c) {
 #if AIRWATCH_BLE5
   if (want != longRange) {
     longRange = want;
-    hFlags = longRange ? 1 : 0;
+    codedRefused = false;                 // a new setting: try again
     Serial.printf("[BT] long range (Coded PHY) %s, as the main board says\n", longRange ? "on" : "off");
     if (!hUpdating) {
       NimBLEScan* scan = NimBLEDevice::getScan();
@@ -171,11 +190,14 @@ static void summary(uint32_t now) {
   static uint32_t lastHeard = 0, lastSent = 0, lastAt = 0;
   const float secs = (now - lastAt) / 1000.0f;
   const uint32_t heard = hHeard, sent = hSent;
-  Serial.printf("[BT] %.0f adverts/s heard, %.0f/s sent, repeats left out %lu, lost %lu, %s, main board %s, "
-                "build %s, free %u KB\n",
+  Serial.printf("[BT] %.0f adverts/s heard, %.0f/s sent, repeats left out %lu, lost %lu, long range heard %lu, %s, "
+                "main board %s, build %s, free %u KB\n",
                 lastAt ? (heard - lastHeard) / secs : 0.0f, lastAt ? (sent - lastSent) / secs : 0.0f,
                 static_cast<unsigned long>(hShed), static_cast<unsigned long>(hDropped),
-                hListening ? (longRange ? "listening (+ long range)" : "listening") : "NOT listening",
+                static_cast<unsigned long>(hCoded),
+                hListening ? (bothModes() ? "listening (regular + long range, half each)"
+                                          : longRange ? "listening (regular only: long range refused)" : "listening")
+                           : "NOT listening",
                 hConfigAt && now - hConfigAt < 12000 ? "connected" : "not heard",
                 AIRWATCH_BUILD, static_cast<unsigned>(ESP.getFreeHeap() / 1024));
   lastHeard = heard; lastSent = sent; lastAt = now;
@@ -214,7 +236,8 @@ void setup() {
   scan->setMaxResults(0);
   applyPhy(scan);
   helperListenStart();
-  Serial.printf("[BT] scanning full time%s: %s\n", AIRWATCH_BLE5 ? " (BLE 5)" : "", hListening ? "ok" : "FAILED");
+  Serial.printf("[BT] scanning full time%s: %s (long range follows the main board)\n", AIRWATCH_BLE5 ? " (BLE 5)" : "",
+                hListening ? "ok" : "FAILED");
   Serial.println(F("[BT] s summary | v print every advert sent | h help"));
   helperWatchdogOn();
 }

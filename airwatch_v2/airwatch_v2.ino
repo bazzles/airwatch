@@ -1410,6 +1410,10 @@ struct LinkPeer {
   LinkPeer(const char* n, uint8_t r) : name(n), role(r) {}
 };
 LinkPeer linkBt("Bluetooth", LINK_ROLE_BT), linkC5("5 GHz", LINK_ROLE_C5);
+// The Bluetooth board's long range (Coded PHY): on unless "bt coded off". It
+// costs no Wi-Fi there (this board's own "ble coded" stays off by default for
+// that reason); the regular mode keeps half the time, still every 100 ms.
+bool         btCodedOn = true;
 portMUX_TYPE linkMux = portMUX_INITIALIZER_UNLOCKED;
 LinkParser   linkParseBt, linkParseC5;          // 1.2 KB each: static, never on a stack
 ObsThrottle  linkWifiObsThrottle;             // touched only by the link task
@@ -3775,14 +3779,16 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
   // Helper boards: their build while connected, "off" when not (or never) heard.
   {
     char bt[24], c5[24];
-    uint8_t btChip;
+    uint8_t btChip, btFlags;
     portENTER_CRITICAL(&linkMux);
     strlcpy(bt, linkBt.up ? linkBt.hello.build : "", sizeof(bt));
     strlcpy(c5, linkC5.up ? linkC5.hello.build : "", sizeof(c5));
     btChip = linkBt.hello.chip;
+    btFlags = linkBt.status.flags;
     portEXIT_CRITICAL(&linkMux);
     f.printf(" bt_board=%s c5_board=%s", bt[0] ? bt : "off", c5[0] ? c5 : "off");
     if (bt[0] && linkChipName(btChip)[0]) f.printf(" bt_chip=%s", linkChipName(btChip));
+    if (bt[0]) f.printf(" bt_long_range=%s", (btFlags & 1) ? "on" : "off");   // running, not just asked for
   }
 #endif
   // Bluetooth running at all (a failed start is otherwise silent), and BLE 5
@@ -5143,7 +5149,7 @@ static bool linkSend(uint8_t role, uint8_t type, const void* a, size_t aLen,
 
 static void linkSendConfig() {
   LinkConfig c{};
-  c.flags = bleCodedOn ? 1 : 0;
+  c.flags = btCodedOn ? 1 : 0;
   linkSend(LINK_ROLE_ALL, LINK_CONFIG, &c, sizeof(c));
 }
 
@@ -5152,6 +5158,7 @@ static void linkLoadBad() {
   if (!p.begin("link", true)) return;
   p.getString("bt_bad", linkBt.bad, sizeof(linkBt.bad));
   p.getString("c5_bad", linkC5.bad, sizeof(linkC5.bad));
+  btCodedOn = p.getBool("bt_coded", true);
   p.end();
 }
 
@@ -5193,12 +5200,15 @@ static void linkPrintPeer(const LinkPeer& peer, uint32_t now) {
     return;
   }
   Console.printf("[LINK] %s board: %s, build %s, up %lus, heard %lu, sent %lu, repeats left out %lu, "
-                 "lost %lu%s%s%s\n",
+                 "lost %lu%s%s%s%s\n",
                  peer.name, peer.up ? "connected" : "GONE", h.build[0] ? h.build : "?",
                  static_cast<unsigned long>(st.uptimeMs / 1000UL), static_cast<unsigned long>(st.heard),
                  static_cast<unsigned long>(st.sent), static_cast<unsigned long>(st.shed),
                  static_cast<unsigned long>(st.dropped),
                  (st.flags & 2) ? "" : ", NOT listening",
+                 peer.role != LINK_ROLE_BT ? ""
+                   : (st.flags & 1) ? ", long range on"
+                   : btCodedOn ? ", long range asked for but NOT running (refused or not yet set)" : ", long range off",
                  h.proto != LINK_PROTO ? ", link version differs: update it" : "",
                  peer.bad[0] ? (String(", skipping build ") + peer.bad).c_str() : "");
   (void)now;
@@ -5826,6 +5836,19 @@ static void runCommand(const char* cmd, bool fromWeb) {
 #if ENABLE_LINK
   } else if (strcasecmp(cmd, "link") == 0) {
     linkPrintAll(millis());
+  } else if (strncasecmp(cmd, "bt coded", 8) == 0) {
+    const char* a = cmd + 8;
+    while (*a == ' ') ++a;
+    if (strcasecmp(a, "on") == 0 || strcasecmp(a, "off") == 0) {
+      btCodedOn = (strcasecmp(a, "on") == 0);
+      Preferences p;
+      if (p.begin("link", false)) { p.putBool("bt_coded", btCodedOn); p.end(); }
+      linkSendConfig();
+    }
+    Console.printf("[LINK] Bluetooth board long range (Coded PHY) %s: %s. Use: bt coded on | bt coded off\n",
+                   btCodedOn ? "ON" : "off",
+                   btCodedOn ? "regular and long range, 50 of every 100 ms each (the default)"
+                             : "regular mode only, full time");
 #endif
   } else if (strncasecmp(cmd, "ble coded", 9) == 0) {
 #if AIRWATCH_BLE5
@@ -5841,14 +5864,14 @@ static void runCommand(const char* cmd, bool fromWeb) {
         bleApplyPhy(scan);
         bleStartScan();
       }
-#if ENABLE_LINK
-      linkSendConfig();                 // the Bluetooth board follows the same switch
-#endif
     }
     Console.printf("[BLE] long range (Coded PHY) %s: %s. Use: ble coded on | ble coded off\n",
                    bleCodedOn ? "ON" : "off",
                    bleCodedOn ? "both radio modes, 45 of every 120 ms (less regular Bluetooth and Wi-Fi time)"
                               : "regular mode only, 30 of every 120 ms");
+#if ENABLE_LINK
+    Console.println(F("[BLE] (this board's own scan; the Bluetooth board has its own switch: bt coded on/off)"));
+#endif
 #else
     Console.println(F("[BLE] this build has no BLE 5 (compile with -DMYNEWT_VAL_BLE_EXT_ADV=1 -DCONFIG_BT_NIMBLE_EXT_ADV=1)"));
 #endif
@@ -5858,7 +5881,7 @@ static void runCommand(const char* cmd, bool fromWeb) {
   } else if (strcasecmp(cmd, "m") == 0) {
     toggleMute(millis());
   } else if (strcasecmp(cmd, "h") == 0 || strcmp(cmd, "?") == 0) {
-    Console.println(F("[HELP] l mark log | j alert journal | ERASE wipe marks+journal | s signatures | d devices | t telemetry on/off | m mute | led LED test | dim auto/day/night | ble coded on/off | link helper boards | r restarts | 0/1/2/3 dwell | w home web | a road web | x leave web"));
+    Console.println(F("[HELP] l mark log | j alert journal | ERASE wipe marks+journal | s signatures | d devices | t telemetry on/off | m mute | led LED test | dim auto/day/night | ble coded on/off | bt coded on/off (Bluetooth board) | link helper boards | r restarts | 0/1/2/3 dwell | w home web | a road web | x leave web"));
   } else {
     Console.printf("[CMD] unknown command \"%s\" (h = help)\n", cmd);
   }
