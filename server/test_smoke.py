@@ -132,7 +132,7 @@ with tempfile.TemporaryDirectory() as d:
 
 # The firmware endpoint, over real HTTP: 404 before any build, the image to
 # an older board, 204 to a current one, 403 without the token.
-import hashlib, json, threading, urllib.error, urllib.request
+import base64, hashlib, json, threading, urllib.error, urllib.request
 with tempfile.TemporaryDirectory() as d:
     os.environ.update(AIRWATCH_DATA=d, AIRWATCH_TOKEN="t0ken")
     import receiver
@@ -276,6 +276,35 @@ with tempfile.TemporaryDirectory() as d:
     del os.environ["AIRWATCH_DB"]
     r = rebuilt.mark(rebuilt.marks()[0]["id"])
     assert r["saw_effective"] == "POLICE" and any(n["text"] == "it was  there" for n in r["notes"])
+
+    # a request body of negative or huge length is refused (-1 used to read until the client hung up)
+    import http.client
+    for length, want in (("-1", 400), ("999999", 413)):
+        hc = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+        hc.putrequest("POST", "/api/note")
+        hc.putheader("X-AirWatch", "1"); hc.putheader("Content-Length", length); hc.endheaders()
+        assert hc.getresponse().status == want, length
+        hc.close()
+    # the review page's password (AIRWATCH_UI_PASSWORD): asked for, and accepted
+    receiver.UI_PASSWORD = "pw"
+    try:
+        assert get("/api/summary")[0] == 401
+        req = urllib.request.Request(base + "/api/summary",
+                                     headers={"Authorization": "Basic " + base64.b64encode(b"any:pw").decode()})
+        with urllib.request.urlopen(req) as rr:
+            assert rr.status == 200
+    finally:
+        receiver.UI_PASSWORD = ""
+    # quieting a router heard where you marked police needs the page's second confirmation (force)
+    f0 = {"mac": "00:30:44:AA:BB:CC", "lat": 40.64222, "lon": -75.49419, "at_police": True, "near_police_m": None}
+    receiver.STORE.fixed = lambda *a, **k: [f0]          # a stationary router heard where you marked police
+    try:
+        add = {"add": {"mac": f0["mac"], "lat": f0["lat"], "lon": f0["lon"]}}
+        assert post(add)[0] == 409 and post({**add, "force": True})[0] == 200
+        post({"remove": f0["mac"]})
+    finally:
+        del receiver.STORE.fixed
+    print("quiet near police: needs the second confirmation (force)")
     srv.shutdown()
 # Automatic quiet: a generic router at one spot on 3 drives over 2+ days
 # qualifies; an Axon at the same spot, and a router at a place marked
@@ -508,4 +537,47 @@ _spec = _ilu.spec_from_file_location("airwatch_mcp", os.path.join(_root, "mcp", 
 _mcp = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_mcp)
 assert set(_mcp.POLICE_HINTS) == set(_st.POLICE_HINTS), set(_st.POLICE_HINTS) ^ set(_mcp.POLICE_HINTS)
 print("MCP police hints match the store's")
+
+# The review page's police-maker hints are the store's too, and the sibling
+# rule (board, store, page) treats a byte rollover as neighbours.
+import re
+_page = open(os.path.join(_root, "server", "static", "index.html"), encoding="utf-8").read()
+_m = re.search(r"const POLICE_HINT=/(.*?)/i;", _page)
+assert _m and set(_m.group(1).split("|")) == set(_st.POLICE_HINTS), "index.html POLICE_HINT differs from store.py"
+assert _st.mac_siblings("00:30:44:01:01:FE", "00:30:44:01:02:01")          # 3 apart across a byte
+assert _st.mac_siblings("02:30:44:01:02:01", "00:30:44:01:01:FE")          # derived BSSID, same
+assert not _st.mac_siblings("00:30:44:01:01:FE", "00:30:44:01:01:FE")      # the same address is not a sibling
+assert not _st.mac_siblings("00:30:44:01:01:00", "00:30:44:01:01:20")      # 32 apart
+print("page hints and sibling rule match")
+
+# The vendor lists: a page that is not the list (a maintenance page served with
+# 200) never replaces the working copy.
+import vendors as _vd
+with tempfile.TemporaryDirectory() as d:
+    v = _vd.Vendors(d, log=lambda *a: None)
+    os.makedirs(v.dir)
+    good = "Registry,Assignment,Organization Name\nMA-L,003044,CradlePoint Inc\n"
+    for name in _vd.SOURCES:
+        open(os.path.join(v.dir, name), "w").write(good if name.endswith("csv") else "x")
+        os.utime(os.path.join(v.dir, name), (0, 0))                  # old: due for a refresh
+    class _Page:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b"<html><body>Please wait while we check your browser</body></html>"
+    _real = _vd.urllib.request.urlopen
+    _vd.urllib.request.urlopen = lambda *a, **k: _Page()
+    try:
+        v.refresh()
+    finally:
+        _vd.urllib.request.urlopen = _real
+    assert open(os.path.join(v.dir, "oui.csv")).read() == good          # kept
+    assert v.for_mac("00:30:44:12:34:56")
+print("vendor lists: a non-list download is refused")
+
+# One toolchain: the builder image and the GitHub check install the same versions.
+_df = open(os.path.join(_root, "server", "builder", "Dockerfile"), encoding="utf-8").read()
+_ci = open(os.path.join(_root, ".github", "workflows", "firmware-check.yml"), encoding="utf-8").read()
+_ver = lambda t: (set(re.findall(r"esp32:esp32@([\d.]+)", t)), set(re.findall(r'"([A-Za-z][\w -]+@[\d.]+)"', t)))
+assert _ver(_df) == _ver(_ci), (_ver(_df), _ver(_ci))
+print("builder and CI use the same core and library versions")
 

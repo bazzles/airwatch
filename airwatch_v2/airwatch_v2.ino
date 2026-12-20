@@ -7934,6 +7934,7 @@ static void resetReportBegin() {
     esp_core_dump_summary_t* sum = static_cast<esp_core_dump_summary_t*>(malloc(sizeof(esp_core_dump_summary_t)));
     if (sum && esp_core_dump_get_summary(sum) == ESP_OK) {
       n = std::min(n, sizeof(lastResetText) - 1);    // snprintf returns the untruncated length
+#if defined(__XTENSA__)                     // ESP32-S3: cause code and a backtrace
       n += snprintf(lastResetText + n, sizeof(lastResetText) - n, " | task=%s pc=0x%08lx cause=%lu bt=",
                     sum->exc_task, static_cast<unsigned long>(sum->exc_pc),
                     static_cast<unsigned long>(sum->ex_info.exc_cause));
@@ -7942,6 +7943,11 @@ static void resetReportBegin() {
         n += snprintf(lastResetText + n, sizeof(lastResetText) - n, "%s%08lx", i ? "," : "",
                       static_cast<unsigned long>(sum->exc_bt_info.bt[i]));
       }
+#else                                       // RISC-V (C3): cause and return address, no backtrace
+      n += snprintf(lastResetText + n, sizeof(lastResetText) - n, " | task=%s pc=0x%08lx cause=%lu ra=0x%08lx",
+                    sum->exc_task, static_cast<unsigned long>(sum->exc_pc),
+                    static_cast<unsigned long>(sum->ex_info.mcause), static_cast<unsigned long>(sum->ex_info.ra));
+#endif
       esp_core_dump_image_erase();          // report each crash once
     }
     free(sum);

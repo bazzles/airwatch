@@ -99,10 +99,18 @@ const get=async u=>{const r=await fetch(u);if(!r.ok)throw new Error(u+": "+r.sta
 const post=async(u,body)=>{const r=await fetch(u,{method:"POST",headers:{"Content-Type":"application/json","X-AirWatch":"1"},body:JSON.stringify(body)});
  if(!r.ok)throw new Error(await r.text());return r.json()};
 // Same rule as the board's macsAreSiblings(): another radio of the same router.
-const sib=(a,b)=>{const x=a.split(":").map(h=>parseInt(h,16)),y=b.split(":").map(h=>parseInt(h,16)),d=x[5]-y[5];
- if(x.slice(0,5).join()===y.slice(0,5).join())return d!==0&&d>=-7&&d<=7;
- if(x.slice(1,5).join()!==y.slice(1,5).join())return false;
+const sib=(a,b)=>{const x=a.split(":").map(h=>parseInt(h,16)),y=b.split(":").map(h=>parseInt(h,16)),
+ d=((x[3]<<16)|(x[4]<<8)|x[5])-((y[3]<<16)|(y[4]<<8)|y[5]);   // last three bytes as one number: ..:01:FE and ..:02:01 are 3 apart
+ if(x.slice(0,3).join()===y.slice(0,3).join())return d!==0&&d>=-7&&d<=7;
+ if(x.slice(1,3).join()!==y.slice(1,3).join())return false;
  return x[0]!==y[0]&&((x[0]|y[0])&2)!==0&&d>=-7&&d<=7};
+// Copy: the clipboard API only works over https (or localhost); this page is plain http on the LAN.
+const copyText=t=>{if(navigator.clipboard&&window.isSecureContext)return navigator.clipboard.writeText(t);
+ return new Promise((ok,no)=>{const a=document.createElement("textarea");a.value=t;a.style.position="fixed";a.style.opacity="0";
+  document.body.appendChild(a);a.select();let done=false;try{done=document.execCommand("copy")}catch(e){}a.remove();done?ok():no()})};
+// Maps need Leaflet from unpkg.com: without internet the rest of the page still works.
+const mapsOk=id=>{if(typeof L!=="undefined")return true;const el=document.getElementById(id);
+ if(el)el.outerHTML='<p class="msg">Map not available: Leaflet (unpkg.com) did not load. Everything else works.</p>';return false};
 const distM=(a,b,c,d)=>{const dy=(a-c)*111320,dx=(b-d)*111320*Math.cos(a*Math.PI/180);return Math.sqrt(dx*dx+dy*dy)};
 const TZ="America/New_York";   // every time on this page is US Eastern (EST/EDT), whatever the device is set to
 const when=t=>t?new Date(t).toLocaleString("en-US",{timeZone:TZ,month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"no GPS time";
@@ -211,7 +219,7 @@ function driveSummary(alerts){
   const row=(t,c,x)=>x?`<div><span style="color:${c}">${t}</span>: ${x}</div>`:"";
   const out=row("Police equipment identified","var(--high)",fam(strong))+row("Possible / names / indirect","var(--low)",fam(maybe))
    +(sites.length?`<div><span style="color:var(--echo)">Agency networks / sites</span>: ${[...new Set(sites.map(a=>a.ssid||a.label))].map(esc).join(", ")}</div>`:"");
-  return out?`<div class="msg" style="margin-top:6px">${out}<div>No alert is not proof no officer was near: the board only hears 2.4 GHz Wi-Fi and Bluetooth.</div></div>`:""}
+  return out?`<div class="msg" style="margin-top:6px">${out}<div>No alert is not proof no officer was near: the board hears 2.4 GHz Wi-Fi and Bluetooth (and 5 GHz with the three-board build), and a radio can be off or quiet.</div></div>`:""}
 function journalRow(a,i){return `<tr class="click" data-i="${i}"><td data-v="${esc(a.time||"")}">${when(a.time)}<div class="msg">drive ${a.drive}</div></td><td data-v="${esc(a.end||"")}">${clock(a.end)}</td>
   <td>${tier(a.tier)} ${esc(a.label||"")} ${a.ssid?`"${esc(a.ssid)}"`:""}${asked(a)}
   <div class="mac">${esc(a.src)} ${esc(a.mac)} · ${vend(a.vendor)}${a.ongoing?" · cut short":""}${a.ended?" · ended: "+esc(a.ended):""}</div>${summaryLine(a)}${a.cluster?'<span class="tag" style="background:var(--low)" title="Heard together with other police-type gear">cluster</span>':""}</td>
@@ -329,12 +337,13 @@ async board(){
    <div class="card"><b>Capture health</b>${help(`Per drive, from power-on. <b>Target</b> drops are frames from matching devices
    that were lost (they can delay or miss an alert); <b>background</b> drops only thin out marks and samples; "phone adverts held back" = phone / earbud / tag adverts that waited while the queue was busy (everything else went first). <b>Cut off</b> = frames too long to
    read whole (anything past the limit can't match). <b>Fullest queue</b> = how close the board's busiest buffer came to overflowing
-   (<span class="t-HIGH">red</span> = it was full). <b>Pushed out</b> = tracked devices dropped because too many were in range. <b>Bluetooth</b> = whether it was scanning at all
+   (<span class="t-HIGH">red</span> = it was full). <b>Pushed out</b> = tracked devices dropped because too many were in range. <b>Table full</b> = heard devices pushed out of the board's recent table while still recent (a crowd bigger than the table: tell Claude). <b>Bluetooth</b> = whether it was scanning at all
    (<span class="t-HIGH">OFF</span> = it failed to start: tell Claude), "+coded" when long range is switched on; then how many BLE 5 extended and long-range adverts it heard.
    If red shows up regularly, tell Claude: buffer sizes can be raised.`)}
-   ${dr.length?`<div class="scroll"><table><thead><tr><th>Drive</th><th>Target Wi-Fi</th><th>Target Bluetooth</th><th>Background</th><th>Cut off</th><th>Fullest queue</th><th>Pushed out</th><th>Bluetooth</th><th>BLE 5 ext / long range</th></tr></thead><tbody>
+   ${dr.length?`<div class="scroll"><table><thead><tr><th>Drive</th><th>Target Wi-Fi</th><th>Target Bluetooth</th><th>Background</th><th>Cut off</th><th>Fullest queue</th><th>Pushed out</th><th title="Devices pushed out of the recent table while still recent (three-board firmware on): the table is too small for the crowd">Table full</th><th>Bluetooth</th><th>BLE 5 ext / long range</th></tr></thead><tbody>
    ${dr.map(d=>`<tr><td>${d.drive}</td><td class="${d.drops?"t-HIGH":""}">${d.drops}</td><td class="${d.ble_drops?"t-HIGH":""}">${d.ble_drops}</td><td>${d.obs_dropped}${d.phone_shed?` <span class="msg">(+${d.phone_shed} phone adverts held back)</span>`:""}</td>
     <td>${d.ie_over||""}</td><td class="${d.queue_full?"t-HIGH":""}">${esc(d.queue_peak||"")}</td><td class="${d.evicted?"t-LOW":""}">${d.evicted||""}</td>
+    <td class="${d.recent_evicted?"t-LOW":""}">${d.recent_evicted||""}</td>
     <td class="${d.ble==="off"?"t-HIGH":""}">${d.ble==="off"?"OFF":esc(d.ble||"")}</td><td>${d.ble?`${d.ble_ext} / ${d.ble_coded}`:""}</td></tr>`).join("")}</tbody></table></div>`
    :'<p class="msg">Nothing recorded yet. (From this firmware version on, every mark and sample carries these numbers.)</p>'}</div>
    <div class="card"><b>Wi-Fi channels heard</b>${help(`Networks by the channel they say they're on, and how many were only caught while the board
@@ -348,6 +357,7 @@ async board(){
 async allmap(){
   const d=await get("api/map");
   if(window._map){window._map.remove();window._map=null}   // refresh: start a fresh map
+  if(!mapsOk("map"))return;
   const map=window._map=L.map("map");
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"&copy; OpenStreetMap contributors"}).addTo(map);
   const pts=[];
@@ -428,7 +438,7 @@ async finder(){
     <td><code>${esc(c.suggest)}</code> <button class="b" data-copy="${esc(c.suggest)}">copy</button></td></tr>`).join("")
     ||'<tr><td colspan="9" class="msg">Nothing yet: needs marks where you saw police.</td></tr>'};
   ["fq","ft","fn","fm"].forEach(id=>$("#"+id).oninput=draw);draw();
-  $("#fb").onclick=e=>{const b=e.target.closest("[data-copy]");if(!b)return;navigator.clipboard?.writeText(b.dataset.copy).then(()=>{b.textContent="copied";setTimeout(()=>b.textContent="copy",1200)})};
+  $("#fb").onclick=e=>{const b=e.target.closest("[data-copy]");if(!b)return;copyText(b.dataset.copy).then(()=>{b.textContent="copied";setTimeout(()=>b.textContent="copy",1200)},()=>{b.textContent="select & copy by hand"})};
 },
 async journal(){
   const j=await get("api/journal");
@@ -438,8 +448,13 @@ async journal(){
    <td>${f.alerts}</td><td>${f.drives}</td><td>${f.best??""}</td><td>${when(f.last)}</td></tr>`).join("")||'<tr><td colspan="6" class="msg">Nothing yet.</td></tr>'}</tbody></table></div></div>
    <input type="search" class="tabq" id="jq"><p class="msg">Every alert, newest first. Click a column to sort, or a row to see its signal over time.</p><div class="scroll"><table><thead><tr>${JHEAD}</tr></thead><tbody id="jt"></tbody></table></div>`;
   const idx=j.alerts.map((a,i)=>[a,i,JSON.stringify(a).toLowerCase()]);   // index + search text, once
-  const draw=()=>{const q=$("#jq").value.toLowerCase();$("#jt").innerHTML=idx.filter(([a,i,t])=>!q||t.includes(q)).map(([a,i])=>journalRow(a,i)).join("")};
-  toggleAlert($("#jt"),j.alerts);$("#jq").oninput=draw;draw();
+  // 200 rows at a time (thousands of rows with sparklines stall a phone), search after a pause in typing
+  let shown=200,timer=null;
+  const draw=()=>{const q=$("#jq").value.toLowerCase(),hits=idx.filter(([a,i,t])=>!q||t.includes(q));
+   $("#jt").innerHTML=hits.slice(0,shown).map(([a,i])=>journalRow(a,i)).join("")+(hits.length>shown
+    ?`<tr><td colspan="9"><button class="tb" id="jmore">Show ${Math.min(200,hits.length-shown)} more (${hits.length-shown} left)</button></td></tr>`:"");
+   const m=$("#jmore");if(m)m.onclick=e=>{e.stopPropagation();shown+=200;draw()}};
+  toggleAlert($("#jt"),j.alerts);$("#jq").oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>{shown=200;draw()},150)};draw();
 },
 async repeat(){
   const r=await get("api/repeat");
@@ -586,7 +601,9 @@ async function driveView(arg){
   el.querySelector("tbody").onclick=e=>{const tr=e.target.closest("tr[data-d]");if(tr)show("drives",tr.dataset.d)};
   if(newest)store.set("aw_seen_drive",String(Math.max(seen,newest)));delete loaded.home;applySearch();
   }catch(e){el.innerHTML=`<p class="msg">${esc(e.message)}</p>`}}
+let driveSeq=0;   // the drive page opened last: a slower, older one's map must not land on it
 async function driveDetail(n,ds,j,ms,dr){
+  const seq=++driveSeq;
   const el=$("#drives"),d=ds.find(x=>x.drive===n);
   const alerts=j.alerts.filter(a=>a.drive===n).slice().sort((a,b)=>(a.time||"").localeCompare(b.time||"")),marks=ms.filter(m=>m.drive===n);
   const health=dr.find(x=>x.drive===n),i0=ds.findIndex(x=>x.drive===n),prev=ds[i0+1],next=ds[i0-1];
@@ -601,7 +618,7 @@ async function driveDetail(n,ds,j,ms,dr){
     ${health?` · board: ${health.drops||health.ble_drops?`<span class="t-HIGH">${health.drops+health.ble_drops} target frames lost</span>`:"no frames lost"}${health.ble==="off"?' · <span class="t-HIGH">Bluetooth OFF</span>':""}`:""}</div>${driveSummary(alerts)}</div>
    <div class="card" style="padding:8px"><div class="legend msg" style="margin:0 0 6px">${legend()}<span><i class="dot" style="background:#5aa9ff"></i>route (from background samples, marks and alerts)</span></div><div id="dmap"></div></div>
    <div class="card"><b>What happened, in order</b><p class="msg">Alerts (tap one for its signal over time) and your marks (tap one for everything heard, or to fix it).</p>
-   <div class="scroll"><table><thead><tr>${JHEAD}</tr></thead><tbody id="dt">
+   <div class="scroll"><table><thead><tr>${JHEAD.replace(/ class="s"/g,"")}</tr></thead><tbody id="dt">
    ${items.map(x=>x.a?journalRow(x.a,x.i):markLine(x.m)).join("")||'<tr><td colspan="9" class="msg">Nothing alerted and no marks.</td></tr>'}
    </tbody></table></div></div>`;
   const tb=$("#dt");tb.onclick=e=>{const tr=e.target.closest("tr.click[data-i]");if(!tr||e.target.tagName==="A")return;const nx=tr.nextElementSibling;
@@ -610,7 +627,9 @@ async function driveDetail(n,ds,j,ms,dr){
   toggleMark(tb,9);
   // the map: route, alerts, marks
   const tr=await get("api/track?drive="+n);
+  if(seq!==driveSeq||!document.getElementById("dmap"))return;   // another drive was opened meanwhile
   if(window._dmap){window._dmap.remove();window._dmap=null}
+  if(!mapsOk("dmap"))return applySearch();
   const map=window._dmap=L.map("dmap");
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"&copy; OpenStreetMap contributors"}).addTo(map);
   const pts=tr.map(p=>[p.lat,p.lon]);
@@ -631,6 +650,11 @@ function boardProblems(fw,dr,rs,hl){
   if(bd&&bd.bad)out.push({bad:1,html:`The board went back to its previous firmware (build ${esc(bd.bad)} crashed after installing).`});
   if(b&&b.error)out.push({bad:1,html:`Builder error: ${esc(b.error)}`});
   if(cur&&bd&&bd.have!==cur.build)out.push({html:`Board runs ${esc(bd.have||"?")}; newest is ${esc(cur.build)} (installs on its next arrival home).`});
+  // the three-board build's helpers: their builds, a build they would not keep, one waiting to go over
+  for(const [k,name] of [["bt","Bluetooth board"],["c5","5 GHz board"]]){const c=fw[k],h=fw["board_"+k],r=fw["builder_"+k];
+   if(r&&r.error)out.push({bad:1,html:`${name}: its build failed: ${esc(r.error)}`});
+   if(h&&h.bad)out.push({bad:1,html:`${name}: build ${esc(h.bad)} did not take (crashed or lost the main board) and is skipped.`});
+   if(c&&h&&h.have&&h.have!==c.build)out.push({html:`${name} runs ${esc(h.have)}; newest is ${esc(c.build)} (the main board passes it on at the next arrival).`})}
   const crash=rs.filter(r=>recent(r.uploaded)&&/CRASH|FROZE/.test(r.line)),dip=rs.filter(r=>recent(r.uploaded)&&/POWER/.test(r.line));
   if(crash.length)out.push({bad:1,html:`${crash.length} crash${crash.length>1?"es":""} in the last week.`});
   if(dip.length)out.push({html:`${dip.length} power dip${dip.length>1?"s":""} in the last week (the car's USB supply sagged).`});
@@ -669,7 +693,8 @@ function msDevices(hd){
 const NEAR_S=15;
 const worth=l=>l.alerted||/Windows (laptop|tablet)/.test(l.vendor||"")||POLICE_HINT.test(l.vendor||"")||
   !(l.home||l.consumer||l.sibling_of||(l.spot&&!l.spot.moves)||(l.ago_ms!=null&&l.ago_ms>NEAR_S*1000));
-const POLICE_HINT=/AXON|TASER|WATCHGUARD|DIGITAL ALLY|MOTOROLA SOLUTIONS|GETAC|PANASONIC|CRADLEPOINT|SIERRA WIRELESS|PEPLINK|PEPWAVE|HAVIS|KUSTOM|ZEBRA/i;
+// the same list as store.py POLICE_HINTS (test_smoke.py checks they match)
+const POLICE_HINT=/AXON|TASER|WATCHGUARD|DIGITAL ALLY|MOTOROLA SOLUTIONS|GETAC|PANASONIC|CRADLEPOINT|SIERRA WIRELESS|PEPLINK|PEPWAVE|HAVIS|GAMBER|L-3|HARRIS|KUSTOM|APPLIED CONCEPTS|DECATUR|SAFETY VISION|UTILITY, INC|ICOP|VIEVU|COBAN|ZEBRA|SKYDIO/i;
 const pnCell=pn=>pn?`<td data-v="${pn[0]*100-pn[1]}"${pn[0]>=2&&!pn[1]?' class="hint"':""}>${pn[0]} / ${pn[1]}</td>`:"<td></td>";
 const spotTag=s=>!s?"":s.moves?`<div class="msg" title="Heard on drive ${s.drive}, ${dist(s.m)} from here: it moves">moves: ${dist(s.m)} away on drive ${s.drive}</div>`
   :`<div class="msg" title="Heard within 1,000 ft of here on ${s.drives} other drive(s): a house or a parked car">same spot: drive ${s.drive} (${dist(s.m)})${s.drives>1?` +${s.drives-1}`:""}</div>`;

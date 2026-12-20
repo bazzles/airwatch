@@ -170,10 +170,11 @@ def mac_siblings(a, b):
         return False
     if len(x) != 6 or len(y) != 6:
         return False
-    d = x[5] - y[5]
-    if x[:5] == y[:5]:
+    # the last three bytes as one number, so ..:01:FE and ..:02:01 are 3 apart
+    d = ((x[3] << 16) | (x[4] << 8) | x[5]) - ((y[3] << 16) | (y[4] << 8) | y[5])
+    if x[:3] == y[:3]:
         return d != 0 and -7 <= d <= 7
-    if x[1:5] != y[1:5]:
+    if x[1:3] != y[1:3]:
         return False
     return x[0] != y[0] and bool((x[0] | y[0]) & 2) and -7 <= d <= 7
 
@@ -714,13 +715,15 @@ class Store:
             for r in c.execute("SELECT drive, header FROM marks"):
                 d = logparse.kv(r["header"] or "")
                 e = per.setdefault(r["drive"], {"drive": r["drive"], "drops": 0, "ble_drops": 0, "obs_dropped": 0,
-                                                "phone_shed": 0, "ie_over": 0, "evicted": 0, "queues": {}, "health": False,
+                                                "phone_shed": 0, "ie_over": 0, "evicted": 0, "recent_evicted": 0,
+                                                "queues": {}, "health": False,
                                                 "ble": None, "ble_ext": 0, "ble_coded": 0})
                 if d.get("ble"):                 # newer firmware: was Bluetooth running at all?
                     e["health"] = True
                     if e["ble"] != "off":        # any mark with it off flags the drive
                         e["ble"] = d["ble"]
-                for k in ("drops", "ble_drops", "obs_dropped", "phone_shed", "ie_over", "evicted", "ble_ext", "ble_coded"):
+                for k in ("drops", "ble_drops", "obs_dropped", "phone_shed", "ie_over", "evicted", "recent_evicted",
+                          "ble_ext", "ble_coded"):
                     try:
                         e[k] = max(e[k], int(d.get(k, 0)))
                     except ValueError:

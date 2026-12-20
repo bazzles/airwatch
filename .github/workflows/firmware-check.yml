@@ -9,6 +9,7 @@ on:
       - "airwatch_v2/**"
       - "airwatch_bt/**"
       - "airwatch_c5/**"
+      - "tools/**"
       - ".github/workflows/firmware-check.yml"
   pull_request:
     paths:
@@ -63,6 +64,11 @@ jobs:
           #define ROAD_AP_PASSWORD   "example-password"
           #define UPLOAD_URL         "http://192.168.1.50:8077/upload"
           #define UPLOAD_TOKEN       "example-token"
+          #define HOME_STATIC_IP     "192.168.1.60"
+          #define HOME_LAT           37.12345f
+          #define HOME_LON           -77.12345f
+          #define QUIET_ROUTERS      "00:30:44:12:34:56@37.12345,-77.12345"
+          #define OLED_TALL          1
           H
 
       - name: Compile (with BLE 5, as the builder does)
@@ -75,6 +81,19 @@ jobs:
       - name: Compile without BLE 5 (Arduino IDE default)
         if: matrix.config == 'no-secrets'
         run: arduino-cli compile --fqbn "$FQBN" --warnings default airwatch_v2
+
+      - name: Compile check for the XIAO ESP32-C3 (code only - the firmware no longer fits its 4 MB flash)
+        if: matrix.config == 'no-secrets'
+        run: |
+          mkdir -p /tmp/c3 && cp -r airwatch_v2 /tmp/c3/ && rm /tmp/c3/airwatch_v2/partitions.csv
+          arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C3 --warnings default \
+            --build-property upload.maximum_size=3145728 /tmp/c3/airwatch_v2
+
+      - name: Link test (CRC and frame reader, with AddressSanitizer)
+        if: matrix.config == 'no-secrets'
+        run: |
+          g++ -std=c++17 -O1 -fsanitize=address,undefined -o /tmp/link_test tools/link_test.cpp
+          /tmp/link_test
 
       - name: Server tests (firmware labels and the shared link files must match the server)
         if: matrix.config == 'no-secrets'

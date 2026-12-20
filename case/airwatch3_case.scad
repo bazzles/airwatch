@@ -32,7 +32,7 @@ part = "assembly";
 // ---------------- general ----------------
 wall      = 2.0;    // side / top / bottom walls
 front     = 2.0;    // driver-facing front wall
-lid_t     = 3.0;    // back lid thickness
+lid_t     = 4.0;    // back lid thickness: 1.9 mm of solid plastic under each M3 head (3.0 left 0.9)
 fit       = 0.25;   // lid lip & buzzer clearance
 corner_r  = 3.0;    // outer edge rounding
 layer_h   = 0.16;   // slicer layer height (clean counterbore bridges)
@@ -66,7 +66,7 @@ xiao_pcb_t = 1.0;
 xiao_cols  = [6, 15, 24];   // centre columns: Bluetooth S3, main S3, 5 GHz C5 (perfboard layout)
 usb_open_w = 15.0;          // the ports sit ~5.7 mm in from the lid's face, so a plug's
 usb_open_h = 10.0;          // moulding has to go in: room for most straight cables
-usb_chamfer = 1.5;          // 45-degree lead-in on the outside
+usb_chamfer = 2.5;          // 45-degree lead-in on the outside (the straight part stays 3 mm, as with a 3 mm lid)
 usb_labels = ["BT", "POWER", "5G"];   // debossed over the openings, outside of the lid
 label_size = 3.6;
 label_deep = 0.6;
@@ -96,7 +96,7 @@ o96_skin     = 0.8;         // solid front wall left in front of each blind hole
 o96_glass_t  = 1.5;
 o96_pcb_t    = 1.3;
 o96_stand    = o96_glass_t + 0.3;   // standoffs: the glass stays 0.3 mm off the wall
-o96_stand_d  = 3.4;         // posts on the module's corner pads, clear of the glass
+o96_stand_d  = 3.8;         // posts on the module's corner pads, clear of the glass (1.1 mm around the pilot)
 o96_aa_c     = 11.65;       // centre of the lit area from the pin-header edge: the listing's
                             // drawing puts it at 12.6, its photo at 10.7; the window covers both
 o96_win_w    = 24.0;        // lit area 21.74 x 10.86 (listing), plus a margin
@@ -113,11 +113,11 @@ H = oled_096 ? ceil(under_clr + pcb_t + o96_gap + o96_h + 1.5) : under_clr + 28;
 
 // ---------------- built-in exposed GPS ceramic antenna pocket (v4.3, moved to the back) ----------------
 // 20 x 6 x 6.1 mm ceramic antenna; coax exits front-left (+X) notch into bottom pass-through
-gant_in_w    = 6.15;
+gant_in_w    = 6.4;          // 0.2 mm each side of the 6.0 mm antenna, ...
 gant_in_l    = 20.5;
 gant_h       = 6.1;
 gant_proud   = 0.5;
-gant_grip    = 6.0;
+gant_grip    = 5.8;          // ... and crush ribs 0.3 mm high that grip it (0.075 mm did not print)
 gant_shelf_t = 1.4;
 gant_wall    = 1.4;
 gant_pass_w  = 4.5;
@@ -153,6 +153,14 @@ btn_seat_d = 0.6;
 sma_hole   = 6.7;           // RP-SMA bulkhead, 1/4"-36 thread
 sma_below  = 12.0;          // how far a bulkhead (nut + body + pigtail) hangs below the roof
 
+// Vents (side walls): clear of the bosses at the back corners and the board's lips
+vents      = true;
+vent_len   = 9.0;
+vent_y_low  = [10, 24, 38];      // through the wall and the board's ledge, below the board
+vent_y_high = [14, 28, 42];
+vent_z_low  = 4.0;
+o96_relief  = 0.8;               // front-wall relief behind the screen's pins (wall stays 1.2 there)
+
 // Lid: 4x M3 screws into heat-set inserts (Ruthex RX-M3x5.7)
 insert_d     = 4.0;
 insert_hole  = 7.5;
@@ -160,7 +168,7 @@ boss         = 7.5;          // all four the same; the bottom two clear the boar
 boss_len     = 9.0;
 screw_clear  = 3.4;
 screw_head   = 6.0;
-screw_head_h = 1.8;
+screw_head_h = 1.8;          // M3 x 8 socket-head screws (thread under the head: 2.2 + 7.5; M3 x 10 bottoms out)
 lip_w        = 1.2;
 
 $fn = 48;
@@ -271,6 +279,14 @@ module gps_nub(x_wall, dir, y_mid) {
 }
 
 // Perfboard ledge (under) and lip (over) along one side wall, front to just short of the lid
+// one vent: 2.5 mm wide (across the print), vent_len long, its top end pointed
+module vent_slot(x0, y0, zc) {
+  hull() {
+    translate([x0, y0, zc - 1.25]) cube([wall + 2 + 1, vent_len, 2.5]);
+    translate([x0, y0 + vent_len + 1.25, zc - 0.01]) cube([wall + 2 + 1, 0.01, 0.02]);
+  }
+}
+
 module board_rails(left) {
   len = board_y1 + pcb_clr;
   x_ledge = left ? 0 : W - ledge_w;
@@ -343,6 +359,21 @@ module shell() {
         cube([gant_pass_w, gant_pass_l, gant_shelf_t + 2]);
       translate([notch_x0, gant_y0 - total_drop - 0.1, H - total_drop - 1])
         cube([gant_notch_w, total_drop + 0.2, total_drop + 1]);
+
+      // Vents: low on both sides into the space under the board, high near the
+      // back, so warm air can rise through. Long along the print's vertical,
+      // pointed at the top end: no overhangs.
+      if (vents) for (side = [0, 1]) {
+        xw = side ? W - 1 : -wall - 1;
+        for (y = vent_y_low)  vent_slot(xw, y, vent_z_low);
+        for (y = vent_y_high) vent_slot(xw, y, H - 6.0);
+      }
+
+      // 0.96" screen: room in the front wall for its header pins' tips and solder,
+      // which stick out on the glass side (the pins are at the bottom edge)
+      if (oled_096)
+        translate([o96_cx - 6.5, -o96_relief, o96_z0 + o96_hdr_edge - 2.0])
+          cube([13.0, o96_relief + 0.01, 4.0]);
 
       // OLED window (45-deg exterior chamfer)
       ow = oled_096 ? o96_win_w : oled_win_w;

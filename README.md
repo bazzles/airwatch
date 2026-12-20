@@ -114,7 +114,7 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
 
 | Part | Notes |
 |---|---|
-| Seeed XIAO ESP32-S3 | Built and tested with PSRAM enabled (`PSRAM=opi`). The XIAO ESP32-C3 also builds, but it is no longer the main target. |
+| Seeed XIAO ESP32-S3 | Built and tested with PSRAM enabled (`PSRAM=opi`). The XIAO ESP32-C3 no longer fits: the firmware (1.4 MB) outgrew its 4 MB flash with two update slots and the log. The code still compiles for it (checked on GitHub), nothing more. |
 | 2.4 GHz antenna, SMA | Through a U.FL → SMA bulkhead pigtail to the XIAO's antenna socket. |
 | GPS ceramic antenna, 20 × 6 mm | Optional, comes with the ATGM336H. It sits in the case roof. |
 | SSD1306 0.91" OLED, 128×32, I²C | |
@@ -584,7 +584,7 @@ openscad -o lid.stl -D 'part="lid"' case/airwatch_case.scad
 [docs/perfboard.md](docs/perfboard.md): one 7 × 9 cm perfboard, used whole, with the
 Bluetooth S3, the main S3 and the 5 GHz C5. Same printing as v4.3 (PA6-CF, 0.16 mm, no
 supports; shell front-face down, lid outside down). Outside it measures about
-95 × 77 × 44 mm with the 0.96" screen (40 mm tall with the 0.91": `oled_096 = false`). Ready-made STLs: `case/airwatch3_shell.stl`, `case/airwatch3_lid.stl`.
+95 × 78 × 44 mm with the 0.96" screen (40 mm tall with the 0.91": `oled_096 = false`). Ready-made STLs: `case/airwatch3_shell.stl`, `case/airwatch3_lid.stl`.
 
 - **Perfboard:** slides in from the back like a drawer, on ledges along both side walls
   (8 mm underneath for the wiring and the two bottom lid-screw bosses), held down by side lips. The lid closes behind it, with one M3 screw in each corner.
@@ -593,7 +593,8 @@ supports; shell front-face down, lid outside down). Outside it measures about
   POWER (the main board) only; the other two are for flashing, with the car cable unplugged.
 - **Front (driver side):** a 0.96" 128 × 64 SSD1306 screen held by 4 × M2 × 4 mm
   self-tapping screws from behind, into posts on the inside of the front wall (blind
-  holes, so nothing shows on the front). It goes in upside down, pins at the bottom, so
+  holes, so nothing shows on the front; M2 × 4 at most: longer ones dimple the front). A
+  shallow recess behind its pins leaves room for their tips. It goes in upside down, pins at the bottom, so
   its wires run back over the board instead of into the roof; the firmware turns the
   picture round (`OLED_TALL`, below). LED ring on the left, buzzer ring on the right.
 - **Roof:** the v4.3 GPS ceramic antenna pocket, at the back (between the middle antenna
@@ -603,7 +604,12 @@ supports; shell front-face down, lid outside down). Outside it measures about
   (Bluetooth and main) go on the outer two, the C5 in the middle.
 - **GPS module:** plugs into its own 5-pin female header (G1) on the perfboard, upside
   down with its shield up, under the middle antenna, so it slides in with the board.
-- **Lid:** 4 × M3 into heat-set inserts, one in each corner (the bottom two bosses sit under the board).
+- **Lid:** 4 mm thick, 4 × M3 × 8 socket-head screws into heat-set inserts (Ruthex M3 × 5.7), one in
+  each corner (the bottom two bosses sit under the board). M3 × 10 is too long: it bottoms out.
+- **Vents:** three slots low on each side (into the space under the board) and three high near the
+  back, so warm air can rise through. `vents = false` closes them.
+- **GPS antenna pocket:** 0.2 mm of room each side of the 6 mm antenna, with 0.3 mm crush ribs
+  that hold it.
 
 **Firmware for the 0.96" screen:** add `#define OLED_TALL 1` to `secrets.h` (with the
 builder, on the server's copy too). The firmware then draws a 128 × 64 layout and turns
