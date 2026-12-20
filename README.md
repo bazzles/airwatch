@@ -577,6 +577,29 @@ openscad -o lid.stl -D 'part="lid"' case/airwatch_case.scad
 
 `part="assembly"` previews the case with stand-in parts.
 
+### Three-board case (draft)
+
+`case/airwatch3_case.scad` is the case for the three-board build in
+[docs/perfboard.md](docs/perfboard.md): one 7 × 9 cm perfboard, used whole, with the
+Bluetooth S3, the main S3 and the 5 GHz C5. Same printing as v4.3 (PA6-CF, 0.16 mm, no
+supports; shell front-face down, lid outside down). Outside it measures about
+95 × 77 × 36 mm. Ready-made STLs: `case/airwatch3_shell.stl`, `case/airwatch3_lid.stl`.
+
+- **Perfboard:** slides in from the back like a drawer, on ledges along both side walls
+  (4 mm underneath for the wiring), held down by side lips. The lid closes behind it.
+- **USB-C:** the XIAOs' first pins sit in the board's first row, so their ports are at the
+  back edge; the lid has three openings (power on the main board, flashing on the others).
+- **Front (driver side):** the v4.3 screen frame, buzzer ring and LED ring.
+- **Roof:** the v4.3 GPS ceramic antenna pocket (front centre), the button seat near the
+  back, and three RP-SMA bulkhead holes spread across the width. The two 2.4 GHz radios
+  (Bluetooth and main) go on the outer two, the C5 in the middle.
+- **GPS module:** on the perfboard's free front rows on VHB tape.
+- **Lid:** 4 × M3 into heat-set inserts in the back corners.
+
+It's a first draft from published sizes. Before printing, measure your perfboard (hole
+margins: `pcb_margin_x`, `pcb_margin_y`), the female header height (`hdr_h`) and how far your
+RP-SMA bulkheads hang below a 2 mm wall (`sma_below`), and adjust them at the top of the file.
+
 ## Tuning the signatures
 
 The signature tables are near the top of `airwatch_v2.ino`:
@@ -685,6 +708,9 @@ case/
   airwatch_case.scad    3D-printable case (OpenSCAD, v4.3)
   airwatch_shell.stl    ready to print: shell (front face down)
   airwatch_lid.stl      ready to print: lid (outside face down)
+  airwatch3_case.scad   3D-printable case for the three-board perfboard build (draft)
+  airwatch3_shell.stl   ready to print: its shell (front face down)
+  airwatch3_lid.stl     ready to print: its lid (outside face down)
 docs/images/            photos of the finished build
 server/                 log receiver + review page (Docker or plain Python, SQLite index)
 mcp/airwatch_mcp.py     MCP server: lets Claude read the review server over your LAN

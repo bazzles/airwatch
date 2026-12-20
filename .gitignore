@@ -12,6 +12,8 @@ build/
 *.3mf
 !case/airwatch_shell.stl
 !case/airwatch_lid.stl
+!case/airwatch3_shell.stl
+!case/airwatch3_lid.stl
 
 # Editors / OS
 .vscode/

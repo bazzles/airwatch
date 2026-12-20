@@ -1,0 +1,391 @@
+// AirWatch 3-board Case v1.0 - 2-Part All-PA6-CF Print (0.16 mm, Zero Supports)
+// For the three-XIAO perfboard (docs/perfboard.md): one 7 x 9 cm perfboard, used whole,
+// with the Bluetooth S3, the main S3 and the 5 GHz C5 side by side on female headers.
+//
+// - Perfboard: slides in from the back like a drawer on side ledges (4 mm underneath for
+//   the wiring), held down by side lips; the lid closes behind it
+// - USB-C: the XIAOs' first pins are on the board's first row, so their ports sit at the
+//   back edge - three openings in the lid (power on the main board, flashing on the others)
+// - Front (driver side), as v4.3: 0.91" OLED C-frame, 12 mm buzzer ring, WS2812B LED ring
+// - Roof, as v4.3: exposed GPS ceramic antenna pocket (front centre) and the 6x6 button
+//   seat near the back; plus three RP-SMA bulkhead holes spread across the width
+// - GPS module: on the perfboard's free front rows on VHB tape (no pocket needed)
+// - Lid: 4x M3 into heat-set inserts in the back corners (the lower two sit above the
+//   board, so it still slides under them)
+//
+// Measure your board before printing: pcb_margin_x / pcb_margin_y below assume the holes
+// are centred on the board; most 7 x 9 cm boards are close.
+//
+// Print orientations (pre-rotated):
+//   part = "shell" -> front face down, zero supports (PA6-CF)
+//   part = "lid"   -> outside down, zero supports (PA6-CF)
+// Preview:
+//   part = "assembly"
+
+part = "assembly";
+
+// ---------------- general ----------------
+wall      = 2.0;    // side / top / bottom walls
+front     = 2.0;    // driver-facing front wall
+lid_t     = 3.0;    // back lid thickness
+fit       = 0.25;   // lid lip & buzzer clearance
+corner_r  = 3.0;    // outer edge rounding
+layer_h   = 0.16;   // slicer layer height (clean counterbore bridges)
+
+// ---------------- perfboard (7 x 9 cm, 30 x 24 holes, long side left-right) ----------------
+pcb_w        = 90.0;  // left-right
+pcb_l        = 70.0;  // front-back
+pcb_t        = 1.6;
+pcb_clr      = 0.3;   // gap to the walls on each side
+pcb_cols     = 30;
+pcb_rows     = 24;
+pitch        = 2.54;
+pcb_margin_x = (pcb_w - (pcb_cols - 1) * pitch) / 2;  // board edge to first hole centre (8.17)
+pcb_margin_y = (pcb_l - (pcb_rows - 1) * pitch) / 2;  // (5.79)
+under_clr    = 4.0;   // room under the board for the wiring (board sits on ledges this high)
+ledge_w      = 2.5;   // side ledges the board slides on (under its hole-free margin)
+lip_over     = 1.4;   // side lips over the board's edge (keep it from lifting)
+lip_gap      = 0.3;   // above the board's top surface
+
+// XIAO on 2.54 mm female headers (8.5 mm), first pins on row 1 (the back row)
+hdr_h      = 8.5;
+xiao_pcb_t = 1.0;
+xiao_cols  = [6, 15, 24];   // centre columns: Bluetooth S3, main S3, 5 GHz C5 (perfboard layout)
+usb_open_w = 13.5;          // fits most USB-C plug over-mouldings
+usb_open_h = 9.0;
+
+// Inner cavity
+W = pcb_w + 2 * pcb_clr;            // 90.6
+lip_h = 1.5;                        // lid alignment lip depth (into the case)
+D = pcb_l + 2 * pcb_clr + lip_h;    // 72.1 (the board stops just short of the lid lip)
+H = 32;                             // floor to roof (outer = 94.6 x 77.1 x 36 mm)
+
+// ---------------- built-in exposed GPS ceramic antenna pocket (v4.3, unchanged) ----------------
+// 20 x 6 x 6.1 mm ceramic antenna; coax exits front-left (+X) notch into bottom pass-through
+gant_in_w    = 6.15;
+gant_in_l    = 20.5;
+gant_h       = 6.1;
+gant_proud   = 0.5;
+gant_grip    = 6.0;
+gant_shelf_t = 1.4;
+gant_wall    = 1.4;
+gant_pass_w  = 4.5;
+gant_pass_l  = 6.5;
+gant_notch_w = 2.8;
+gant_drop = gant_h - gant_proud - wall;
+gant_nub  = max(0, (gant_in_w - gant_grip) / 2);
+
+// ---------------- front parts (v4.3 parts and cradles) ----------------
+oled_w       = 38.0;
+oled_h_clr   = 12.2;
+oled_frame_t = 1.6;
+oled_frame_d = 3.5;
+oled_win_w   = 25.0;
+oled_win_h   = 7.6;
+oled_cx      = W / 2 + 0.4;
+oled_cz      = 22.0;        // 14.3..29.7 with its frame: clear of the board and its connectors
+
+buz_d      = 12.0;
+buz_clr_d  = buz_d + 2 * fit;
+buz_ring_h = 7.0;
+
+led_d      = 9.5;
+led_clr_d  = 10.4;
+led_ring_h = 3.4;
+led_hole   = 4.8;
+
+// Roof: 6x6 2-pin tact switch & three RP-SMA bulkheads
+btn_body   = 6.2;
+btn_pitch  = 5.0;
+btn_leg_d  = 1.4;
+btn_seat_d = 0.6;
+sma_hole   = 6.7;           // RP-SMA bulkhead, 1/4"-36 thread
+sma_below  = 12.0;          // how far a bulkhead (nut + body + pigtail) hangs below the roof
+
+// Lid: 4x M3 screws into heat-set inserts (Ruthex RX-M3x5.7)
+insert_d     = 4.0;
+insert_hole  = 7.5;
+boss         = 8.5;
+boss_len     = 9.0;
+screw_clear  = 3.4;
+screw_head   = 6.0;
+screw_head_h = 1.8;
+lip_w        = 1.2;
+
+$fn = 48;
+
+// ---------------- layout (inner coords: origin = front-bottom-left) ----------------
+board_x0 = pcb_clr;
+board_y0 = pcb_clr;                          // front edge
+board_y1 = pcb_clr + pcb_l;                  // back edge
+board_z0 = under_clr;
+board_top = board_z0 + pcb_t;
+function col_x(c) = board_x0 + pcb_margin_x + (c - 1) * pitch;
+function row_y(r) = board_y1 - pcb_margin_y - (r - 1) * pitch;   // row 1 = back
+
+usb_z = board_top + hdr_h + xiao_pcb_t + 1.6;                     // USB-C centre height (16.7)
+
+buz_c   = [13.0, oled_cz];
+led_c   = [W - 13.0, oled_cz];
+gant_x0 = (W - gant_in_w) / 2;
+gant_y0 = 8.8;
+btn_c   = [30.0, D - 7.0];
+// Antennas: the two 2.4 GHz radios (Bluetooth S3, main S3) on the outer holes, as far
+// apart as the roof allows; the 5 GHz C5 in the middle. Clear of the XIAOs behind them.
+sma_y   = 38.0;
+smas    = [[12.0, sma_y], [W / 2, sma_y], [W - 12.0, sma_y]];
+lo_boss_z = board_top + lip_gap + 1.3 + boss / 2 + 0.2;           // lower bosses above the board's lips
+screws  = [[boss / 2, H - boss / 2], [W - boss / 2, H - boss / 2],
+           [boss / 2, lo_boss_z],    [W - boss / 2, lo_boss_z]];
+
+// GPS module spot on the perfboard (columns 17-23, rows 19-23)
+gps_x0 = col_x(17) - pitch / 2;
+gps_x1 = col_x(23) + pitch / 2;
+gps_y0 = row_y(23) - pitch / 2;
+gps_y1 = row_y(19) + pitch / 2;
+
+// ---------------- helpers (v4.3) ----------------
+module rounded_box(x0, x1, y0, y1, z0, z1, r) {
+  hull() for (x = [x0 + r, x1 - r], z = [z0 + r, z1 - r])
+    translate([x, y0, z]) rotate([-90, 0, 0]) cylinder(r = r, h = y1 - y0);
+}
+
+module tear_z(d, h) {
+  linear_extrude(h) hull() {
+    circle(d = d);
+    translate([0, d / 2 * 1.414]) circle(d = 0.01);
+  }
+}
+
+module sloped_top_pocket(x0, y0, w, l, depth) {
+  hull() {
+    translate([x0, y0, H + wall - depth]) cube([w, l, 0.01]);
+    translate([x0, y0, H + wall]) cube([w, l + depth, 1]);
+  }
+}
+
+// M3 heat-set boss in a back corner, ramped at 45 deg off its side wall (zero overhang
+// printed front-down)
+module insert_boss(c) {
+  left = c[0] < W / 2;
+  x0 = left ? 0 : W - boss;
+  z0 = max(0, min(H - boss, c[1] - boss / 2));
+  difference() {
+    hull() {
+      translate([x0, D - boss_len, z0]) cube([boss, boss_len, boss]);
+      translate([left ? 0 : W - 0.01, D - boss_len - boss, z0]) cube([0.01, 0.01, boss]);
+    }
+    translate([c[0], D - insert_hole, c[1]])
+      rotate([-90, 0, 0]) cylinder(d = insert_d, h = insert_hole + 1);
+  }
+}
+
+module gps_nub(x_wall, dir, y_mid) {
+  if (gant_nub > 0) {
+    z0 = H - gant_drop;
+    zh = gant_drop + wall - 0.8;
+    bx = dir > 0 ? x_wall - 0.3 : x_wall;
+    tx = dir > 0 ? x_wall + gant_nub - 0.01 : x_wall - gant_nub;
+    hull() {
+      translate([bx, y_mid - 1.0, z0]) cube([0.3, 2.0, zh]);
+      translate([tx, y_mid - 0.3, z0]) cube([0.01, 0.6, zh]);
+    }
+  }
+}
+
+// Perfboard ledge (under) and lip (over) along one side wall, front to just short of the lid
+module board_rails(left) {
+  len = board_y1 + pcb_clr;
+  x_ledge = left ? 0 : W - ledge_w;
+  x_lip   = left ? 0 : W - lip_over;
+  translate([x_ledge, 0, 0]) cube([ledge_w, len, board_z0]);
+  translate([x_lip, 0, board_top + lip_gap]) cube([lip_over, len, 1.3]);
+}
+
+// ---------------- shell ----------------
+module shell() {
+  total_drop = gant_drop + gant_shelf_t;
+  pass_x0    = gant_x0 + gant_in_w - gant_pass_w;
+  notch_x0   = gant_x0 + gant_in_w - gant_notch_w;
+
+  union() {
+    difference() {
+      union() {
+        difference() {
+          rounded_box(-wall, W + wall, -front, D, -wall, H + wall, corner_r);
+          cube([W, D + 1, H]);
+        }
+
+        // --- perfboard drawer: ledges under, lips over, both sides ---
+        board_rails(true);
+        board_rails(false);
+
+        // --- GPS antenna roof trough (v4.3) ---
+        hull() {
+          translate([gant_x0 - gant_wall, gant_y0 - total_drop, H - 0.01])
+            cube([gant_in_w + 2 * gant_wall, 0.01, 0.02]);
+          translate([gant_x0 - gant_wall, gant_y0, H - total_drop])
+            cube([gant_in_w + 2 * gant_wall, gant_in_l + gant_wall, total_drop + 0.01]);
+        }
+
+        // --- 0.91" OLED 3-sided C-frame (v4.3) ---
+        oled_x_stop = oled_cx - oled_w / 2 - 0.3;
+        oled_rail_l = oled_w + 0.3 + oled_frame_t;
+        translate([oled_x_stop - oled_frame_t, 0, oled_cz - oled_h_clr / 2 - oled_frame_t])
+          cube([oled_frame_t, oled_frame_d, oled_h_clr + 2 * oled_frame_t]);
+        for (z = [oled_cz - oled_h_clr / 2 - oled_frame_t, oled_cz + oled_h_clr / 2])
+          translate([oled_x_stop - oled_frame_t, 0, z])
+            cube([oled_rail_l, oled_frame_d, oled_frame_t]);
+
+        // Buzzer ring (12.5 mm ID, 7 mm deep)
+        translate([buz_c[0], 0, buz_c[1]]) rotate([-90, 0, 0]) difference() {
+          cylinder(d = buz_clr_d + 2.4, h = buz_ring_h);
+          translate([0, 0, -1]) cylinder(d = buz_clr_d, h = buz_ring_h + 2);
+        }
+
+        // LED ring (10.4 mm ID, 3.4 mm deep, wire-slotted)
+        translate([led_c[0], 0, led_c[1]]) rotate([-90, 0, 0]) difference() {
+          cylinder(d = led_clr_d + 2.2, h = led_ring_h);
+          translate([0, 0, -1]) cylinder(d = led_clr_d, h = led_ring_h + 2);
+          translate([-2.5, -led_clr_d, 0.8]) cube([5.0, 2 * led_clr_d, led_ring_h + 1]);
+        }
+
+        // 4x lid screw bosses
+        for (c = screws) insert_boss(c);
+      }
+
+      // GPS antenna pocket, pass-through and coax notch (v4.3)
+      translate([gant_x0, gant_y0, H - gant_drop])
+        cube([gant_in_w, gant_in_l, gant_drop + wall + 1]);
+      translate([pass_x0, gant_y0, H - total_drop - 1])
+        cube([gant_pass_w, gant_pass_l, gant_shelf_t + 2]);
+      translate([notch_x0, gant_y0 - total_drop - 0.1, H - total_drop - 1])
+        cube([gant_notch_w, total_drop + 0.2, total_drop + 1]);
+
+      // OLED window (45-deg exterior chamfer)
+      translate([W / 2, -front - 0.01, oled_cz])
+        hull() {
+          translate([0, front, 0]) cube([oled_win_w, 0.02, oled_win_h], center = true);
+          cube([oled_win_w + 1.4, 0.02, oled_win_h + 1.4], center = true);
+        }
+
+      // Buzzer acoustic holes (7x)
+      for (a = [0 : 60 : 300])
+        translate([buz_c[0] + 3.2 * cos(a), -front - 1, buz_c[1] + 3.2 * sin(a)])
+          rotate([-90, 0, 0]) cylinder(d = 1.6, h = front + 2);
+      translate([buz_c[0], -front - 1, buz_c[1]])
+        rotate([-90, 0, 0]) cylinder(d = 1.9, h = front + 2);
+
+      // LED hole
+      translate([led_c[0], -front - 1, led_c[1]])
+        rotate([-90, 0, 0]) cylinder(d = led_hole, h = front + 2);
+
+      // Three RP-SMA bulkhead holes (teardrop)
+      for (s = smas) translate([s[0], s[1], H - 1]) tear_z(sma_hole, wall + 2);
+
+      // 6x6 tact button leg holes + shallow glue seat (near rear edge)
+      for (s = [-1, 1])
+        translate([btn_c[0] + s * btn_pitch / 2, btn_c[1], H - 1])
+          tear_z(btn_leg_d, wall + 2);
+      sloped_top_pocket(btn_c[0] - btn_body / 2 - fit, btn_c[1] - btn_body / 2 - fit,
+                        btn_body + 2 * fit, btn_body + 2 * fit, btn_seat_d);
+    }
+
+    for (ym = [gant_y0 + 5.5, gant_y0 + gant_in_l - 5.5]) {
+      gps_nub(gant_x0, +1, ym);
+      gps_nub(gant_x0 + gant_in_w, -1, ym);
+    }
+  }
+}
+
+// ---------------- lid ----------------
+module lid() {
+  difference() {
+    union() {
+      rounded_box(-wall, W + wall, D, D + lid_t, -wall, H + wall, corner_r);
+      // Alignment lip, cleared around the 4 screw bosses
+      difference() {
+        translate([fit, D - lip_h, fit]) cube([W - 2 * fit, lip_h, H - 2 * fit]);
+        translate([fit + lip_w, D - lip_h - 1, fit + lip_w])
+          cube([W - 2 * fit - 2 * lip_w, lip_h + 2, H - 2 * fit - 2 * lip_w]);
+        for (c = screws)
+          translate([(c[0] < W / 2 ? 0 : W - boss) - fit, D - lip_h - 1,
+                     max(0, min(H - boss, c[1] - boss / 2)) - fit])
+            cube([boss + 2 * fit, lip_h + 2, boss + 2 * fit]);
+        // (the board's ledges and lips end at D - lip_h, where this lip begins)
+      }
+    }
+
+    // M3 counterbores with 2-layer clean-bridge trick (0.16 mm layers)
+    for (c = screws) {
+      translate([c[0], D - 1, c[1]])
+        rotate([-90, 0, 0]) cylinder(d = screw_clear, h = lid_t + 2);
+      translate([c[0], D + lid_t - screw_head_h, c[1]])
+        rotate([-90, 0, 0]) cylinder(d = screw_head, h = screw_head_h + 1);
+      cb = D + lid_t - screw_head_h;
+      translate([c[0] - screw_head / 2, cb - layer_h, c[1] - screw_clear / 2])
+        cube([screw_head, layer_h + 0.01, screw_clear]);
+      translate([c[0] - screw_clear / 2, cb - 2 * layer_h, c[1] - screw_clear / 2])
+        cube([screw_clear, 2 * layer_h + 0.01, screw_clear]);
+    }
+
+    // Three USB-C openings (rounded, 0.8 mm outside chamfer for the plug's moulding)
+    for (c = xiao_cols)
+      translate([col_x(c), D - lip_h - 1, usb_z])
+        rotate([-90, 0, 0]) {
+          linear_extrude(lid_t + lip_h + 2)
+            offset(r = 1.5) square([usb_open_w - 3, usb_open_h - 3], center = true);
+          translate([0, 0, lid_t + lip_h + 1 - 0.8])
+            linear_extrude(0.8 + 1, scale = [(usb_open_w + 1.6) / usb_open_w, (usb_open_h + 1.6) / usb_open_h])
+              offset(r = 1.5) square([usb_open_w - 3, usb_open_h - 3], center = true);
+        }
+  }
+}
+
+// ---------------- preview stand-ins ----------------
+module preview_parts() {
+  // perfboard
+  color("Green", 0.9) translate([board_x0, board_y0, board_z0]) cube([pcb_w, pcb_l, pcb_t]);
+  // three XIAOs on female headers (USB-C toward the back edge)
+  for (c = xiao_cols) {
+    x = col_x(c);
+    y_back = row_y(1) + 2.88;     // board end, 2.88 mm past the first pin
+    for (dx = [-3, 3])
+      color("Black") translate([x + dx * pitch - 1.27, row_y(7) - 1.27, board_top]) cube([2.54, 7 * pitch, hdr_h]);
+    color("SteelBlue") translate([x - 8.9, y_back - 21, board_top + hdr_h]) cube([17.8, 21, xiao_pcb_t]);
+    color("Silver")    translate([x - 4.5, y_back - 7.4 + 2.0, board_top + hdr_h + xiao_pcb_t]) cube([9, 7.4, 3.2]);
+    color("Gold")      translate([x - 6, y_back - 18, board_top + hdr_h + xiao_pcb_t]) cube([12, 11, 2.6]);
+  }
+  // GPS module on VHB in its spot (13 x 16 board, RF shield down)
+  color("ForestGreen") translate([(gps_x0 + gps_x1) / 2 - 8, (gps_y0 + gps_y1) / 2 - 6.5, board_top + 3.4]) cube([16, 13, 1.2]);
+  color("Silver")      translate([(gps_x0 + gps_x1) / 2 - 5, (gps_y0 + gps_y1) / 2 - 5, board_top + 1.1]) cube([10, 10, 2.3]);
+  // connectors J1-J5 (row 14)
+  for (cc = [[2, 2], [5, 2], [8, 3], [13, 4], [22, 3]])
+    color("White") translate([col_x(cc[0]) - 2.5, row_y(14) - 2.9, board_top]) cube([cc[1] * pitch + 2.5, 5.8, 7]);
+  // RP-SMA bulkheads (below the roof) and antennas
+  for (s = smas) {
+    color("Goldenrod") translate([s[0], s[1], H - sma_below]) cylinder(d = 8.0, h = sma_below - 2.5);  // body + pigtail
+    color("Goldenrod") translate([s[0], s[1], H - 2.5]) cylinder(d = 9.2, h = 2.5, $fn = 6);        // inner nut
+    color("Goldenrod") translate([s[0], s[1], H - 0.01]) cylinder(d = 6.2, h = wall + 8.01);         // thread
+    color("DimGray")   translate([s[0], s[1], H + wall + 8]) cylinder(d = 10, h = 60);              // antenna
+  }
+  // OLED, buzzer, LED, button
+  color("RoyalBlue") translate([oled_cx - 19.0, 1.1, oled_cz - 6.0]) cube([38.0, 2.7, 12.0]);
+  color("Black")     translate([oled_cx - 18.1, 3.8, oled_cz - 5.1]) cube([2.6, 14.0, 10.2]);
+  color("DimGray")   translate([buz_c[0], 0, buz_c[1]]) rotate([-90, 0, 0]) cylinder(d = buz_d, h = 9.5);
+  color("White")     translate([led_c[0], 0, led_c[1]]) rotate([-90, 0, 0]) cylinder(d = led_d, h = 3.0);
+  color("Black")     translate([btn_c[0] - 3.1, btn_c[1] - 3.1, H + wall - btn_seat_d]) cube([6.2, 6.2, 3.5]);
+  // GPS ceramic antenna in its roof pocket
+  color("PeachPuff") translate([W / 2 - 3.0, gant_y0 + 0.25, H - gant_drop]) cube([6.0, 20.0, gant_h]);
+}
+
+// ---------------- output ----------------
+if (part == "shell")
+  translate([0, 0, front]) rotate([90, 0, 0]) shell();
+else if (part == "lid")
+  translate([0, 0, D + lid_t]) rotate([-90, 0, 0]) lid();
+else if (part == "assembly") {
+  color("DarkSlateGray", 0.35) shell();
+  color("DarkSlateGray", 0.35) translate([0, 25, 0]) lid();
+  preview_parts();
+}
