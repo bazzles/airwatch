@@ -591,18 +591,18 @@ supports; shell front-face down, lid outside down). Outside it measures about
 - **USB-C:** the XIAOs' first pins sit in the board's first row, so their ports are at the
   back edge. The lid has three openings, labelled BT / POWER / 5G: the car cable goes in
   POWER (the main board) only; the other two are for flashing, with the car cable unplugged.
-- **Front (driver side):** a 0.96" 128 × 64 SSD1306 screen on 4 × M2 × 8 mm flat-head
-  screws from the front (countersunk) with nuts behind, on short standoffs so the glass
-  stays clear of the wall. It goes in upside down, pins at the bottom, so its lead runs
-  back over the board to J2; the firmware turns the picture round (that option, and a
-  layout for the taller screen, still need writing). LED ring on the left, buzzer ring
-  on the right.
-- **Roof:** the v4.3 GPS ceramic antenna pocket (front centre), the button seat toward
-  the left side (in front of the left antenna; `button2 = true` adds a second seat in the
-  mirror spot), and three RP-SMA bulkhead holes spread across the width. The two 2.4 GHz radios
+- **Front (driver side):** a 0.96" 128 × 64 SSD1306 screen held by 4 × M2 × 4 mm
+  self-tapping screws from behind, into posts on the inside of the front wall (blind
+  holes, so nothing shows on the front). It goes in upside down, pins at the bottom, so
+  its wires run back over the board instead of into the roof; the firmware turns the
+  picture round (`OLED_TALL`, below). LED ring on the left, buzzer ring on the right.
+- **Roof:** the v4.3 GPS ceramic antenna pocket, at the back (between the middle antenna
+  and the lid, right above the GPS module), the button seat at the front left
+  (`button2 = true` adds a second seat in the mirror spot), and three RP-SMA bulkhead
+  holes spread across the width. The two 2.4 GHz radios
   (Bluetooth and main) go on the outer two, the C5 in the middle.
 - **GPS module:** plugs into its own 5-pin female header (G1) on the perfboard, upside
-  down with its shield up, so it slides in with the board.
+  down with its shield up, under the middle antenna, so it slides in with the board.
 - **Lid:** 4 × M3 into heat-set inserts in the back corners.
 
 It's a first draft from published sizes. Before printing, measure your perfboard (hole

@@ -29,36 +29,40 @@ PIN_ROW0 = 1
 
 # GPS module: plugs into its own 5-pin female header, G1, like the XIAOs. It goes in upside
 # down (its pins point down into G1, the RF shield faces up) and its board reaches back over
-# rows 16-21. Set GPS_PINS to the order printed on YOUR module, read left to right while you
+# rows 10-15, under the middle antenna, close to the GPS antenna pocket at the back of the roof. Set GPS_PINS to the order printed on YOUR module, read left to right while you
 # hold it the way it plugs in (pins down, body toward the back). Wires follow the labels.
 GPS_PINS = ["VCC", "GND", "TX", "RX", "PPS"]
-GPS_ROW, GPS_COL0 = 22, 19
-GPS_MODULE = (18.5, 23.5, 16, 22.5)   # module outline over the board: cols, rows (drawn only)
+GPS_ROW, GPS_COL0 = 16, 19
+GPS_MODULE = (18.5, 23.5, 10.2, 16.5)   # module outline over the board: cols, rows (drawn only)
 
 RAILS = {"5V": (9, 2, 28), "GND": (10, 2, 28)}     # row, from col, to col (underside, bare wire)
-CONN_ROW = 14
-CONNS = {   # key: (first col, row, pin labels, title, what plugs in, kind)
-    "J5": (2,  CONN_ROW, ["SW", "GND"], "Button", "mark button", "JST-XH 2-pin"),
-    "J4": (25, CONN_ROW, ["+", "-"], "Buzzer", "buzzer", "JST-XH 2-pin"),            # buzzer is front right
-    "J3": (8,  CONN_ROW, ["DIN", "5V", "GND"], "LED", "WS2812B LED", "JST-XH 3-pin"),   # LED is front left
-    # same order as the 0.96" screen's pins (GND VCC SCL SDA), so its lead is straight through
-    "J2": (13, CONN_ROW, ["GND", "3V3", "SCL", "SDA"], "OLED", "screen", "JST-XH 4-pin"),
-    "G1": (GPS_COL0, GPS_ROW, GPS_PINS, "GPS", "ATGM336H GPS module", "5-pin female header"),
+# Screw terminals (5.08 mm, the kit's "5.08-301" blocks): pins every second hole, wire entries
+# facing the front edge. As far forward as the parts in the case's front allow: the LED's on
+# row 23; the button's on row 22 (row 23 there would touch a nut behind the screen); the
+# buzzer's on row 21 (just behind the buzzer's body); the screen's on row 16, right behind the
+# jumper sockets on its pins, which take up the front rows in the middle.
+CONNS = {   # key: (first col, row, pin labels, title, what, kind, hole step)
+    "J3": (3,  23, ["DIN", "5V", "GND"], "LED", "WS2812B LED", "3-way screw terminal", 2),
+    "J5": (9,  22, ["SW", "GND"], "Button", "mark button", "2-way screw terminal", 2),
+    # same order as the 0.96" screen's pins (GND VCC SCL SDA): two 2-way blocks side by side
+    "J2": (11, 16, ["GND", "3V3", "SCL", "SDA"], "Screen", "screen", "2 x 2-way screw terminals", 2),
+    "J4": (26, 21, ["+", "-"], "Buzzer", "buzzer", "2-way screw terminal", 2),
+    "G1": (GPS_COL0, GPS_ROW, GPS_PINS, "GPS", "ATGM336H GPS module", "5-pin female header", 1),
 }
 
 # C1: 470 uF electrolytic across the rails (the brownout capacitor). Its legs go through the
 # two rail holes in its column and are soldered to the rails underneath; the body is bent
-# over to lie flat on the top side along the rails, to the right (under the 5 GHz board,
+# over to lie flat on the top side along the rails, to the right (under the Bluetooth board,
 # well below it). Stripe (-) on the GND-rail side.
-CAP_COL = 20
+CAP_COL = 5
 CAPHOLES = {(CAP_COL, 9): "+", (CAP_COL, 10): "-"}
 
 def pin(b, n):
     l, r, *_ = BOARDS[b]
     return (l, PIN_ROW0 + LEFT_PINS.index(n)) if n in LEFT_PINS else (r, PIN_ROW0 + RIGHT_PINS.index(n))
 def cpin(c, lab):
-    col, row, labs, *_ = CONNS[c]
-    return (col + labs.index(lab), row)
+    col, row, labs, *_, step = CONNS[c]
+    return (col + step * labs.index(lab), row)
 def rail(net, col): return (col, RAILS[net][0])
 
 C = {"5V": "#d62728", "GND": "#1a1a1a", "3V3": "#ff7f0e", "c5": "#1f77b4", "bt": "#9467bd", "sig": "#2ca02c"}
@@ -104,7 +108,7 @@ STEPS = [  # (title, kind, wire numbers or None)
 
 # ---------------- checks ----------------
 PINHOLES = {pin(b, p) for b in BOARDS for p in LEFT_PINS + RIGHT_PINS}
-CONNHOLES = {(c[0] + i, c[1]) for c in CONNS.values() for i in range(len(c[2]))}
+CONNHOLES = {(c[0] + c[6] * i, c[1]) for c in CONNS.values() for i in range(len(c[2]))}
 JOINTS = PINHOLES | CONNHOLES
 RAILHOLES = {(c, row) for row, a, b in RAILS.values() for c in range(a, b + 1)}
 ends = {}
@@ -235,9 +239,9 @@ def where(e):
     for b in BOARDS:
         for p in LEFT_PINS + RIGHT_PINS:
             if pin(b, p) == e: return f"{NAMES[b]} {p}"
-    for k, (col, row, labs, *_) in CONNS.items():
+    for k, (col, row, labs, *_, step) in CONNS.items():
         for i, lab in enumerate(labs):
-            if (col + i, row) == e: return f"{k} {lab}"
+            if (col + step * i, row) == e: return f"{k} {lab}"
     for net, (row, a, b) in RAILS.items():
         if e[1] == row and a <= e[0] <= b: return f"{net} rail"
     return "?"
@@ -260,7 +264,7 @@ STYLE = ('<style>.t{font-size:22px;font-weight:700;fill:#111}.st{font-size:14px;
          '.bl{font-size:13px;font-weight:700;fill:#fff;text-anchor:middle}.bs{font-size:12px;fill:#d7f5e5;text-anchor:middle}'
          '.bs2{font-size:12px;font-weight:700;fill:#174030;text-anchor:middle}.pad{fill:#c0c0c0;stroke:#555;stroke-width:1}'
          '.pl{font-size:10px;font-weight:700;fill:#174030}.pli{font-size:10px;font-weight:700;fill:#fff}'
-         '.jst{fill:#f6f6f6;stroke:#666;stroke-width:1.5}.fem{fill:#555;stroke:#111;stroke-width:1}'
+         '.term{fill:#4caf50;stroke:#2d6a2d;stroke-width:1.5}.fem{fill:#555;stroke:#111;stroke-width:1}'
          '.cl{font-size:10px;fill:#222;text-anchor:middle;font-weight:700}.ct{font-size:12px;font-weight:700;fill:#222;text-anchor:middle}'
          '.wn{font-size:11px;font-weight:700;fill:#111;text-anchor:middle}.lg{font-size:13px;fill:#222}'
          '.tx{font-size:14px;fill:#222}.txb{font-size:14px;fill:#111;font-weight:700}.mono{font-family:Menlo,Consolas,monospace;font-size:13px}'
@@ -340,21 +344,28 @@ def board_panel(mir, *, title, sub, parts=1.0, rails=None, rail_tacks=False, wir
         if mir:
             s.append(f'<text x="{ux:.1f}" y="{TOP - 46}" class="bs2">{NAMES[key]} board pins</text>')
     # connectors and G1
-    for key, (col, row, labs, title, what, kind) in CONNS.items():
-        xs = [xy(col + i, row, mir)[0] for i in range(len(labs))]
+    for key, (col, row, labs, title, what, kind, step) in CONNS.items():
+        xs = [xy(col + step * i, row, mir)[0] for i in range(len(labs))]
         _, y = xy(col, row, mir)
         hl = key in highlight
-        cls = "fem" if key == "G1" else "jst"
+        term = step == 2
+        cls = "term" if term else "fem"
+        bx0, bx1 = (min(xs) - P, max(xs) + P) if term else (min(xs) - 13, max(xs) + 13)
+        by0, by1 = (y - 1.5 * P, y + 1.5 * P) if term else (y - 12, y + 12)
         if parts > 0 or hl:
-            s.append(f'<rect x="{min(xs) - 13:.1f}" y="{y - 12:.1f}" width="{max(xs) - min(xs) + 26:.1f}" height="24" rx="3" '
+            s.append(f'<rect x="{bx0:.1f}" y="{by0:.1f}" width="{bx1 - bx0:.1f}" height="{by1 - by0:.1f}" rx="3" '
                      f'class="{cls}" opacity="{1 if hl else (parts if not mir else 0.3 * parts):.2f}"/>')
+            if term and not mir:      # wire entries, on the front side
+                for x in xs:
+                    s.append(f'<rect x="{x - 7:.1f}" y="{by1 - 9:.1f}" width="14" height="7" rx="1" fill="#2d6a2d" opacity="{max(parts, 0.5):.2f}"/>')
             if hl:
-                s.append(f'<rect x="{min(xs) - 17:.1f}" y="{y - 16:.1f}" width="{max(xs) - min(xs) + 34:.1f}" height="32" '
+                s.append(f'<rect x="{bx0 - 4:.1f}" y="{by0 - 4:.1f}" width="{bx1 - bx0 + 8:.1f}" height="{by1 - by0 + 8:.1f}" '
                          f'rx="5" fill="none" stroke="#e8590c" stroke-width="3"/>')
         for i, lab in enumerate(labs):
             s.append(f'<rect x="{xs[i] - 5:.1f}" y="{y - 5:.1f}" width="10" height="10" class="pad"/>'
-                     f'<text x="{xs[i]:.1f}" y="{y + 26:.1f}" class="cl">{esc(lab)}</text>')
-        s.append(f'<text x="{(min(xs) + max(xs)) / 2:.1f}" y="{y + 42:.1f}" class="ct">{key} {title}</text>')
+                     f'<text x="{xs[i]:.1f}" y="{(y - 9) if term else (y + 26):.1f}" class="cl">{esc(lab)}</text>')
+        ty = (by0 - 6) if term else (y + 42)
+        s.append(f'<text x="{(min(xs) + max(xs)) / 2:.1f}" y="{ty:.1f}" class="ct">{key} {title}</text>')
     # C1, lying on the top side
     (cx0, cy0), (cx1, cy1) = xy(CAP_COL + 0.4, 7.9, mir), xy(CAP_COL + 5.1, 11.1, mir)
     hlc = "C1" in highlight
@@ -440,9 +451,10 @@ for i, (title, kind, wires) in enumerate(STEPS, 1):
                  "Bluetooth board: columns 3 and 9.   Main board: columns 12 and 18.   5 GHz board: columns 21 and 27.",
                  "Push the headers onto each XIAO's pins first, then set the XIAO on the board USB-C toward the back",
                  "edge, so the spacing is exact. Solder (step 2), then pull the XIAOs out again until the end.",
-                 "!G1, the GPS socket: one 5-pin female header, row 22, columns 19 to 23.",
-                 "!J2 to J5: JST-XH headers on row 14, the open side (where the plug goes in) toward the FRONT edge.",
-                 "J5 button: 2-3.  J3 LED: 8-10.  J2 screen: 13-16.  J4 buzzer: 25-26. The label under each pin is its job.",
+                 f"!G1, the GPS socket: one 5-pin female header, row {GPS_ROW}, columns {GPS_COL0} to {GPS_COL0 + 4}.",
+                 "!Screw terminals (5.08 mm, pins in every second hole), wire entries toward the FRONT edge:",
+                 "J3 LED: row 23, cols 3/5/7.  J5 button: row 22, cols 9/11.  J4 buzzer: row 21, cols 26/28.",
+                 "J2 screen: two 2-way blocks slid together, row 16, cols 11/13/15/17. The label by each pin is its job.",
                  f"!C1, 470 uF: legs through {CAP_COL},9 (+) and {CAP_COL},10 (-, striped side), body bent over flat to the right.",
                  "Tip: hold everything down with masking tape before you turn the board over."]
         nb, h = notes_block(PANEL_H + 10, notes)

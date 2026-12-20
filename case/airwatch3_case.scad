@@ -8,10 +8,12 @@
 //   back edge - three openings in the lid (power on the main board, flashing on the others)
 // - Front (driver side): 0.96" 128x64 OLED screwed on 4 x M2 (or the v4.3 0.91" C-frame:
 //   oled_096 = false), 12 mm buzzer ring, WS2812B LED ring
-// - Roof, as v4.3: exposed GPS ceramic antenna pocket (front centre), the 6x6 button seat
-//   just left of it (in front of the antennas), and three RP-SMA bulkhead holes across the width
+// - Roof: the v4.3 exposed GPS ceramic antenna pocket, at the back (between the middle
+//   antenna and the lid), the 6x6 button seat at the front left, and three RP-SMA bulkhead
+//   holes across the width
 // - GPS module: plugs into its own 5-pin female header (G1) on the perfboard, upside down
-//   (shield up), like the XIAOs, so it slides in with the board
+//   (shield up), like the XIAOs, under the middle antenna and close to the antenna pocket,
+//   so it slides in with the board
 // - Lid: the three USB-C openings are labelled BT / POWER / 5G (power the middle one only)
 // - Lid: 4x M3 into heat-set inserts in the back corners (the lower two sit above the
 //   board, so it still slides under them)
@@ -66,7 +68,7 @@ label_deep = 0.6;
 // GPS module (ATGM336H, 13 x 16 mm board, 5 pins along one 13 mm edge) on G1: a 5-pin
 // female header at row 22, columns 19-23; the module goes in upside down, its board
 // reaching back over rows 16-21 (docs/perfboard.md)
-gps_row      = 22;
+gps_row      = 16;
 gps_col_mid  = 21;
 gps_brd_w    = 13.0;
 gps_brd_l    = 16.0;
@@ -74,6 +76,8 @@ gps_pin_edge = 1.33;        // pin centre line to the module's near edge
 
 // ---------------- screen ----------------
 // true: 0.96" 128x64 SSD1306 module (27.3 x 27.8 mm board, 4 x M2 holes 23.5 mm apart),
+// held by 4 x M2 x 4 mm self-tapping screws from behind into posts on the inside of the
+// front wall (blind holes, about 2.7 mm of thread; nothing shows on the front),
 // mounted upside down (pin header at the bottom, so its lead runs back over the board
 // instead of into the GPS antenna trough; the firmware turns the picture round).
 // false: the 0.91" 128x32 module in the v4.3 C-frame.
@@ -81,12 +85,12 @@ oled_096     = true;
 o96_w        = 27.3;
 o96_h        = 27.8;
 o96_hole     = 23.5;        // hole spacing, both ways, centred on the board
-o96_hole_d   = 2.4;         // M2 clearance
-o96_csk_d    = 4.2;         // M2 flat-head countersink (outside)
+o96_pilot    = 1.6;         // M2 self-tapping pilot, blind (nothing shows on the front)
+o96_skin     = 0.8;         // solid front wall left in front of each blind hole
 o96_glass_t  = 1.5;
 o96_pcb_t    = 1.3;
 o96_stand    = o96_glass_t + 0.3;   // standoffs: the glass stays 0.3 mm off the wall
-o96_stand_d  = 3.4;         // on the module's corner pads, clear of the glass
+o96_stand_d  = 3.4;         // posts on the module's corner pads, clear of the glass
 o96_aa_c     = 10.7;        // centre of the lit area, measured from the pin-header edge
 o96_win_w    = 24.0;        // lit area 21.7 x 10.9, plus a margin
 o96_win_h    = 13.0;
@@ -100,7 +104,7 @@ D = pcb_l + 2 * pcb_clr + lip_h;    // 72.1 (the board stops just short of the l
 // floor to roof: 36 with the 0.96" screen (outer 94.6 x 77.1 x 40 mm), 32 with the 0.91"
 H = oled_096 ? ceil(under_clr + pcb_t + o96_gap + o96_h + 1.5) : 32;
 
-// ---------------- built-in exposed GPS ceramic antenna pocket (v4.3, unchanged) ----------------
+// ---------------- built-in exposed GPS ceramic antenna pocket (v4.3, moved to the back) ----------------
 // 20 x 6 x 6.1 mm ceramic antenna; coax exits front-left (+X) notch into bottom pass-through
 gant_in_w    = 6.15;
 gant_in_l    = 20.5;
@@ -175,13 +179,16 @@ front_z = oled_096 ? o96_wz : oled_cz;                            // buzzer and 
 led_c   = [13.0, front_z];
 buz_c   = [W - 13.0, front_z];
 gant_x0 = (W - gant_in_w) / 2;
-gant_y0 = 8.8;
+// GPS antenna pocket at the back of the roof: its sloped front starts just behind the middle
+// antenna's bulkhead nut (y 42.6) and its back wall ends just short of the lid's lip (y 70.6)
+gant_y0 = smas_y_back() + 0.6 + (gant_h - gant_proud - wall + gant_shelf_t);
 // Button: on the roof toward the left side (as seen from the front), in front of the left
 // antenna, level with the GPS antenna. button2 = true adds a seat in the mirror spot on
 // the right (no firmware for it yet).
 button2 = false;
-btn_c   = [15.0, gant_y0 + gant_in_l / 2];
+btn_c   = [15.0, 19.0];
 btns    = button2 ? [btn_c, [W - btn_c[0], btn_c[1]]] : [btn_c];
+function smas_y_back() = 38.0 + 9.2 / 2;                         // back of the middle bulkhead's nut
 // Antennas: the two 2.4 GHz radios (Bluetooth S3, main S3) on the outer holes, as far
 // apart as the roof allows; the 5 GHz C5 in the middle. Clear of the XIAOs behind them.
 sma_y   = 38.0;
@@ -189,6 +196,16 @@ smas    = [[12.0, sma_y], [W / 2, sma_y], [W - 12.0, sma_y]];
 lo_boss_z = board_top + lip_gap + 1.3 + boss / 2 + 0.2;           // lower bosses above the board's lips
 screws  = [[boss / 2, H - boss / 2], [W - boss / 2, H - boss / 2],
            [boss / 2, lo_boss_z],    [W - boss / 2, lo_boss_z]];
+
+// Screw terminals (5.08 mm "301" blocks): [first column, row, ways]; about 7.6 deep, 10 tall
+terms   = [[3, 23, 3], [9, 22, 2], [11, 16, 4], [26, 21, 2]];
+term_d  = 7.6;
+term_h  = 10.0;
+cap_col = 5;
+module term_box(t) {
+  translate([col_x(t[0]) - pitch, row_y(t[1]) - term_d / 2, board_top])
+    cube([(t[2] - 1) * 2 * pitch + 2 * pitch, term_d, term_h]);
+}
 
 // GPS module on G1 (upside down): its board's footprint and height
 gps_x0 = col_x(gps_col_mid) - gps_brd_w / 2;
@@ -280,7 +297,7 @@ module shell() {
         }
 
         if (oled_096) {
-          // --- 0.96" OLED: four standoffs on the front wall ---
+          // --- 0.96" OLED: four screw posts on the inside of the front wall ---
           for (h = o96_holes) translate([h[0], 0, h[1]]) rotate([-90, 0, 0]) cylinder(d = o96_stand_d, h = o96_stand);
         } else {
           // --- 0.91" OLED 3-sided C-frame (v4.3) ---
@@ -326,11 +343,10 @@ module shell() {
           translate([0, front, 0]) cube([ow, 0.02, oh], center = true);
           cube([ow + 1.4, 0.02, oh + 1.4], center = true);
         }
-      // 0.96" screen: M2 holes through wall and standoffs, countersunk outside (flat heads)
-      if (oled_096) for (h = o96_holes) translate([h[0], 0, h[1]]) rotate([-90, 0, 0]) {
-        translate([0, 0, -front - 1]) cylinder(d = o96_hole_d, h = front + o96_stand + 2);
-        translate([0, 0, -front - 0.01]) cylinder(d1 = o96_csk_d, d2 = o96_hole_d, h = (o96_csk_d - o96_hole_d) / 2);
-      }
+      // 0.96" screen: blind M2 pilot holes, from the post ends into the wall, stopping
+      // o96_skin short of the front face
+      if (oled_096) for (h = o96_holes) translate([h[0], -front + o96_skin, h[1]]) rotate([-90, 0, 0])
+        cylinder(d = o96_pilot, h = front - o96_skin + o96_stand + 1, $fn = 24);
 
       // Buzzer acoustic holes (7x)
       for (a = [0 : 60 : 300])
@@ -435,11 +451,10 @@ module preview_parts() {
   color("Silver")      translate([gps_x0 + 1.5, gps_y0 + 2.0, gps_z + 1.2]) cube([10, 10, 2.3]);
   color("Silver")      translate([gps_x0 + 6.5, gps_y0 + 9.5, gps_z - 2.4]) cylinder(d = 5.5, h = 2.4);
   color("Goldenrod")   translate([gps_x0 + 2.5, gps_y0 + 13.2, gps_z - 2.3]) cylinder(d = 2.6, h = 2.3);
-  // 470 uF capacitor C1: legs in column 20 (rows 9 and 10), body lying flat along the rails to the right
-  color("SteelBlue") translate([col_x(20) + 1.0, (row_y(9) + row_y(10)) / 2, board_top + 4.0]) rotate([0, 90, 0]) cylinder(d = 8.0, h = 12.0);
-  // connectors J2-J5 (row 14): J5 button, J3 LED, J2 screen, J4 buzzer
-  for (cc = [[2, 2], [8, 3], [13, 4], [25, 2]])
-    color("White") translate([col_x(cc[0]) - 2.5, row_y(14) - 2.9, board_top]) cube([cc[1] * pitch + 2.5, 5.8, 7]);
+  // 470 uF capacitor C1: legs in column 5 (rows 9 and 10), body lying flat along the rails to the right
+  color("SteelBlue") translate([col_x(cap_col) + 1.0, (row_y(9) + row_y(10)) / 2, board_top + 4.0]) rotate([0, 90, 0]) cylinder(d = 8.0, h = 12.0);
+  // 5.08 mm screw terminals: J3 LED, J5 button, J2 screen (2 x 2-way), J4 buzzer
+  for (t = terms) color("Green") term_box(t);
   // RP-SMA bulkheads (below the roof) and antennas
   for (s = smas) {
     color("Goldenrod") translate([s[0], s[1], H - sma_below]) cylinder(d = 8.0, h = sma_below - 2.5);  // body + pigtail
