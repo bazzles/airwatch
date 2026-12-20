@@ -71,7 +71,7 @@ static void onFrame(void* buf, wifi_promiscuous_pkt_type_t) {
   const wifi_promiscuous_pkt_t* p = static_cast<const wifi_promiscuous_pkt_t*>(buf);
   if (!p || p->rx_ctrl.rx_state != 0) return;
   const size_t sig = p->rx_ctrl.sig_len;          // with the 4-byte FCS
-  if (sig < 28 || !p->payload) return;
+  if (sig < 28) return;
   const uint8_t* f = p->payload;
   const uint8_t ftype = (f[0] >> 2) & 3, sub = (f[0] >> 4) & 0xF;   // the frame says; the driver's type is unreliable
   hBump(hHeard);

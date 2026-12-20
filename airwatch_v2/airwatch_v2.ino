@@ -4034,7 +4034,7 @@ static void journalAlert(const TrackedDevice& d, uint32_t now, bool ongoing, con
 
 // Before a deliberate reboot: alerts still in range would otherwise never
 // reach the journal (they are written once they have gone quiet).
-static void journalFlushOngoing() {
+[[maybe_unused]] static void journalFlushOngoing() {
   const uint32_t now = millis();
   for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
     TrackedDevice& d = deviceCache[i];
@@ -5066,7 +5066,7 @@ static void bleWatchdog(uint32_t now) {
 // matching this board's own radios use. Everything else happens in loop().
 static void linkHandle(LinkPeer& peer, const LinkParser& p) {
   peer.lastAt = millis();
-  ++peer.frames;
+  peer.frames = peer.frames + 1;
   if (p.role() != peer.role) return;            // a frame from the other helper: crossed wires
   const uint8_t* d = p.payload();
   const size_t   n = p.len();
@@ -5077,7 +5077,7 @@ static void linkHandle(LinkPeer& peer, const LinkParser& p) {
         memcpy(&peer.hello, d, sizeof(LinkHello));
         peer.hello.build[sizeof(peer.hello.build) - 1] = '\0';
         peer.helloNew = true;
-        ++peer.helloSeq;
+        peer.helloSeq = peer.helloSeq + 1;
         portEXIT_CRITICAL(&linkMux);
       }
       break;
@@ -5114,7 +5114,7 @@ static void linkHandle(LinkPeer& peer, const LinkParser& p) {
         portENTER_CRITICAL(&linkMux);
         memcpy(&linkReply, d, sizeof(LinkUpdReply));
         linkReplyFrom = peer.role;
-        ++linkReplySeq;
+        linkReplySeq = linkReplySeq + 1;
         portEXIT_CRITICAL(&linkMux);
       }
       break;
@@ -5167,7 +5167,7 @@ static void linkLoadBad() {
   p.end();
 }
 
-static void linkSaveBad(const LinkPeer& peer) {
+[[maybe_unused]] static void linkSaveBad(const LinkPeer& peer) {
   Preferences p;
   if (!p.begin("link", false)) return;
   p.putString(peer.role == LINK_ROLE_BT ? "bt_bad" : "c5_bad", peer.bad);
@@ -7837,7 +7837,7 @@ constexpr uint8_t  UPDATE_MAX_CRASHES = 3;
 constexpr uint32_t UPDATE_PROVEN_MS   = 5UL * 60UL * 1000UL;
 static bool updateProbation = false;
 
-static void markUpdatePending() {
+[[maybe_unused]] static void markUpdatePending() {
   Preferences p;
   if (!p.begin("upd", false)) return;
   p.putBool("pending", true);

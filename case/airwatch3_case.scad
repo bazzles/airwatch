@@ -280,10 +280,11 @@ module gps_nub(x_wall, dir, y_mid) {
 
 // Perfboard ledge (under) and lip (over) along one side wall, front to just short of the lid
 // one vent: 2.5 mm wide (across the print), vent_len long, its top end pointed
-module vent_slot(x0, y0, zc) {
+// x0..x0+len across the wall (and the board ledge, for the low ones)
+module vent_slot(x0, y0, zc, len) {
   hull() {
-    translate([x0, y0, zc - 1.25]) cube([wall + 2 + 1, vent_len, 2.5]);
-    translate([x0, y0 + vent_len + 1.25, zc - 0.01]) cube([wall + 2 + 1, 0.01, 0.02]);
+    translate([x0, y0, zc - 1.25]) cube([len, vent_len, 2.5]);
+    translate([x0, y0 + vent_len + 1.25, zc - 0.01]) cube([len, 0.01, 0.02]);
   }
 }
 
@@ -364,9 +365,10 @@ module shell() {
       // back, so warm air can rise through. Long along the print's vertical,
       // pointed at the top end: no overhangs.
       if (vents) for (side = [0, 1]) {
-        xw = side ? W - 1 : -wall - 1;
-        for (y = vent_y_low)  vent_slot(xw, y, vent_z_low);
-        for (y = vent_y_high) vent_slot(xw, y, H - 6.0);
+        // low: through the wall and the whole 2.5 mm ledge, plus 0.5 mm
+        lo = wall + 1 + ledge_w + 0.5;
+        for (y = vent_y_low)  vent_slot(side ? W - ledge_w - 0.5 : -wall - 1, y, vent_z_low, lo);
+        for (y = vent_y_high) vent_slot(side ? W - 1 : -wall - 1, y, H - 6.0, wall + 3);
       }
 
       // 0.96" screen: room in the front wall for its header pins' tips and solder,
