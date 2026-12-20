@@ -153,7 +153,7 @@ def check_once():
 
 def build_target(t, secrets):
     sketch_dir, out = t["sketch"], t["out"]
-    commit = run("git", "log", "-1", "--format=%h", "--", sketch_dir, cwd=SRC)
+    commit = run("git", "log", "-1", "--abbrev=7", "--format=%h", "--", sketch_dir, cwd=SRC)
     subject = run("git", "log", "-1", "--format=%s", "--", sketch_dir, cwd=SRC)
     # the build flags and the toolchain are part of the name: a build made
     # by an older builder (other flags or versions) is replaced
@@ -219,9 +219,10 @@ def main():
             last_check, last_local = time.time(), local
             try:
                 check_once()
-            except Exception as e:     # network down, GitHub unreachable ...: try again later
+            except Exception as e:     # network down, GitHub unreachable ...: try again in 5 min, not 30
                 status("error", error=str(e)[-1500:])
-                log(f"check failed: {e}")
+                log(f"check failed (trying again in 5 min): {e}")
+                last_check = time.time() - INTERVAL + 300
         time.sleep(60)
 
 

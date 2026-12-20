@@ -36,7 +36,13 @@ def _hide_spec():
     raw = os.environ.get("AIRWATCH_HIDE_NEAR", "").strip()
     if not raw:
         return None
-    parts = [float(x) for x in raw.replace(" ", "").split(",")]
+    try:
+        parts = [float(x) for x in raw.replace(" ", "").split(",")]
+        if len(parts) < 2:
+            raise ValueError
+    except ValueError:
+        # never run without the hiding that was asked for
+        sys.exit(f"AIRWATCH_HIDE_NEAR must be 'lat,lon' or 'lat,lon,feet', not {raw!r}")
     return parts[0], parts[1], (parts[2] if len(parts) > 2 else 1500.0) / 3.28084
 
 
@@ -56,7 +62,7 @@ def _near(lat, lon):
     return 2 * 6371000 * math.asin(math.sqrt(min(1.0, h))) <= HIDE[2]
 
 
-_PAIR = re.compile(r"(-?\d{1,2}\.\d{3,}),\s*(-?\d{1,3}\.\d{3,})")
+_PAIR = re.compile(r"(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)")   # any decimals: 37.65,-77.52 too
 _LATLON = re.compile(r"lat=(-?\d{1,2}\.\d+) lon=(-?\d{1,3}\.\d+)")
 
 
@@ -110,8 +116,12 @@ def slim(x):
     return x
 
 
-POLICE_HINT = re.compile(r"AXON|TASER|WATCHGUARD|DIGITAL ALLY|MOTOROLA SOLUTIONS|GETAC|PANASONIC|CRADLEPOINT|"
-                         r"SIERRA WIRELESS|PEPLINK|PEPWAVE|HAVIS|KUSTOM|ZEBRA", re.I)
+# The same list as server/store.py POLICE_HINTS (test_smoke.py checks they match).
+POLICE_HINTS = ("AXON", "TASER", "WATCHGUARD", "DIGITAL ALLY", "MOTOROLA SOLUTIONS", "GETAC",
+                "PANASONIC", "CRADLEPOINT", "SIERRA WIRELESS", "PEPLINK", "PEPWAVE", "HAVIS",
+                "GAMBER", "L-3", "HARRIS", "KUSTOM", "APPLIED CONCEPTS", "DECATUR", "SAFETY VISION",
+                "UTILITY, INC", "ICOP", "VIEVU", "COBAN", "ZEBRA", "SKYDIO")
+POLICE_HINT = re.compile("|".join(re.escape(h) for h in POLICE_HINTS), re.I)
 
 
 def worth(l):
@@ -271,8 +281,8 @@ TOOLS = [
       "max_chars": {"type": "integer", "description": "allow a longer answer (one drive is often 100k-300k)"}},
      ["drives"]),
 ]
-INSTRUCTIONS = ("AirWatch is a passive 2.4 GHz Wi-Fi + Bluetooth detector of police equipment in the owner's "
-                "car. Times in the data are UTC; tell the owner times in US Eastern. Use miles and feet, never "
+INSTRUCTIONS = ("AirWatch is a passive Wi-Fi (2.4 GHz, and 5 GHz in the three-board build: channels 36 and up) "
+                "+ Bluetooth detector of police equipment in the owner's car. Times in the data are UTC; tell the owner times in US Eastern. Use miles and feet, never "
                 "km or metres. Silence from the board is not proof no officer was near. These tools only read: "
                 "corrections and quieting are done by the owner on the review page.")
 
@@ -339,7 +349,13 @@ def main():
             msg = json.loads(line)
         except ValueError:
             continue
-        reply = handle(msg)
+        if not isinstance(msg, dict):          # a batch or junk: one bad line never stops the server
+            continue
+        try:
+            reply = handle(msg)
+        except Exception as e:                 # a bug in one tool must not end the session
+            reply = ({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": f"internal error: {e}"}}
+                     if "id" in msg else None)
         if reply is not None:
             sys.stdout.write(json.dumps(reply) + "\n")
             sys.stdout.flush()

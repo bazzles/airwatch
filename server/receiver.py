@@ -28,6 +28,7 @@ import hmac
 import json
 import os
 import re
+import shutil
 import threading
 import urllib.parse
 import zlib
@@ -120,8 +121,8 @@ def arrivals_read():
                                 "update_ms": num("last_update"), "update_bytes": num("last_update_bytes"),
                                 "area": d.get("area"), "home_m": num("home_m")})
             if len(out) >= 15:
-                return out
-    return out
+                return out[:15]
+    return out[:15]
 
 
 def _log_lines(kind, limit):
@@ -321,8 +322,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        with open(os.path.join(FIRMWARE, f"{target}.bin"), "rb") as f:
-            data = f.read()
+        try:
+            with open(os.path.join(FIRMWARE, f"{target}.bin"), "rb") as f:
+                data = f.read()
+        except OSError:                     # replaced between reading the .json and the .bin
+            return self.reply(503, "build being replaced")
         if len(data) != info["size"] or hashlib.md5(data).hexdigest() != info["md5"]:
             log(f"firmware: {target}.bin does not match {target}.json - not served")
             return self.reply(503, "build being replaced")
@@ -424,7 +428,10 @@ class Handler(BaseHTTPRequestHandler):
             return None
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            return json.loads(self.rfile.read(min(length, 65536)) or b"{}")
+            if length < 0 or length > 65536:          # -1 would read until the client hangs up
+                self.reply(413 if length > 65536 else 400, "bad length")
+                return None
+            return json.loads(self.rfile.read(length) or b"{}")
         except (ValueError, json.JSONDecodeError):
             self.reply(400, "bad request")
             return None
@@ -466,18 +473,20 @@ class Handler(BaseHTTPRequestHandler):
         manual, auto = quiet_read(), auto_quiet_list()
         auto_macs = {e["mac"] for e in auto}
         sites = [e for e in le_sites_list() if e["mac"] not in auto_macs]
-        body = "".join(f"{e['mac']}@{e['lat']:.5f},{e['lon']:.5f};\n" for e in manual + auto)
-        # "=site": the board may also silence a POLICE network-NAME match from it
-        # there (older firmware ignores the tag and treats it as a quiet router)
-        body += "".join(f"{e['mac']}@{e['lat']:.5f},{e['lon']:.5f}=site;\n" for e in sites)
+        # The board keeps the first ones that fit (after secrets.h's own), so the
+        # entries that make it MORE alert come first and quieting ones last.
         # "=unit": a known police unit - POLICE wherever it is heard (the place is
         # unused; older firmware takes it as a quiet router at 0,0, i.e. nowhere)
         units = known_units_list()
-        body += "".join(f"{e['mac']}@0.00000,0.00000=unit;\n" for e in units)
+        body = "".join(f"{e['mac']}@0.00000,0.00000=unit;\n" for e in units)
         # "=spot": a known police spot (no device; older firmware takes it as a
         # quiet router with an address nothing has)
         spots = STORE.police_spots()
         body += "".join(f"00:00:00:00:00:00@{e['lat']:.5f},{e['lon']:.5f}=spot;\n" for e in spots)
+        body += "".join(f"{e['mac']}@{e['lat']:.5f},{e['lon']:.5f};\n" for e in manual + auto)
+        # "=site": the board may also silence a POLICE network-NAME match from it
+        # there (older firmware ignores the tag and treats it as a quiet router)
+        body += "".join(f"{e['mac']}@{e['lat']:.5f},{e['lon']:.5f}=site;\n" for e in sites)
         log(f"quiet list sent to {self.client_address[0]}: {len(manual)} by hand + {len(auto)} automatic"
             f" + {len(sites)} LE sites + {len(units)} known police units + {len(spots)} police spots")
         self.reply(200, body)
@@ -616,8 +625,11 @@ class Handler(BaseHTTPRequestHandler):
             info = firmware_info()
             if not info:
                 return self.reply(404, "no build yet")
-            with open(os.path.join(FIRMWARE, "current.bin"), "rb") as f:
-                data = f.read()
+            try:
+                with open(os.path.join(FIRMWARE, "current.bin"), "rb") as f:
+                    data = f.read()
+            except OSError:
+                return self.reply(503, "build being replaced")
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(len(data)))
@@ -631,15 +643,26 @@ class Handler(BaseHTTPRequestHandler):
         if (not full.startswith(os.path.realpath(DATA) + os.sep) or not full.endswith(".log")
                 or not os.path.isfile(full)):
             return self.reply(404, "not found")
-        with open(full, "rb") as f:
-            data = f.read()
-        self.send_response(200)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        if "dl" in q:
-            self.send_header("Content-Disposition", f'attachment; filename="{os.path.basename(full)}"')
-        self.end_headers()
-        self.wfile.write(data)
+        # streamed in pieces: all-samples.log grows to many MB over months
+        try:
+            f = open(full, "rb")
+        except OSError:
+            return self.reply(404, "not found")
+        with f:
+            size = os.fstat(f.fileno()).st_size
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(size))
+            if "dl" in q:
+                self.send_header("Content-Disposition", f'attachment; filename="{os.path.basename(full)}"')
+            self.end_headers()
+            remaining = size                # exactly what was promised, even if the file grows meanwhile
+            while remaining > 0:
+                chunk = f.read(min(65536, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
 
     def index(self):
         rows = []

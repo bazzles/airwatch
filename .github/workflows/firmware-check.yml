@@ -76,6 +76,11 @@ jobs:
         if: matrix.config == 'no-secrets'
         run: arduino-cli compile --fqbn "$FQBN" --warnings default airwatch_v2
 
+      - name: Server tests (firmware labels and the shared link files must match the server)
+        if: matrix.config == 'no-secrets'
+        working-directory: server
+        run: python3 test_smoke.py
+
       - name: Compile the helper boards (three-board build)
         if: matrix.config == 'no-secrets'
         run: |

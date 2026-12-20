@@ -18,6 +18,15 @@ SOURCES = {
                                 "assigned_numbers/company_identifiers/company_identifiers.yaml",
 }
 MAX_AGE = 30 * 86400
+# What a real download must contain (and its smallest believable size): a
+# maintenance or bot-check page served with "200 OK" must never replace a
+# working list.
+EXPECT = {
+    "oui.csv": (b"MA-L,", 1_000_000),
+    "mam.csv": (b"MA-M,", 100_000),
+    "oui36.csv": (b"MA-S,", 100_000),
+    "company_identifiers.yaml": (b"value: 0x004C", 50_000),
+}
 
 
 class Vendors:
@@ -39,6 +48,9 @@ class Vendors:
                 req = urllib.request.Request(url, headers={"User-Agent": "airwatch-receiver"})
                 with urllib.request.urlopen(req, timeout=60) as r:
                     data = r.read()
+                marker, least = EXPECT[name]
+                if len(data) < least or marker not in data:
+                    raise ValueError(f"not the list ({len(data):,} bytes, no {marker.decode()!r}) - kept the old copy")
                 with open(path + ".tmp", "wb") as f:
                     f.write(data)
                 os.replace(path + ".tmp", path)
@@ -61,10 +73,14 @@ class Vendors:
         if os.path.exists(path):
             with open(path, encoding="utf-8", errors="replace") as f:
                 text = f.read()
-            for m in re.finditer(r"value:\s*0x([0-9A-Fa-f]+)\s*\n\s*name:\s*'?(.*?)'?\s*$", text, re.M):
-                cid[int(m.group(1), 16)] = m.group(2).replace("''", "'")
+            # the name in any YAML form: 'single quoted' (with '' for '), "double", or plain
+            for m in re.finditer(r"value:\s*0x([0-9A-Fa-f]+)\s*\n\s*name:\s*"
+                                 r"(?:'((?:[^']|'')*)'|\"([^\"]*)\"|(.+?))\s*$", text, re.M):
+                name = m.group(2).replace("''", "'") if m.group(2) is not None else (m.group(3) if m.group(3) is not None else m.group(4))
+                cid[int(m.group(1), 16)] = name
         with self.lock:
             self.mac, self.cid = mac, cid
+            self.version = getattr(self, "version", 0) + 1   # the store's cached results name vendors
         self.log(f"vendors: {len(mac):,} address blocks, {len(cid):,} Bluetooth company IDs")
 
     def refresh_forever(self, every_s=86400):

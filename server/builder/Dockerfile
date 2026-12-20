@@ -12,11 +12,18 @@ RUN apt-get update \
 
 ARG ARDUINO_CLI_VERSION=1.3.1
 ARG TARGETARCH
+# Checked against the hashes published with that release (1.3.1-checksums.txt),
+# pinned here: a changed download stops the image build.
 RUN case "${TARGETARCH:-amd64}" in \
-      amd64) a=Linux_64bit ;; arm64) a=Linux_ARM64 ;; *) echo "unsupported arch ${TARGETARCH}"; exit 1 ;; \
+      amd64) a=Linux_64bit; sum=376428d7d45be640c00812a71612e1742edc2f5f9ee3742a2d6da7870e079588 ;; \
+      arm64) a=Linux_ARM64; sum=cf4f668b1add7a20310d79e83a1f3eb148031f95e5673d9171c65f5e9a126a94 ;; \
+      *) echo "unsupported arch ${TARGETARCH}"; exit 1 ;; \
     esac \
- && curl -fsSL "https://github.com/arduino/arduino-cli/releases/download/v${ARDUINO_CLI_VERSION}/arduino-cli_${ARDUINO_CLI_VERSION}_${a}.tar.gz" \
-    | tar -xz -C /usr/local/bin arduino-cli
+ && curl -fsSL -o /tmp/arduino-cli.tgz \
+      "https://github.com/arduino/arduino-cli/releases/download/v${ARDUINO_CLI_VERSION}/arduino-cli_${ARDUINO_CLI_VERSION}_${a}.tar.gz" \
+ && echo "${sum}  /tmp/arduino-cli.tgz" | sha256sum -c - \
+ && tar -xzf /tmp/arduino-cli.tgz -C /usr/local/bin arduino-cli \
+ && rm /tmp/arduino-cli.tgz
 
 ENV TZ=America/New_York
 # Part of every build's name: a new toolchain means a new build reaches the board.

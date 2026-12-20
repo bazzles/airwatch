@@ -11,6 +11,13 @@ on:
       - "!server/builder/**"
       - "mcp/**"
       - ".github/workflows/receiver-image.yml"
+  pull_request:                       # tests only (no image) before a merge
+    paths:
+      - "server/**"
+      - "mcp/**"
+      - "airwatch_v2/**"
+      - "airwatch_bt/**"
+      - "airwatch_c5/**"
   workflow_dispatch:
 
 permissions:
@@ -33,6 +40,7 @@ jobs:
 
   build:
     needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory() as d:
     assert any(c["secs"] == 9 for c in s.police()["sightings"][0]["candidates"])
     j = s.journal()["alerts"][0]
     assert j["moved"] == 640 and j["cluster"] == 1
-    assert s.channels() == [{"channel": 4, "devices": 1, "off_centre": 1}]   # heard on ch 6, says 4
+    assert s.channels() == [{"channel": 4, "band": "2.4", "devices": 1, "off_centre": 1}]   # heard on ch 6, says 4
     dr = s.drops()[0]
     assert dr["drive"] == 7 and dr["drops"] == 1 and dr["ie_over"] == 3
     assert dr["queue_peak"] == "details 10/10" and dr["queue_full"]
@@ -467,4 +467,45 @@ assert _read("airwatch_v2", "airwatch_link.h") == _read("airwatch_bt", "airwatch
 assert _read("airwatch_bt", "airwatch_helper.h") == _read("airwatch_c5", "airwatch_helper.h"), \
     "airwatch_helper.h differs between airwatch_bt/ and airwatch_c5/"
 print("link files: the same in every board's folder")
+
+# Review fixes: local dates, a correction never reaching a background sample,
+# phone services, the radio of a Bluetooth device, 5 GHz channels, rebuild order.
+import store as _st
+assert _st.local_day("2026-12-19T00:30:00Z") == "2026-12-18"     # 7:30 pm EST the evening before
+assert _st.local_day("2026-07-04T03:30:00Z") == "2026-07-03"     # 11:30 pm EDT
+assert _st.Store._file_time("/d/notes/20261219-101500-123_review_marks.log") > \
+       _st.Store._file_time("/d/2026-12-19/100000_drive9_marks.log")
+assert _st.Store._file_time("/d/notes/20261218-101500-123_review_marks.log") < \
+       _st.Store._file_time("/d/2026-12-19/100000_drive9_marks.log")
+with tempfile.TemporaryDirectory() as d:
+    day = os.path.join(d, "2026-11-25")
+    os.makedirs(day)
+    with open(os.path.join(day, "182918_drive5_marks.log"), "w") as f:
+        f.write("""#MARK drive=5 mark=1 saw=NOTHING type=NO_ALERT uptime=180s heard=2 time=2026-11-25T18:29:18Z lat=40.6 lon=-75.4 mph=21 alerting=NONE
+BLE  AA:BB:CC:00:00:01 addr=random rssi=-60 secs=3 ago=100ms first=900ms svc=FE2C
+EARLIER AA:BB:CC:00:00:02 tier=LOW src=BLE rssi=-70 ago=40000ms seen=3 in_range_for=5s beeped=yes label="Axon device?" why=[BLE_COMPANY]
+BLE  AA:BB:CC:00:00:02 addr=random rssi=-70 secs=3 ago=100ms first=900ms cid=0BE6
+#NOTE drive=5 mark=1 saw=POLICE
+""")
+    with open(os.path.join(day, "183000_drive5_samples.log"), "w") as f:
+        f.write("""#SAMPLE drive=5 n=1 type=NO_ALERT uptime=180s heard=1 time=2026-11-25T18:29:18Z lat=40.7 lon=-75.4 mph=45 alerting=NONE
+WIFI 11:22:33:44:55:66 frames=B ch=40 rssi=-70 secs=2 ago=100ms first=900ms ssid="Five" apch=36
+""")
+    s5 = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    s5.ingest_all()
+    with s5.db() as c:
+        rows = {(m["saw"], m["saw_effective"]) for m in s5._marks(c, samples=True)}
+    assert rows == {("NOTHING", "POLICE"), ("AUTO", "AUTO")}, rows     # same number and uptime: both kept, only the mark corrected
+    mv = {m["mac"]: m for m in s5.moves(min_places=1)}
+    assert all(m["radio"] == "BLE" for k, m in mv.items() if k.startswith("AA:BB:CC")), mv
+    assert {"channel": 36, "band": "5", "devices": 1, "off_centre": 1} in s5.channels()
+    s5.finder()                                     # runs with the phone-service check
+print("review fixes: local dates, corrections, radios, 5 GHz channels, rebuild order")
+
+# The MCP server's police-maker hints are the review page's list.
+import importlib.util as _ilu
+_spec = _ilu.spec_from_file_location("airwatch_mcp", os.path.join(_root, "mcp", "airwatch_mcp.py"))
+_mcp = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_mcp)
+assert set(_mcp.POLICE_HINTS) == set(_st.POLICE_HINTS), set(_st.POLICE_HINTS) ^ set(_mcp.POLICE_HINTS)
+print("MCP police hints match the store's")
 

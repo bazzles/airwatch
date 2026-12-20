@@ -5,6 +5,15 @@ services:
     image: ghcr.io/nullexxx/airwatch-receiver:latest
     container_name: airwatch-receiver
     restart: unless-stopped
+    # Nothing in it can gain privileges it did not start with.
+    security_opt:
+      - no-new-privileges:true
+    # Tighter still, if ./data is owned by root (or writable by everyone): no
+    # root powers at all and a read-only system. On a NAS share owned by another
+    # user, cap_drop stops it writing its data - test before relying on it.
+    # cap_drop: [ALL]
+    # read_only: true
+    # tmpfs: [/tmp]
     ports:
       - "8077:8077"
     environment:
@@ -32,6 +41,8 @@ services:
     image: ghcr.io/nullexxx/airwatch-builder:latest
     container_name: airwatch-builder
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       AIRWATCH_INTERVAL_MIN: "30"          # how often to look for new commits
       # AIRWATCH_REPO: "https://github.com/nullexxx/airwatch.git"

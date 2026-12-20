@@ -4,7 +4,9 @@ The raw uploads under <data>/YYYY-MM-DD/ stay the source of truth. Each one is
 read into airwatch.db once; delete the database and it is rebuilt from them.
 """
 import contextlib
+import copy
 import datetime
+import functools
 import glob
 import json
 import math
@@ -16,14 +18,14 @@ import time
 
 import logparse
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, kind TEXT, size INTEGER, ingested REAL);
 CREATE TABLE IF NOT EXISTS marks(
   id INTEGER PRIMARY KEY, drive INT, mark INT, saw TEXT, type TEXT, uptime INT, heard INT,
   time TEXT, lat REAL, lon REAL, mph REAL, alerting TEXT, lead TEXT, last_alert TEXT,
-  followup_of INT, header TEXT, UNIQUE(drive, mark, uptime));
+  followup_of INT, header TEXT, UNIQUE(drive, mark, uptime, saw));
 CREATE TABLE IF NOT EXISTS lines(
   id INTEGER PRIMARY KEY, mark_id INT, kind TEXT, mac TEXT, rssi INT, best INT, ch INT,
   ssid TEXT, name TEXT, cid TEXT, svc TEXT, wps TEXT, vie TEXT, frames TEXT, peer TEXT,
@@ -65,6 +67,9 @@ HOME_SSID = re.compile(r"^(FIOS|VERIZON|TMOBILE|XFINITY|ATT|SPECTRUM|MYSPECTRUM|
 # Bluetooth company IDs the board treats as phone-type (blePhoneCompanyIds):
 # Apple, Microsoft, Samsung. Kept in marks, left out of background samples.
 PHONE_TYPE_CIDS = {"004C", "0006", "0075"}
+# ... and services: Google Fast Pair / Nearby / Find My Device, Eddystone. The
+# firmware's blePhoneServiceIds: also kept out of background samples.
+PHONE_TYPE_SVCS = {"FCF1", "FEF3", "FE9F", "FE2C", "FEAA"}
 
 # Bluetooth names of smart-home gear (lights, garage openers, solar, plugs).
 HOME_BLE_NAME = re.compile(r"^(GOVEE|IHOMENT|ELK-BLE|NANOLEAF|MYQ|C-BY-GE|ENVOY|DREO|IOTBT|\[TV\]|"
@@ -87,6 +92,25 @@ HOME_VENDOR = ("ARCADYAN", "SERCOMM", "VANTIVA", "TECHNICOLOR", "COMMSCOPE", "AR
                # business / store Wi-Fi: fixed to a building, not in a cruiser
                "MIST SYSTEMS", "CISCO MERAKI", "RUCKUS", "ARUBA", "HEWLETT PACKARD ENTERPRISE",
                "FORTINET", "EXTREME NETWORKS")
+
+
+try:
+    from zoneinfo import ZoneInfo
+    _LOCAL_TZ = ZoneInfo(os.environ.get("AIRWATCH_TZ", "America/New_York"))
+except Exception:                     # no tz database: fixed Eastern standard time
+    _LOCAL_TZ = datetime.timezone(datetime.timedelta(hours=-5))
+
+
+def local_day(iso):
+    """'2026-11-25T23:29:18Z' -> the local calendar date ('2026-11-25'), EST or EDT
+    as it was then (AIRWATCH_TZ). An evening drive past 7 / 8 pm is one day, not two."""
+    if not iso:
+        return None
+    try:
+        t = datetime.datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        return t.astimezone(_LOCAL_TZ).strftime("%Y-%m-%d")
+    except ValueError:
+        return iso[:10]
 
 
 def iso_minus(iso, ms):
@@ -484,9 +508,34 @@ def _span_m(pts, need_m):
     return max(dist_m(a[0], a[1], b[0], b[1]) for i, a in enumerate(uniq) for b in uniq[i + 1:])
 
 
+def cached(fn):
+    """Read-only projections of the whole database (fixed spots, movers, the
+    quiet lists, the finder ...) are kept until the next ingest: the database
+    only changes there. Each caller gets its own copy, so nothing it does to
+    the result reaches the cache."""
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        key = (fn.__name__, repr(args), repr(sorted(kwargs.items())))
+        stamp = (self._gen, getattr(self.vendors, "version", 0))
+        with self._cache_lock:
+            hit = self._cache.get(key)
+        if hit and hit[0] == stamp:
+            return copy.deepcopy(hit[1])
+        value = fn(self, *args, **kwargs)
+        with self._cache_lock:
+            if len(self._cache) > 64:
+                self._cache.clear()
+            self._cache[key] = (stamp, value)
+        return copy.deepcopy(value)
+    return wrapper
+
+
 class Store:
     def __init__(self, data_dir, vendors, log=print):
         self.data = data_dir
+        self._gen = 0                     # +1 whenever the database changes (ingest)
+        self._cache = {}
+        self._cache_lock = threading.Lock()
         # AIRWATCH_DB: keep the index on a local disk when data/ is on NFS or
         # SMB (SQLite's WAL mode needs local file locking). It is rebuilt from
         # the raw uploads whenever it is missing, so a plain Docker volume is fine.
@@ -527,9 +576,22 @@ class Store:
             c.close()
 
     # ---------------- ingest ----------------
+    @staticmethod
+    def _file_time(path):
+        """When a file was written, from its name: uploads are <date>/<HHMMSS>_...,
+        review notes notes/<YYYYmmdd-HHMMSS-...>_review_marks.log. Replaying in
+        this order keeps the newest correction of a mark the one that counts."""
+        folder, name = os.path.basename(os.path.dirname(path)), os.path.basename(path)
+        m = re.match(r"(\d{8})-(\d{6})", name)
+        if m:
+            return m.group(1) + m.group(2) + name
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", folder):
+            return folder.replace("-", "") + name[:6] + name
+        return "0" + name
+
     def ingest_all(self):
         n = 0
-        for path in sorted(glob.glob(os.path.join(self.data, "*", "*.log"))):
+        for path in sorted(glob.glob(os.path.join(self.data, "*", "*.log")), key=self._file_time):
             n += self.ingest(path)
         if n:
             self.log(f"index: read {n} new upload file(s)")
@@ -588,6 +650,7 @@ class Store:
                       int(a["cluster"]), a["asked"], a["wps"], a["raw"])
                      for a in logparse.parse_alerts(text)])
             c.execute("INSERT INTO files VALUES(?,?,?,?)", (path, kind, os.path.getsize(path), time.time()))
+        self._gen += 1                    # cached projections are out of date
         return 1
 
     # ---------------- helpers ----------------
@@ -619,7 +682,8 @@ class Store:
         q = "SELECT * FROM marks" + ("" if samples else " WHERE saw IS NOT 'AUTO'") + " ORDER BY drive, mark"
         for r in c.execute(q):
             d = dict(r)
-            d["saw_effective"] = saw.get((d["drive"], d["mark"]), d["saw"])
+            # a correction is for a mark; a background sample with the same number is not it
+            d["saw_effective"] = d["saw"] if d["saw"] == "AUTO" else saw.get((d["drive"], d["mark"]), d["saw"])
             d["kind"] = self._kind(d["saw_effective"], d["type"])
             rows.append(d)
         return rows
@@ -685,14 +749,17 @@ class Store:
     def marks(self):
         with self.db() as c:
             out = []
+            alerts, notes = {}, {}
+            for l in c.execute("SELECT mark_id, kind, mac, tier, label, ssid, rssi, best FROM lines WHERE kind IN "
+                               "('ALERT','EARLIER') ORDER BY kind, best DESC"):
+                d = dict(l)
+                alerts.setdefault(d.pop("mark_id"), []).append(d)
+            for n in c.execute("SELECT drive, mark, saw, text FROM notes ORDER BY rowid"):
+                notes.setdefault((n["drive"], n["mark"]), []).append({"saw": n["saw"], "text": n["text"]})
             for m in reversed(self._marks(c)):
-                alerts = [dict(l) for l in c.execute(
-                    "SELECT kind, mac, tier, label, ssid, rssi, best FROM lines WHERE mark_id=? AND kind IN "
-                    "('ALERT','EARLIER') ORDER BY kind, best DESC", (m["id"],))]
                 m.pop("header", None)
-                m["alert_lines"] = alerts
-                m["notes"] = [dict(n) for n in c.execute(
-                    "SELECT saw, text FROM notes WHERE drive=? AND mark=?", (m["drive"], m["mark"]))]
+                m["alert_lines"] = alerts.get(m["id"], [])
+                m["notes"] = notes.get((m["drive"], m["mark"]), [])
                 out.append(m)
             return out
 
@@ -1006,6 +1073,7 @@ class Store:
             return {"alerting": alerting[:100], "sightings": sightings[:200],
                     "police_drive_count": len({marks[i]["drive"] for i in police_ids})}
 
+    @cached
     def fixed(self, radius_m=300, min_drives=3, police_spot_m=500):
         """Transmitters that alerted and keep turning up at the same spot on different drives.
         Stationary needs min_drives separate drives (two can be coincidence or a habit). Anything
@@ -1029,17 +1097,19 @@ class Store:
                     pos.setdefault(r["mac"], []).append((r["drive"], r["lat"], r["lon"]))
             # heard at a mark where you said police were there: never offer to quiet it
             saw = self._saw(c)
-            police_marks = {r["id"] for r in c.execute("SELECT id, drive, mark, saw FROM marks")
+            police_marks = {r["id"] for r in c.execute("SELECT id, drive, mark, saw FROM marks WHERE saw IS NOT 'AUTO'")
                             if saw.get((r["drive"], r["mark"]), r["saw"]) == "POLICE"}
             at_police = {r["mac"] for r in c.execute("SELECT mark_id, mac FROM lines") if r["mark_id"] in police_marks}
             police_spots = [(r["lat"], r["lon"]) for r in c.execute("SELECT id, lat, lon FROM marks WHERE lat IS NOT NULL")
                             if r["id"] in police_marks]
             info = {}
-            for r in c.execute("SELECT mac, label, ssid, tier FROM alerts UNION ALL SELECT mac, label, ssid, tier "
-                               "FROM lines WHERE kind IN ('ALERT','EARLIER')"):
+            # newest label / network name (by time), not the alphabetically last
+            for r in c.execute("SELECT mac, label, ssid, tier, time AS t FROM alerts UNION ALL SELECT l.mac, l.label, "
+                               "l.ssid, l.tier, m.time AS t FROM lines l JOIN marks m ON m.id = l.mark_id "
+                               "WHERE l.kind IN ('ALERT','EARLIER') ORDER BY t"):
                 e = info.setdefault(r["mac"], {"label": None, "ssid": None, "tiers": set()})
-                e["label"] = max(filter(None, (e["label"], r["label"])), default=None)
-                e["ssid"] = max(filter(None, (e["ssid"], r["ssid"])), default=None)
+                e["label"] = r["label"] or e["label"]
+                e["ssid"] = r["ssid"] or e["ssid"]
                 e["tiers"].add(r["tier"])
             for e in info.values():
                 e["tier"] = strongest_tier(e["tiers"] & {"HIGH", "LOW", "ECHO"}) or strongest_tier(e["tiers"])
@@ -1065,6 +1135,7 @@ class Store:
         out.sort(key=lambda e: (not e["stationary"], not e["watching"], -len(e["drives"])))
         return out
 
+    @cached
     def auto_quiet(self, keep=(), min_days=2, min_ratio=0.8, radius_m=300):
         """Stationary MAYBE routers that quiet themselves (the owner's choice: it is
         often too dark to confirm "nothing there" with the button). All of:
@@ -1083,7 +1154,7 @@ class Store:
             for r in c.execute("SELECT mac, label, time FROM alerts"):
                 labels.setdefault(r["mac"], set()).add(r["label"] or "")
                 if r["time"]:
-                    days.setdefault(r["mac"], set()).add(r["time"][:10])
+                    days.setdefault(r["mac"], set()).add(local_day(r["time"]))
             for r in c.execute("SELECT mac, label FROM lines WHERE kind IN ('ALERT','EARLIER')"):
                 labels.setdefault(r["mac"], set()).add(r["label"] or "")
             # where each drive went: everything with a position on it
@@ -1120,6 +1191,7 @@ class Store:
         out.sort(key=lambda e: (-e["drives"], e["mac"]))
         return out
 
+    @cached
     def police_spots(self, min_days=3, radius_m=300, max_spots=16):
         """Known police spots: places (within radius_m, ~1,000 ft) where the
         owner pressed "police" on min_days or more different days (Eastern
@@ -1130,8 +1202,7 @@ class Store:
             marks = [m for m in self._marks(c) if m["saw_effective"] == "POLICE" and m["lat"] is not None]
         spots = []
         for m in sorted(marks, key=lambda m: m["time"] or ""):
-            local = iso_minus(m["time"], 5 * 3600 * 1000)           # Eastern date (EST)
-            day = local[:10] if local else f"drive {m['drive']}"
+            day = local_day(m["time"]) or f"drive {m['drive']}"   # local date (EST / EDT)
             near = [s for s in spots if dist_m(s["lat"], s["lon"], m["lat"], m["lon"]) <= radius_m]
             if near:
                 s = min(near, key=lambda s: dist_m(s["lat"], s["lon"], m["lat"], m["lon"]))
@@ -1149,6 +1220,7 @@ class Store:
         out.sort(key=lambda s: -len(s["days"]))
         return out[:max_spots]
 
+    @cached
     def known_units(self, forget=(), moved_m=1609, max_units=16):
         """Known police units: one exact device that was alerting at an encounter
         where the owner saw police, and that has since been heard at least
@@ -1172,6 +1244,10 @@ class Store:
                     at_hit.setdefault(r["mark_id"], []).append(r)
                 if r["mark_id"] in false and r["tier"] in ("HIGH", "LOW", "ECHO"):
                     bad.add(r["mac"])
+                if r["tier"] == "IGNORED_FLEET":           # a Fire / EMS / transit fleet: never a police unit
+                    bad.add(r["mac"])
+            for r in c.execute("SELECT DISTINCT mac FROM lines WHERE alerted = 'IGNORED_FLEET'"):
+                bad.add(r["mac"])
             # Merely alerting alongside the real thing is not enough (a fleet
             # router passing at the same moment): the device must have LED the
             # encounter - the only device alerting under the mark's lead label
@@ -1215,6 +1291,7 @@ class Store:
         out.sort(key=lambda e: -e["confirmed"])                  # ... within the most confirmed
         return out[:max_units]
 
+    @cached
     def le_sites(self, keep=(), min_days=2, min_ratio=0.8, radius_m=300):
         """Agency networks that are always at the same spot: an LE site (a State
         Police office, a campus police building). The owner's choice: no beep for
@@ -1236,7 +1313,7 @@ class Store:
                 labels.setdefault(r["mac"], set()).add(r["label"] or "")
                 whys.setdefault(r["mac"], set()).add(r["why"] or "")
                 if r["time"]:
-                    days.setdefault(r["mac"], set()).add(r["time"][:10])
+                    days.setdefault(r["mac"], set()).add(local_day(r["time"]))
             for r in c.execute("SELECT mac, label, why FROM lines WHERE kind IN ('ALERT','EARLIER')"):
                 labels.setdefault(r["mac"], set()).add(r["label"] or "")
                 whys.setdefault(r["mac"], set()).add(r["why"] or "")
@@ -1272,6 +1349,7 @@ class Store:
         out.sort(key=lambda e: (-e["drives"], e["mac"]))
         return out
 
+    @cached
     def moves(self, place_m=500, min_places=3, with_you_m=1000):
         """Devices heard in several separate places: a vehicle, not a building.
         place_m apart counts as another place; min_places needed to be listed.
@@ -1296,10 +1374,17 @@ class Store:
             alerted = {}
             for r in c.execute("SELECT mac, tier FROM alerts WHERE tier IN ('HIGH','LOW','ECHO')"):
                 alerted[r["mac"]] = strongest_tier((alerted.get(r["mac"]), r["tier"]))
+            # the newest label / name / network name it showed, and which radio:
+            # kind is also ALERT / EARLIER, so MAX(kind) made a BLE device "WIFI"
             info = {}
-            for r in c.execute("SELECT mac, MAX(label) AS label, MAX(ssid) AS ssid, MAX(name) AS name, MAX(kind) AS kind "
-                               "FROM lines GROUP BY mac"):
-                info[r["mac"]] = dict(r)
+            for r in c.execute("SELECT mac, label, ssid, name FROM lines ORDER BY id"):
+                e = info.setdefault(r["mac"], {"mac": r["mac"], "label": None, "ssid": None, "name": None, "kind": "WIFI"})
+                for k in ("label", "ssid", "name"):
+                    if r[k]:
+                        e[k] = r[k]
+            for r in c.execute("SELECT DISTINCT mac FROM lines WHERE kind = 'BLE' OR src = 'BLE'"):
+                if r["mac"] in info:
+                    info[r["mac"]]["kind"] = "BLE"
         out = []
         for mac, p in pts.items():
             vendor = self.vendor(mac)
@@ -1382,6 +1467,7 @@ class Store:
                             "lead": m["lead"], "alerting": m["alerting"], "candidates": cand[:25]})
             return {"sightings": out, "total_marks": total, "encounters": len(set(enc.values()))}
 
+    @cached
     def channels(self):
         """Wi-Fi channels heard: for devices that say which channel they are on
         (apch=), how many, and how many were caught while the board was tuned
@@ -1393,9 +1479,11 @@ class Store:
                 e["macs"].add(r["mac"])
                 if r["ch"] is not None and r["ch"] != r["apch"]:
                     e["off"].add(r["mac"])
-        return [{"channel": k, "devices": len(v["macs"]), "off_centre": len(v["off"])}
-                for k, v in sorted(out.items()) if 1 <= k <= 14]
+        return [{"channel": k, "band": "2.4" if k <= 14 else "5", "devices": len(v["macs"]),
+                 "off_centre": len(v["off"])}
+                for k, v in sorted(out.items()) if 1 <= k <= 177]
 
+    @cached
     def scorecard(self):
         """Per signature label: how often it alerted, and how its alerts lined up
         with what you marked. For keeping, demoting or deleting signatures."""
@@ -1488,6 +1576,7 @@ class Store:
         pts.sort(key=lambda p: p["time"] or "")
         return pts
 
+    @cached
     def finder(self):
         """Signature finder: every detail logged about the devices in each
         snapshot, counted where you saw police versus everywhere else (other
@@ -1503,7 +1592,7 @@ class Store:
             base = set(snaps) - police - during - unsure      # "not sure" is not evidence either way
             logs_joins = {i for i, m in snaps.items() if "phone_shed=" in (m["header"] or "")}
             feats = {}   # (type, value) -> {"police": set(mark ids), "base": set(mark ids), "ex": [...], "caught": bool}
-            for l in c.execute("SELECT mark_id, kind, mac, rssi, ssid, name, cid, adv, wps, vie, frames, probes, "
+            for l in c.execute("SELECT mark_id, kind, mac, rssi, ssid, name, cid, svc, adv, wps, vie, frames, probes, "
                                "joined, fp, alerted, addr FROM lines WHERE kind IN ('WIFI','BLE')"):
                 mid = l["mark_id"]
                 if mid not in snaps or mid in during:
@@ -1543,8 +1632,9 @@ class Store:
                     # The board keeps phone-type adverts (a random address with an
                     # Apple / Microsoft / Samsung ID, no signature) out of background
                     # samples, so they may only be compared with other marks.
-                    e["phone"] |= (l["kind"] == "BLE" and l["addr"] != "public"
-                                   and (l["cid"] or "").upper() in PHONE_TYPE_CIDS and not l["alerted"])
+                    e["phone"] |= (l["kind"] == "BLE" and l["addr"] != "public" and not l["alerted"]
+                                   and ((l["cid"] or "").upper() in PHONE_TYPE_CIDS
+                                        or (l["svc"] or "").upper() in PHONE_TYPE_SVCS))
                     (e["police"] if mid in police else e["base"]).add(mid)
                     e["caught"] |= l["alerted"] in ALERT_TIERS
                     e["macs"].add(l["mac"])
