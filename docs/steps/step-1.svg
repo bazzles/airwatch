@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1048 1116" width="1048" height="1116" font-family="Helvetica, Arial, sans-serif"><style>.t{font-size:22px;font-weight:700;fill:#111}.st{font-size:14px;fill:#444}.pcb{fill:#e8d8a4;stroke:#b39b55;stroke-width:2}.hole{fill:#fff8e1;stroke:#c9b06a;stroke-width:1}.n{font-size:10px;fill:#666;text-anchor:middle}.nb{font-size:10px;fill:#222;font-weight:700;text-anchor:middle}.rl{font-size:13px;font-weight:700}.xiao{fill:#2f6f4f;stroke:#174030;stroke-width:2}.usb{fill:#9aa0a6;stroke:#555}.bl{font-size:13px;font-weight:700;fill:#fff;text-anchor:middle}.bs{font-size:12px;fill:#d7f5e5;text-anchor:middle}.bs2{font-size:12px;font-weight:700;fill:#174030;text-anchor:middle}.pad{fill:#c0c0c0;stroke:#555;stroke-width:1}.pl{font-size:10px;font-weight:700;fill:#174030}.pli{font-size:10px;font-weight:700;fill:#fff}.jst{fill:#f6f6f6;stroke:#666;stroke-width:1.5}.fem{fill:#555;stroke:#111;stroke-width:1}.cl{font-size:10px;fill:#222;text-anchor:middle;font-weight:700}.ct{font-size:12px;font-weight:700;fill:#222;text-anchor:middle}.wn{font-size:11px;font-weight:700;fill:#111;text-anchor:middle}.lg{font-size:13px;fill:#222}.tx{font-size:14px;fill:#222}.txb{font-size:14px;fill:#111;font-weight:700}.mono{font-family:Menlo,Consolas,monospace;font-size:13px}</style><rect width="1048" height="1116" fill="#fff"/><text x="24" y="30" class="t">Step 1 - Headers and connectors (top side)</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1048 1136" width="1048" height="1136" font-family="Helvetica, Arial, sans-serif"><style>.t{font-size:22px;font-weight:700;fill:#111}.st{font-size:14px;fill:#444}.pcb{fill:#e8d8a4;stroke:#b39b55;stroke-width:2}.hole{fill:#fff8e1;stroke:#c9b06a;stroke-width:1}.n{font-size:10px;fill:#666;text-anchor:middle}.nb{font-size:10px;fill:#222;font-weight:700;text-anchor:middle}.rl{font-size:13px;font-weight:700}.xiao{fill:#2f6f4f;stroke:#174030;stroke-width:2}.usb{fill:#9aa0a6;stroke:#555}.bl{font-size:13px;font-weight:700;fill:#fff;text-anchor:middle}.bs{font-size:12px;fill:#d7f5e5;text-anchor:middle}.bs2{font-size:12px;font-weight:700;fill:#174030;text-anchor:middle}.pad{fill:#c0c0c0;stroke:#555;stroke-width:1}.pl{font-size:10px;font-weight:700;fill:#174030}.pli{font-size:10px;font-weight:700;fill:#fff}.jst{fill:#f6f6f6;stroke:#666;stroke-width:1.5}.fem{fill:#555;stroke:#111;stroke-width:1}.cl{font-size:10px;fill:#222;text-anchor:middle;font-weight:700}.ct{font-size:12px;font-weight:700;fill:#222;text-anchor:middle}.wn{font-size:11px;font-weight:700;fill:#111;text-anchor:middle}.lg{font-size:13px;fill:#222}.tx{font-size:14px;fill:#222}.txb{font-size:14px;fill:#111;font-weight:700}.mono{font-family:Menlo,Consolas,monospace;font-size:13px}</style><rect width="1048" height="1136" fill="#fff"/><text x="24" y="30" class="t">Step 1 - Headers and connectors (top side)</text>
 <text x="24" y="52" class="st">Top view (the parts side). Orange outlines: what goes on in this step.</text>
 <rect x="64" y="136" width="920" height="740" rx="10" class="pcb"/>
 <circle cx="89.0" cy="161.0" r="3.4" class="hole"/>
@@ -883,11 +883,11 @@
 <rect x="114.0" y="546.0" width="10" height="10" class="pad"/><text x="119.0" y="577.0" class="cl">SW</text>
 <rect x="144.0" y="546.0" width="10" height="10" class="pad"/><text x="149.0" y="577.0" class="cl">GND</text>
 <text x="134.0" y="593.0" class="ct">J5 Button</text>
-<rect x="196.0" y="539.0" width="56.0" height="24" rx="3" class="jst" opacity="1.00"/>
-<rect x="192.0" y="535.0" width="64.0" height="32" rx="5" fill="none" stroke="#e8590c" stroke-width="3"/>
-<rect x="204.0" y="546.0" width="10" height="10" class="pad"/><text x="209.0" y="577.0" class="cl">+</text>
-<rect x="234.0" y="546.0" width="10" height="10" class="pad"/><text x="239.0" y="577.0" class="cl">-</text>
-<text x="224.0" y="593.0" class="ct">J4 Buzzer</text>
+<rect x="796.0" y="539.0" width="56.0" height="24" rx="3" class="jst" opacity="1.00"/>
+<rect x="792.0" y="535.0" width="64.0" height="32" rx="5" fill="none" stroke="#e8590c" stroke-width="3"/>
+<rect x="804.0" y="546.0" width="10" height="10" class="pad"/><text x="809.0" y="577.0" class="cl">+</text>
+<rect x="834.0" y="546.0" width="10" height="10" class="pad"/><text x="839.0" y="577.0" class="cl">-</text>
+<text x="824.0" y="593.0" class="ct">J4 Buzzer</text>
 <rect x="286.0" y="539.0" width="86.0" height="24" rx="3" class="jst" opacity="1.00"/>
 <rect x="282.0" y="535.0" width="94.0" height="32" rx="5" fill="none" stroke="#e8590c" stroke-width="3"/>
 <rect x="294.0" y="546.0" width="10" height="10" class="pad"/><text x="299.0" y="577.0" class="cl">DIN</text>
@@ -896,10 +896,10 @@
 <text x="329.0" y="593.0" class="ct">J3 LED</text>
 <rect x="436.0" y="539.0" width="116.0" height="24" rx="3" class="jst" opacity="1.00"/>
 <rect x="432.0" y="535.0" width="124.0" height="32" rx="5" fill="none" stroke="#e8590c" stroke-width="3"/>
-<rect x="444.0" y="546.0" width="10" height="10" class="pad"/><text x="449.0" y="577.0" class="cl">SDA</text>
-<rect x="474.0" y="546.0" width="10" height="10" class="pad"/><text x="479.0" y="577.0" class="cl">SCL</text>
-<rect x="504.0" y="546.0" width="10" height="10" class="pad"/><text x="509.0" y="577.0" class="cl">3V3</text>
-<rect x="534.0" y="546.0" width="10" height="10" class="pad"/><text x="539.0" y="577.0" class="cl">GND</text>
+<rect x="444.0" y="546.0" width="10" height="10" class="pad"/><text x="449.0" y="577.0" class="cl">GND</text>
+<rect x="474.0" y="546.0" width="10" height="10" class="pad"/><text x="479.0" y="577.0" class="cl">3V3</text>
+<rect x="504.0" y="546.0" width="10" height="10" class="pad"/><text x="509.0" y="577.0" class="cl">SCL</text>
+<rect x="534.0" y="546.0" width="10" height="10" class="pad"/><text x="539.0" y="577.0" class="cl">SDA</text>
 <text x="494.0" y="593.0" class="ct">J2 OLED</text>
 <rect x="616.0" y="779.0" width="146.0" height="24" rx="3" class="fem" opacity="1.00"/>
 <rect x="612.0" y="775.0" width="154.0" height="32" rx="5" fill="none" stroke="#e8590c" stroke-width="3"/>
@@ -909,11 +909,17 @@
 <rect x="714.0" y="786.0" width="10" height="10" class="pad"/><text x="719.0" y="817.0" class="cl">RX</text>
 <rect x="744.0" y="786.0" width="10" height="10" class="pad"/><text x="749.0" y="817.0" class="cl">PPS</text>
 <text x="689.0" y="833.0" class="ct">G1 GPS</text>
+<rect x="671.0" y="368.0" width="141.0" height="96.0" rx="10" fill="#3b6fb6" stroke="#1d3f73" stroke-width="1.5" opacity="1.00"/><rect x="671.0" y="437.1" width="141.0" height="26.9" fill="#dfe7f3" opacity="1.00"/>
+<text x="741.5" y="390.0" class="bl">C1 470uF</text><text x="741.5" y="458.0" class="cl">- stripe -</text>
+<rect x="667.0" y="364.0" width="149.0" height="104.0" rx="12" fill="none" stroke="#e8590c" stroke-width="3"/>
+<text x="671.0" y="395.0" class="cl">C1+</text>
+<text x="671.0" y="425.0" class="cl">C1-</text>
 <text x="24" y="936" class="txb" xml:space="preserve">Female headers for the XIAOs: six 7-pin pieces (two per board) on rows 1 to 7.</text>
 <text x="24" y="956" class="tx" xml:space="preserve">Bluetooth board: columns 3 and 9.   Main board: columns 12 and 18.   5 GHz board: columns 21 and 27.</text>
 <text x="24" y="976" class="tx" xml:space="preserve">Push the headers onto each XIAO's pins first, then set the XIAO on the board USB-C toward the back</text>
 <text x="24" y="996" class="tx" xml:space="preserve">edge, so the spacing is exact. Solder (step 2), then pull the XIAOs out again until the end.</text>
 <text x="24" y="1016" class="txb" xml:space="preserve">G1, the GPS socket: one 5-pin female header, row 22, columns 19 to 23.</text>
 <text x="24" y="1036" class="txb" xml:space="preserve">J2 to J5: JST-XH headers on row 14, the open side (where the plug goes in) toward the FRONT edge.</text>
-<text x="24" y="1056" class="tx" xml:space="preserve">J5 button: 2-3.  J4 buzzer: 5-6.  J3 LED: 8-10.  J2 screen: 13-16. The label under each pin is its job.</text>
-<text x="24" y="1076" class="tx" xml:space="preserve">Tip: hold everything down with masking tape before you turn the board over.</text></svg>
+<text x="24" y="1056" class="tx" xml:space="preserve">J5 button: 2-3.  J3 LED: 8-10.  J2 screen: 13-16.  J4 buzzer: 25-26. The label under each pin is its job.</text>
+<text x="24" y="1076" class="txb" xml:space="preserve">C1, 470 uF: legs through 20,9 (+) and 20,10 (-, striped side), body bent over flat to the right.</text>
+<text x="24" y="1096" class="tx" xml:space="preserve">Tip: hold everything down with masking tape before you turn the board over.</text></svg>

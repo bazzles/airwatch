@@ -39,11 +39,19 @@ RAILS = {"5V": (9, 2, 28), "GND": (10, 2, 28)}     # row, from col, to col (unde
 CONN_ROW = 14
 CONNS = {   # key: (first col, row, pin labels, title, what plugs in, kind)
     "J5": (2,  CONN_ROW, ["SW", "GND"], "Button", "mark button", "JST-XH 2-pin"),
-    "J4": (5,  CONN_ROW, ["+", "-"], "Buzzer", "buzzer", "JST-XH 2-pin"),
-    "J3": (8,  CONN_ROW, ["DIN", "5V", "GND"], "LED", "WS2812B LED", "JST-XH 3-pin"),
-    "J2": (13, CONN_ROW, ["SDA", "SCL", "3V3", "GND"], "OLED", "screen", "JST-XH 4-pin"),
+    "J4": (25, CONN_ROW, ["+", "-"], "Buzzer", "buzzer", "JST-XH 2-pin"),            # buzzer is front right
+    "J3": (8,  CONN_ROW, ["DIN", "5V", "GND"], "LED", "WS2812B LED", "JST-XH 3-pin"),   # LED is front left
+    # same order as the 0.96" screen's pins (GND VCC SCL SDA), so its lead is straight through
+    "J2": (13, CONN_ROW, ["GND", "3V3", "SCL", "SDA"], "OLED", "screen", "JST-XH 4-pin"),
     "G1": (GPS_COL0, GPS_ROW, GPS_PINS, "GPS", "ATGM336H GPS module", "5-pin female header"),
 }
+
+# C1: 470 uF electrolytic across the rails (the brownout capacitor). Its legs go through the
+# two rail holes in its column and are soldered to the rails underneath; the body is bent
+# over to lie flat on the top side along the rails, to the right (under the 5 GHz board,
+# well below it). Stripe (-) on the GND-rail side.
+CAP_COL = 20
+CAPHOLES = {(CAP_COL, 9): "+", (CAP_COL, 10): "-"}
 
 def pin(b, n):
     l, r, *_ = BOARDS[b]
@@ -124,10 +132,12 @@ HOPPABLE = PINHOLES - WIRED
 def route(a, b, occ):
     def goal(h, d):
         if isinstance(b, str):
-            return h[1] == RAILS[b][0] and h in RAILHOLES and d == "v" and not occ.get(h)
+            return (h[1] == RAILS[b][0] and h in RAILHOLES and d == "v" and not occ.get(h)
+                    and h not in CAPHOLES)
         return h == b
     def ok_enter(h, d):
         if goal(h, d): return True
+        if h in CAPHOLES: return False
         if h in JOINTS and h not in HOPPABLE: return False
         if h in RAILHOLES and d != "v": return False          # never run along a rail
         o = occ.get(h, {})
@@ -209,7 +219,7 @@ def cut_mm(n):
 CROSSED = {h for n, p in PATHS.items() for h in p[1:-1] if h in RAILHOLES}
 def tacks(net):
     row, a, b = RAILS[net]
-    t = {a, b} | {c for (c, r) in LANDINGS if r == row}
+    t = {a, b, CAP_COL} | {c for (c, r) in LANDINGS if r == row}
     while True:
         s = sorted(t); add = None
         for x, y in zip(s, s[1:]):
@@ -345,6 +355,25 @@ def board_panel(mir, *, title, sub, parts=1.0, rails=None, rail_tacks=False, wir
             s.append(f'<rect x="{xs[i] - 5:.1f}" y="{y - 5:.1f}" width="10" height="10" class="pad"/>'
                      f'<text x="{xs[i]:.1f}" y="{y + 26:.1f}" class="cl">{esc(lab)}</text>')
         s.append(f'<text x="{(min(xs) + max(xs)) / 2:.1f}" y="{y + 42:.1f}" class="ct">{key} {title}</text>')
+    # C1, lying on the top side
+    (cx0, cy0), (cx1, cy1) = xy(CAP_COL + 0.4, 7.9, mir), xy(CAP_COL + 5.1, 11.1, mir)
+    hlc = "C1" in highlight
+    if parts > 0 or hlc:
+        op = 1 if (not mir or hlc) else 0.3 * parts
+        s.append(f'<rect x="{min(cx0, cx1):.1f}" y="{cy0:.1f}" width="{abs(cx1 - cx0):.1f}" height="{cy1 - cy0:.1f}" rx="10" '
+                 f'fill="#3b6fb6" stroke="#1d3f73" stroke-width="1.5" opacity="{op:.2f}"/>'
+                 f'<rect x="{min(cx0, cx1):.1f}" y="{cy1 - (cy1 - cy0) * 0.28:.1f}" width="{abs(cx1 - cx0):.1f}" '
+                 f'height="{(cy1 - cy0) * 0.28:.1f}" fill="#dfe7f3" opacity="{op:.2f}"/>')
+        if not mir:
+            mx = (cx0 + cx1) / 2
+            s.append(f'<text x="{mx:.1f}" y="{cy0 + 22:.1f}" class="bl">C1 470uF</text>'
+                     f'<text x="{mx:.1f}" y="{cy1 - 6:.1f}" class="cl">- stripe -</text>')
+        if hlc:
+            s.append(f'<rect x="{min(cx0, cx1) - 4:.1f}" y="{cy0 - 4:.1f}" width="{abs(cx1 - cx0) + 8:.1f}" height="{cy1 - cy0 + 8:.1f}" '
+                     f'rx="12" fill="none" stroke="#e8590c" stroke-width="3"/>')
+    for h, lab in CAPHOLES.items():
+        x, y = xy(*h, mir)
+        s.append(f'<text x="{x + 12:.1f}" y="{y - 6:.1f}" class="cl">{"C1" + lab}</text>')
     # solder joints: done (grey dot), new (red ring)
     for h in joints_done:
         x, y = xy(*h, mir); s.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="5" fill="#8a8a8a" stroke="#555"/>')
@@ -406,14 +435,15 @@ for i, (title, kind, wires) in enumerate(STEPS, 1):
     if kind == "place":
         body = board_panel(False, title=title,
                            sub=["Top view (the parts side). Orange outlines: what goes on in this step."],
-                           parts=1.0, rails=0.25, highlight=set(BOARDS) | set(CONNS))
+                           parts=1.0, rails=0.25, highlight=set(BOARDS) | set(CONNS) | {"C1"})
         notes = ["!Female headers for the XIAOs: six 7-pin pieces (two per board) on rows 1 to 7.",
                  "Bluetooth board: columns 3 and 9.   Main board: columns 12 and 18.   5 GHz board: columns 21 and 27.",
                  "Push the headers onto each XIAO's pins first, then set the XIAO on the board USB-C toward the back",
                  "edge, so the spacing is exact. Solder (step 2), then pull the XIAOs out again until the end.",
                  "!G1, the GPS socket: one 5-pin female header, row 22, columns 19 to 23.",
                  "!J2 to J5: JST-XH headers on row 14, the open side (where the plug goes in) toward the FRONT edge.",
-                 "J5 button: 2-3.  J4 buzzer: 5-6.  J3 LED: 8-10.  J2 screen: 13-16. The label under each pin is its job.",
+                 "J5 button: 2-3.  J3 LED: 8-10.  J2 screen: 13-16.  J4 buzzer: 25-26. The label under each pin is its job.",
+                 f"!C1, 470 uF: legs through {CAP_COL},9 (+) and {CAP_COL},10 (-, striped side), body bent over flat to the right.",
                  "Tip: hold everything down with masking tape before you turn the board over."]
         nb, h = notes_block(PANEL_H + 10, notes)
     elif kind == "joints":
@@ -436,7 +466,7 @@ for i, (title, kind, wires) in enumerate(STEPS, 1):
                                 f"Red rings: solder the wire down at these {tk} holes."],
                            parts=0.35, rails=0.95, rail_tacks=True, joints_done=done)
         notes = ["!Cut two 75 mm lengths of bare wire (22 AWG). Straighten them (pull on both ends with pliers).",
-                 f"5V rail, row 9: solder at columns {', '.join(map(str, TACKS['5V']))}.",
+                 f"5V rail, row 9: solder at columns {', '.join(map(str, TACKS['5V']))}.  (Column {CAP_COL} on both rails is C1's legs.)",
                  f"GND rail, row 10: solder at columns {', '.join(map(str, TACKS['GND']))}.",
                  "Lay the wire over the holes, solder one end, pull it tight, solder the other end, then the rest.",
                  "!The two rails are side by side: check with the meter that they do NOT beep."]

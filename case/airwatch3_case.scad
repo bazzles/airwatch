@@ -6,7 +6,8 @@
 //   the wiring), held down by side lips; the lid closes behind it
 // - USB-C: the XIAOs' first pins are on the board's first row, so their ports sit at the
 //   back edge - three openings in the lid (power on the main board, flashing on the others)
-// - Front (driver side), as v4.3: 0.91" OLED C-frame, 12 mm buzzer ring, WS2812B LED ring
+// - Front (driver side): 0.96" 128x64 OLED screwed on 4 x M2 (or the v4.3 0.91" C-frame:
+//   oled_096 = false), 12 mm buzzer ring, WS2812B LED ring
 // - Roof, as v4.3: exposed GPS ceramic antenna pocket (front centre), the 6x6 button seat
 //   just left of it (in front of the antennas), and three RP-SMA bulkhead holes across the width
 // - GPS module: plugs into its own 5-pin female header (G1) on the perfboard, upside down
@@ -71,11 +72,33 @@ gps_brd_w    = 13.0;
 gps_brd_l    = 16.0;
 gps_pin_edge = 1.33;        // pin centre line to the module's near edge
 
+// ---------------- screen ----------------
+// true: 0.96" 128x64 SSD1306 module (27.3 x 27.8 mm board, 4 x M2 holes 23.5 mm apart),
+// mounted upside down (pin header at the bottom, so its lead runs back over the board
+// instead of into the GPS antenna trough; the firmware turns the picture round).
+// false: the 0.91" 128x32 module in the v4.3 C-frame.
+oled_096     = true;
+o96_w        = 27.3;
+o96_h        = 27.8;
+o96_hole     = 23.5;        // hole spacing, both ways, centred on the board
+o96_hole_d   = 2.4;         // M2 clearance
+o96_csk_d    = 4.2;         // M2 flat-head countersink (outside)
+o96_glass_t  = 1.5;
+o96_pcb_t    = 1.3;
+o96_stand    = o96_glass_t + 0.3;   // standoffs: the glass stays 0.3 mm off the wall
+o96_stand_d  = 3.4;         // on the module's corner pads, clear of the glass
+o96_aa_c     = 10.7;        // centre of the lit area, measured from the pin-header edge
+o96_win_w    = 24.0;        // lit area 21.7 x 10.9, plus a margin
+o96_win_h    = 13.0;
+o96_hdr_edge = 1.6;         // header pin centre line from that edge
+o96_gap      = 0.6;         // module's lower edge above the perfboard
+
 // Inner cavity
 W = pcb_w + 2 * pcb_clr;            // 90.6
 lip_h = 1.5;                        // lid alignment lip depth (into the case)
 D = pcb_l + 2 * pcb_clr + lip_h;    // 72.1 (the board stops just short of the lid lip)
-H = 32;                             // floor to roof (outer = 94.6 x 77.1 x 36 mm)
+// floor to roof: 36 with the 0.96" screen (outer 94.6 x 77.1 x 40 mm), 32 with the 0.91"
+H = oled_096 ? ceil(under_clr + pcb_t + o96_gap + o96_h + 1.5) : 32;
 
 // ---------------- built-in exposed GPS ceramic antenna pocket (v4.3, unchanged) ----------------
 // 20 x 6 x 6.1 mm ceramic antenna; coax exits front-left (+X) notch into bottom pass-through
@@ -143,13 +166,22 @@ function row_y(r) = board_y1 - pcb_margin_y - (r - 1) * pitch;   // row 1 = back
 xiao_z = board_top + hdr_h + pin_spacer;                          // XIAO board underside (16.6)
 usb_z  = xiao_z + xiao_pcb_t + 1.6;                               // USB-C centre height (19.2)
 
-buz_c   = [13.0, oled_cz];
-led_c   = [W - 13.0, oled_cz];
+o96_z0  = under_clr + pcb_t + o96_gap;                          // screen's lower (header) edge
+o96_cx  = W / 2;
+o96_wz  = o96_z0 + o96_aa_c;                                      // window centre height (16.9)
+o96_holes = [for (sx = [-1, 1], sz = [-1, 1]) [o96_cx + sx * o96_hole / 2, o96_z0 + o96_h / 2 + sz * o96_hole / 2]];
+front_z = oled_096 ? o96_wz : oled_cz;                            // buzzer and LED in line with the window
+// LED front left, buzzer front right (next to their connectors on the perfboard)
+led_c   = [13.0, front_z];
+buz_c   = [W - 13.0, front_z];
 gant_x0 = (W - gant_in_w) / 2;
 gant_y0 = 8.8;
-// Button: on the roof just left of the GPS antenna trough (as seen from the front), in
-// front of the antennas
-btn_c   = [gant_x0 - gant_wall - 9.5, gant_y0 + gant_in_l / 2];
+// Button: on the roof toward the left side (as seen from the front), in front of the left
+// antenna, level with the GPS antenna. button2 = true adds a seat in the mirror spot on
+// the right (no firmware for it yet).
+button2 = false;
+btn_c   = [15.0, gant_y0 + gant_in_l / 2];
+btns    = button2 ? [btn_c, [W - btn_c[0], btn_c[1]]] : [btn_c];
 // Antennas: the two 2.4 GHz radios (Bluetooth S3, main S3) on the outer holes, as far
 // apart as the roof allows; the 5 GHz C5 in the middle. Clear of the XIAOs behind them.
 sma_y   = 38.0;
@@ -247,14 +279,19 @@ module shell() {
             cube([gant_in_w + 2 * gant_wall, gant_in_l + gant_wall, total_drop + 0.01]);
         }
 
-        // --- 0.91" OLED 3-sided C-frame (v4.3) ---
-        oled_x_stop = oled_cx - oled_w / 2 - 0.3;
-        oled_rail_l = oled_w + 0.3 + oled_frame_t;
-        translate([oled_x_stop - oled_frame_t, 0, oled_cz - oled_h_clr / 2 - oled_frame_t])
-          cube([oled_frame_t, oled_frame_d, oled_h_clr + 2 * oled_frame_t]);
-        for (z = [oled_cz - oled_h_clr / 2 - oled_frame_t, oled_cz + oled_h_clr / 2])
-          translate([oled_x_stop - oled_frame_t, 0, z])
-            cube([oled_rail_l, oled_frame_d, oled_frame_t]);
+        if (oled_096) {
+          // --- 0.96" OLED: four standoffs on the front wall ---
+          for (h = o96_holes) translate([h[0], 0, h[1]]) rotate([-90, 0, 0]) cylinder(d = o96_stand_d, h = o96_stand);
+        } else {
+          // --- 0.91" OLED 3-sided C-frame (v4.3) ---
+          oled_x_stop = oled_cx - oled_w / 2 - 0.3;
+          oled_rail_l = oled_w + 0.3 + oled_frame_t;
+          translate([oled_x_stop - oled_frame_t, 0, oled_cz - oled_h_clr / 2 - oled_frame_t])
+            cube([oled_frame_t, oled_frame_d, oled_h_clr + 2 * oled_frame_t]);
+          for (z = [oled_cz - oled_h_clr / 2 - oled_frame_t, oled_cz + oled_h_clr / 2])
+            translate([oled_x_stop - oled_frame_t, 0, z])
+              cube([oled_rail_l, oled_frame_d, oled_frame_t]);
+        }
 
         // Buzzer ring (12.5 mm ID, 7 mm deep)
         translate([buz_c[0], 0, buz_c[1]]) rotate([-90, 0, 0]) difference() {
@@ -282,11 +319,18 @@ module shell() {
         cube([gant_notch_w, total_drop + 0.2, total_drop + 1]);
 
       // OLED window (45-deg exterior chamfer)
-      translate([W / 2, -front - 0.01, oled_cz])
+      ow = oled_096 ? o96_win_w : oled_win_w;
+      oh = oled_096 ? o96_win_h : oled_win_h;
+      translate([oled_096 ? o96_cx : W / 2, -front - 0.01, front_z])
         hull() {
-          translate([0, front, 0]) cube([oled_win_w, 0.02, oled_win_h], center = true);
-          cube([oled_win_w + 1.4, 0.02, oled_win_h + 1.4], center = true);
+          translate([0, front, 0]) cube([ow, 0.02, oh], center = true);
+          cube([ow + 1.4, 0.02, oh + 1.4], center = true);
         }
+      // 0.96" screen: M2 holes through wall and standoffs, countersunk outside (flat heads)
+      if (oled_096) for (h = o96_holes) translate([h[0], 0, h[1]]) rotate([-90, 0, 0]) {
+        translate([0, 0, -front - 1]) cylinder(d = o96_hole_d, h = front + o96_stand + 2);
+        translate([0, 0, -front - 0.01]) cylinder(d1 = o96_csk_d, d2 = o96_hole_d, h = (o96_csk_d - o96_hole_d) / 2);
+      }
 
       // Buzzer acoustic holes (7x)
       for (a = [0 : 60 : 300])
@@ -302,12 +346,14 @@ module shell() {
       // Three RP-SMA bulkhead holes (teardrop)
       for (s = smas) translate([s[0], s[1], H - 1]) tear_z(sma_hole, wall + 2);
 
-      // 6x6 tact button leg holes + shallow glue seat (near rear edge)
-      for (s = [-1, 1])
-        translate([btn_c[0] + s * btn_pitch / 2, btn_c[1], H - 1])
-          tear_z(btn_leg_d, wall + 2);
-      sloped_top_pocket(btn_c[0] - btn_body / 2 - fit, btn_c[1] - btn_body / 2 - fit,
-                        btn_body + 2 * fit, btn_body + 2 * fit, btn_seat_d);
+      // 6x6 tact button leg holes + shallow glue seat
+      for (b = btns) {
+        for (s = [-1, 1])
+          translate([b[0] + s * btn_pitch / 2, b[1], H - 1])
+            tear_z(btn_leg_d, wall + 2);
+        sloped_top_pocket(b[0] - btn_body / 2 - fit, b[1] - btn_body / 2 - fit,
+                          btn_body + 2 * fit, btn_body + 2 * fit, btn_seat_d);
+      }
     }
 
     for (ym = [gant_y0 + 5.5, gant_y0 + gant_in_l - 5.5]) {
@@ -389,8 +435,10 @@ module preview_parts() {
   color("Silver")      translate([gps_x0 + 1.5, gps_y0 + 2.0, gps_z + 1.2]) cube([10, 10, 2.3]);
   color("Silver")      translate([gps_x0 + 6.5, gps_y0 + 9.5, gps_z - 2.4]) cylinder(d = 5.5, h = 2.4);
   color("Goldenrod")   translate([gps_x0 + 2.5, gps_y0 + 13.2, gps_z - 2.3]) cylinder(d = 2.6, h = 2.3);
-  // connectors J2-J5 (row 14)
-  for (cc = [[2, 2], [5, 2], [8, 3], [13, 4]])
+  // 470 uF capacitor C1: legs in column 20 (rows 9 and 10), body lying flat along the rails to the right
+  color("SteelBlue") translate([col_x(20) + 1.0, (row_y(9) + row_y(10)) / 2, board_top + 4.0]) rotate([0, 90, 0]) cylinder(d = 8.0, h = 12.0);
+  // connectors J2-J5 (row 14): J5 button, J3 LED, J2 screen, J4 buzzer
+  for (cc = [[2, 2], [8, 3], [13, 4], [25, 2]])
     color("White") translate([col_x(cc[0]) - 2.5, row_y(14) - 2.9, board_top]) cube([cc[1] * pitch + 2.5, 5.8, 7]);
   // RP-SMA bulkheads (below the roof) and antennas
   for (s = smas) {
@@ -400,11 +448,19 @@ module preview_parts() {
     color("DimGray")   translate([s[0], s[1], H + wall + 8]) cylinder(d = 10, h = 60);              // antenna
   }
   // OLED, buzzer, LED, button
-  color("RoyalBlue") translate([oled_cx - 19.0, 1.1, oled_cz - 6.0]) cube([38.0, 2.7, 12.0]);
-  color("Black")     translate([oled_cx - 18.1, 3.8, oled_cz - 5.1]) cube([2.6, 14.0, 10.2]);
+  if (oled_096) {
+    // glass, board, pin header (bottom edge, pointing back) and a 4-pin DuPont housing on it
+    color("Black")     translate([o96_cx - 26.7 / 2, 0.3, o96_z0 + 4.1]) cube([26.7, o96_glass_t, 18.5]);
+    color("RoyalBlue") translate([o96_cx - o96_w / 2, o96_stand, o96_z0]) cube([o96_w, o96_pcb_t, o96_h]);
+    color("Black")     translate([o96_cx - 5.1, o96_stand + o96_pcb_t, o96_z0 + o96_hdr_edge - 1.27]) cube([10.2, 2.5, 2.54]);
+    color("DimGray")   translate([o96_cx - 5.1, o96_stand + o96_pcb_t + 2.5, o96_z0 + o96_hdr_edge - 1.3]) cube([10.2, 14.0, 2.6]);
+  } else {
+    color("RoyalBlue") translate([oled_cx - 19.0, 1.1, oled_cz - 6.0]) cube([38.0, 2.7, 12.0]);
+    color("Black")     translate([oled_cx - 18.1, 3.8, oled_cz - 5.1]) cube([2.6, 14.0, 10.2]);
+  }
   color("DimGray")   translate([buz_c[0], 0, buz_c[1]]) rotate([-90, 0, 0]) cylinder(d = buz_d, h = 9.5);
   color("White")     translate([led_c[0], 0, led_c[1]]) rotate([-90, 0, 0]) cylinder(d = led_d, h = 3.0);
-  color("Black")     translate([btn_c[0] - 3.1, btn_c[1] - 3.1, H + wall - btn_seat_d]) cube([6.2, 6.2, 3.5]);
+  for (b = btns) color("Black") translate([b[0] - 3.1, b[1] - 3.1, H + wall - btn_seat_d]) cube([6.2, 6.2, 3.5]);
   // GPS ceramic antenna in its roof pocket
   color("PeachPuff") translate([W / 2 - 3.0, gant_y0 + 0.25, H - gant_drop]) cube([6.0, 20.0, gant_h]);
 }

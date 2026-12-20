@@ -144,7 +144,8 @@ for 5 GHz, side by side on one perfboard; same pins for the parts above):
 
 Notes:
 - If the board reports "power dipped (brownout)" after a restart, add a 470 µF
-  capacitor across 5V and GND at the XIAO, or use a better cable or charger.
+  capacitor across 5V and GND at the XIAO, or use a better cable or charger. (The
+  three-board perfboard has it built in: C1.)
 - Only press BOOT once the board is powered. Holding it while you plug in starts
   the chip's USB flashing mode instead.
 
@@ -583,16 +584,22 @@ openscad -o lid.stl -D 'part="lid"' case/airwatch_case.scad
 [docs/perfboard.md](docs/perfboard.md): one 7 × 9 cm perfboard, used whole, with the
 Bluetooth S3, the main S3 and the 5 GHz C5. Same printing as v4.3 (PA6-CF, 0.16 mm, no
 supports; shell front-face down, lid outside down). Outside it measures about
-95 × 77 × 36 mm. Ready-made STLs: `case/airwatch3_shell.stl`, `case/airwatch3_lid.stl`.
+95 × 77 × 40 mm with the 0.96" screen (36 mm tall with the 0.91": `oled_096 = false`). Ready-made STLs: `case/airwatch3_shell.stl`, `case/airwatch3_lid.stl`.
 
 - **Perfboard:** slides in from the back like a drawer, on ledges along both side walls
   (4 mm underneath for the wiring), held down by side lips. The lid closes behind it.
 - **USB-C:** the XIAOs' first pins sit in the board's first row, so their ports are at the
   back edge. The lid has three openings, labelled BT / POWER / 5G: the car cable goes in
   POWER (the main board) only; the other two are for flashing, with the car cable unplugged.
-- **Front (driver side):** the v4.3 screen frame, buzzer ring and LED ring.
-- **Roof:** the v4.3 GPS ceramic antenna pocket (front centre), the button seat just left
-  of it (in front of the antennas), and three RP-SMA bulkhead holes spread across the width. The two 2.4 GHz radios
+- **Front (driver side):** a 0.96" 128 × 64 SSD1306 screen on 4 × M2 × 8 mm flat-head
+  screws from the front (countersunk) with nuts behind, on short standoffs so the glass
+  stays clear of the wall. It goes in upside down, pins at the bottom, so its lead runs
+  back over the board to J2; the firmware turns the picture round (that option, and a
+  layout for the taller screen, still need writing). LED ring on the left, buzzer ring
+  on the right.
+- **Roof:** the v4.3 GPS ceramic antenna pocket (front centre), the button seat toward
+  the left side (in front of the left antenna; `button2 = true` adds a second seat in the
+  mirror spot), and three RP-SMA bulkhead holes spread across the width. The two 2.4 GHz radios
   (Bluetooth and main) go on the outer two, the C5 in the middle.
 - **GPS module:** plugs into its own 5-pin female header (G1) on the perfboard, upside
   down with its shield up, so it slides in with the board.

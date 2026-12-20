@@ -873,20 +873,20 @@
 <rect x="924.0" y="546.0" width="10" height="10" class="pad"/><text x="929.0" y="577.0" class="cl">SW</text>
 <rect x="894.0" y="546.0" width="10" height="10" class="pad"/><text x="899.0" y="577.0" class="cl">GND</text>
 <text x="914.0" y="593.0" class="ct">J5 Button</text>
-<rect x="796.0" y="539.0" width="56.0" height="24" rx="3" class="jst" opacity="0.18"/>
-<rect x="834.0" y="546.0" width="10" height="10" class="pad"/><text x="839.0" y="577.0" class="cl">+</text>
-<rect x="804.0" y="546.0" width="10" height="10" class="pad"/><text x="809.0" y="577.0" class="cl">-</text>
-<text x="824.0" y="593.0" class="ct">J4 Buzzer</text>
+<rect x="196.0" y="539.0" width="56.0" height="24" rx="3" class="jst" opacity="0.18"/>
+<rect x="234.0" y="546.0" width="10" height="10" class="pad"/><text x="239.0" y="577.0" class="cl">+</text>
+<rect x="204.0" y="546.0" width="10" height="10" class="pad"/><text x="209.0" y="577.0" class="cl">-</text>
+<text x="224.0" y="593.0" class="ct">J4 Buzzer</text>
 <rect x="676.0" y="539.0" width="86.0" height="24" rx="3" class="jst" opacity="0.18"/>
 <rect x="744.0" y="546.0" width="10" height="10" class="pad"/><text x="749.0" y="577.0" class="cl">DIN</text>
 <rect x="714.0" y="546.0" width="10" height="10" class="pad"/><text x="719.0" y="577.0" class="cl">5V</text>
 <rect x="684.0" y="546.0" width="10" height="10" class="pad"/><text x="689.0" y="577.0" class="cl">GND</text>
 <text x="719.0" y="593.0" class="ct">J3 LED</text>
 <rect x="496.0" y="539.0" width="116.0" height="24" rx="3" class="jst" opacity="0.18"/>
-<rect x="594.0" y="546.0" width="10" height="10" class="pad"/><text x="599.0" y="577.0" class="cl">SDA</text>
-<rect x="564.0" y="546.0" width="10" height="10" class="pad"/><text x="569.0" y="577.0" class="cl">SCL</text>
-<rect x="534.0" y="546.0" width="10" height="10" class="pad"/><text x="539.0" y="577.0" class="cl">3V3</text>
-<rect x="504.0" y="546.0" width="10" height="10" class="pad"/><text x="509.0" y="577.0" class="cl">GND</text>
+<rect x="594.0" y="546.0" width="10" height="10" class="pad"/><text x="599.0" y="577.0" class="cl">GND</text>
+<rect x="564.0" y="546.0" width="10" height="10" class="pad"/><text x="569.0" y="577.0" class="cl">3V3</text>
+<rect x="534.0" y="546.0" width="10" height="10" class="pad"/><text x="539.0" y="577.0" class="cl">SCL</text>
+<rect x="504.0" y="546.0" width="10" height="10" class="pad"/><text x="509.0" y="577.0" class="cl">SDA</text>
 <text x="554.0" y="593.0" class="ct">J2 OLED</text>
 <rect x="286.0" y="779.0" width="146.0" height="24" rx="3" class="fem" opacity="0.18"/>
 <rect x="414.0" y="786.0" width="10" height="10" class="pad"/><text x="419.0" y="817.0" class="cl">VCC</text>
@@ -895,6 +895,9 @@
 <rect x="324.0" y="786.0" width="10" height="10" class="pad"/><text x="329.0" y="817.0" class="cl">RX</text>
 <rect x="294.0" y="786.0" width="10" height="10" class="pad"/><text x="299.0" y="817.0" class="cl">PPS</text>
 <text x="359.0" y="833.0" class="ct">G1 GPS</text>
+<rect x="236.0" y="368.0" width="141.0" height="96.0" rx="10" fill="#3b6fb6" stroke="#1d3f73" stroke-width="1.5" opacity="0.18"/><rect x="236.0" y="437.1" width="141.0" height="26.9" fill="#dfe7f3" opacity="0.18"/>
+<text x="401.0" y="395.0" class="cl">C1+</text>
+<text x="401.0" y="425.0" class="cl">C1-</text>
 <circle cx="929.0" cy="551.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
 <circle cx="899.0" cy="161.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
 <circle cx="899.0" cy="191.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
@@ -904,8 +907,6 @@
 <circle cx="899.0" cy="311.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
 <circle cx="899.0" cy="341.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
 <circle cx="899.0" cy="551.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
-<circle cx="839.0" cy="551.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
-<circle cx="809.0" cy="551.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
 <circle cx="749.0" cy="551.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
 <circle cx="719.0" cy="161.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
 <circle cx="719.0" cy="191.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
@@ -946,6 +947,8 @@
 <circle cx="359.0" cy="791.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
 <circle cx="329.0" cy="791.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
 <circle cx="299.0" cy="791.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
+<circle cx="239.0" cy="551.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
+<circle cx="209.0" cy="551.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
 <circle cx="179.0" cy="161.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
 <circle cx="179.0" cy="191.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
 <circle cx="179.0" cy="221.0" r="13" fill="none" stroke="#e03131" stroke-width="2.5"/>
@@ -957,4 +960,4 @@
 <text x="24" y="956" class="tx" xml:space="preserve">Each joint: iron on the pin and the pad together for 1-2 s, feed solder in, a small shiny cone.</text>
 <text x="24" y="976" class="tx" xml:space="preserve">Look at every pair of neighbouring pins: no solder bridge between them.</text>
 <text x="24" y="996" class="tx" xml:space="preserve">Then trim every pin with flush cutters to about 1 mm, so the wires can lie flat.</text>
-<text x="24" y="1016" class="tx" xml:space="preserve">Wires later pass straight over these pins, which have no wire of their own: 5 GHz D5 (21,6), Bluetooth 3V3 (9,3), Bluetooth D10 (9,4).</text></svg>
+<text x="24" y="1016" class="tx" xml:space="preserve">Wires later pass straight over these pins, which have no wire of their own: 5 GHz D0 (21,1), 5 GHz D5 (21,6), Bluetooth D10 (9,4).</text></svg>

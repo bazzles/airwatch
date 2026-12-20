@@ -37,6 +37,12 @@ it over to solder.
   GPS module (yours already has its 5 pins, pointing up from the side with the parts).
 - JST-XH 2.5 mm PCB headers: 2 x 2-pin, 1 x 3-pin, 1 x 4-pin, plus matching pre-crimped
   JST-XH leads for the screen, LED, buzzer and button. (The GPS no longer needs one.)
+  J2's pins are in the 0.96" screen's order (GND, VCC, SCL, SDA), so its lead goes
+  straight through, pin 1 to pin 1. (The 0.91" screen works on J2 too; check the order on
+  its pins and cross the lead's wires if it differs.)
+- C1: one 470 uF electrolytic capacitor, 10 V or 16 V, 6.3 or 8 mm across. It steadies
+  the 5 V rail when the three boards' radios draw current at once (the "power dipped" cure
+  in the main README). Its striped leg is minus.
 - Bare tinned copper wire for the two rails: 22 AWG, 2 x 75 mm.
 - Insulated solid-core hookup wire, 24-26 AWG, about 1.2 m in several colours (the 24
   wires add up to about 1 m).
@@ -49,13 +55,14 @@ The GPS module goes in **upside down**: its pins point down into G1 (row 22, col
 on the same 8.5 mm headers as the XIAOs, so nothing under it touches the perfboard. Plug the
 antenna's U.FL lead into the module before you plug the module in.
 
-**Check the pin order before you solder anything.** G1 is drawn as VCC, GND, TX, RX, PPS,
-left to right in the top view. To compare it with your module, hold the module face up
-(labels readable, pins pointing up) with its pins along the edge **away from you**: the
-labels must read VCC, GND, TX, RX, PPS from left to right. If yours reads differently, edit
-`GPS_PINS` at the top of `perfboard_gen.py` to match and run it again (or ask Claude to):
-the pictures, routes and table all follow. Only VCC, GND and TX are wired; RX and PPS stay
-unconnected, like today.
+**The pin order matches the GOOUUU ATGM336H board** (the black "GPS+BD" one with the
+labels VCC, GND, TX, RX, PPS printed beside its pins on the shield side, PPS on the square
+pad). Its pins stick out of the parts side, so plugged in, the shield and its labels face
+up, and with the pin row at the front they read VCC, GND, TX, RX, PPS from left to right:
+the same as G1. For a different module, or one whose pins were soldered the other way
+(sticking out of the shield side), the order flips: edit `GPS_PINS` at the top of
+`perfboard_gen.py` and run it again (or ask Claude to), and the pictures, routes and table
+all follow. Only VCC, GND and TX are wired; RX and PPS stay unconnected, like today.
 
 ## Steps
 
@@ -66,7 +73,9 @@ unconnected, like today.
 Push the female headers onto each XIAO's pins, set the XIAO on the board where the
 picture shows it (USB-C toward the back edge) and tape it down. Plugging the boards in
 first keeps the spacing exact. Put the 5-pin G1 on row 22 and the four JST headers on
-row 14, open side toward the front edge.
+row 14, open side toward the front edge. Push C1's legs through column 20, rows 9 (+) and
+10 (minus, the striped side), then bend the body over so it lies flat along the rails to
+the right; it gets soldered with the rails in step 3.
 
 ### 2. Solder them (underside)
 
@@ -81,7 +90,9 @@ keep them out until the end, so the heat doesn't reach them. Trim the pins to ab
 ![Step 3](steps/step-3.svg)
 
 Bare wire along row 9 (5 V) and row 10 (GND), columns 2 to 28, soldered at the holes
-marked. With the meter on beep, the two rails must **not** beep against each other.
+marked. Column 20 is where C1's legs come through: solder each leg to its rail there.
+With the meter on beep, the two rails must **not** beep against each other (with C1 in,
+the meter may chirp once while the capacitor charges, then go quiet: that is fine).
 
 ### 4. Power wires 1 to 6
 
@@ -111,6 +122,7 @@ over a pin, it is a pin with no wire of its own; just keep the iron away from th
 - the 5V rail and the GND rail do **not** beep;
 - J2 3V3 and the GND rail do **not** beep, and nor do J2 3V3 and the 5V rail;
 - G1 VCC beeps to J2 3V3, G1 GND beeps to the GND rail, G1 TX beeps to the main board's D7;
+- C1's striped leg is on the GND rail (row 10);
 - neighbouring pins don't beep (no solder bridges).
 
 ### 9. First power and the parts
@@ -131,12 +143,12 @@ The cut length includes 3 mm stripped at each end and a little slack.
 | # | From | Hole | To | Hole | Cut | Note |
 |---|---|---|---|---|---|---|
 | | **Power** | | | | | |
-| 1 | Bluetooth 5V | 9,1 | 5V rail | 4,9 | 50 mm |  |
+| 1 | Bluetooth 5V | 9,1 | 5V rail | 6,9 | 40 mm |  |
 | 2 | Bluetooth GND | 9,2 | GND rail | 7,10 | 40 mm |  |
-| 3 | Main 5V | 18,1 | 5V rail | 17,9 | 35 mm |  |
+| 3 | Main 5V | 18,1 | 5V rail | 22,9 | 45 mm | passes over the unused 5 GHz D0 pin |
 | 4 | Main GND | 18,2 | GND rail | 19,10 | 35 mm |  |
-| 5 | 5 GHz 5V | 27,1 | 5V rail | 28,9 | 35 mm |  |
-| 6 | 5 GHz GND | 27,2 | GND rail | 26,10 | 35 mm |  |
+| 5 | 5 GHz 5V | 27,1 | 5V rail | 26,9 | 35 mm |  |
+| 6 | 5 GHz GND | 27,2 | GND rail | 28,10 | 35 mm |  |
 | | **Board links** | | | | | |
 | 7 | Main D8 | 18,6 | 5 GHz D7 | 27,7 | 40 mm | main talks to the 5 GHz board; passes over the unused 5 GHz D5 pin |
 | 8 | 5 GHz D6 | 21,7 | Main D9 | 18,5 | 25 mm | the 5 GHz board talks to main |
@@ -144,20 +156,20 @@ The cut length includes 3 mm stripped at each end and a little slack.
 | 10 | Bluetooth D6 | 3,7 | Main D10 | 18,4 | 65 mm | the Bluetooth board talks to main |
 | | **Parts** | | | | | |
 | 11 | Main D1 | 12,2 | J5 SW | 2,14 | 75 mm | button |
-| 12 | Main D2 | 12,3 | J4 + | 5,14 | 60 mm | buzzer; passes over the unused Bluetooth 3V3 pin |
+| 12 | Main D2 | 12,3 | J4 + | 25,14 | 75 mm | buzzer |
 | 13 | Main D3 | 12,4 | J3 DIN | 8,14 | 50 mm | LED data; passes over the unused Bluetooth D10 pin |
-| 14 | Main D4 | 12,5 | J2 SDA | 13,14 | 40 mm | screen |
-| 15 | Main D5 | 12,6 | J2 SCL | 14,14 | 40 mm | screen |
-| 16 | Main D7 | 18,7 | G1 TX | 21,22 | 60 mm | GPS data into the main board |
-| 17 | Main 3V3 | 18,3 | J2 3V3 | 15,14 | 50 mm | screen power |
-| 18 | J2 3V3 | 15,14 | G1 VCC | 19,22 | 45 mm | GPS power (second wire on J2 3V3) |
+| 14 | Main D4 | 12,5 | J2 SDA | 16,14 | 50 mm | screen |
+| 15 | Main D5 | 12,6 | J2 SCL | 15,14 | 40 mm | screen |
+| 16 | Main D7 | 18,7 | G1 TX | 21,22 | 65 mm | GPS data into the main board |
+| 17 | Main 3V3 | 18,3 | J2 3V3 | 14,14 | 55 mm | screen power |
+| 18 | J2 3V3 | 14,14 | G1 VCC | 19,22 | 50 mm | GPS power (second wire on J2 3V3) |
 | 19 | J3 5V | 9,14 | 5V rail | 9,9 | 25 mm | LED power (crosses the GND rail) |
 | | **Ground hops** | | | | | |
 | 20 | J5 GND | 3,14 | GND rail | 3,10 | 25 mm |  |
-| 21 | J4 - | 6,14 | GND rail | 6,10 | 25 mm |  |
+| 21 | J4 - | 26,14 | GND rail | 26,10 | 25 mm |  |
 | 22 | J3 GND | 10,14 | GND rail | 10,10 | 25 mm |  |
-| 23 | J2 GND | 16,14 | GND rail | 16,10 | 25 mm |  |
-| 24 | G1 GND | 20,22 | GND rail | 20,10 | 45 mm |  |
+| 23 | J2 GND | 13,14 | GND rail | 12,10 | 25 mm |  |
+| 24 | G1 GND | 20,22 | GND rail | 21,10 | 50 mm |  |
 <!-- /wires -->
 
 Every XIAO pin has at most one wire. J2's 3V3 pin has two (17 and 18), which is fine on a
