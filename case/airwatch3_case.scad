@@ -2,7 +2,7 @@
 // For the three-XIAO perfboard (docs/perfboard.md): one 7 x 9 cm perfboard, used whole,
 // with the Bluetooth S3, the main S3 and the 5 GHz C5 side by side on female headers.
 //
-// - Perfboard: slides in from the back like a drawer on side ledges (4 mm underneath for
+// - Perfboard: slides in from the back like a drawer on side ledges (8 mm underneath for
 //   the wiring), held down by side lips; the lid closes behind it
 // - USB-C: the XIAOs' first pins are on the board's first row, so their ports sit at the
 //   back edge - three openings in the lid (power on the main board, flashing on the others)
@@ -15,8 +15,8 @@
 //   (shield up), like the XIAOs, under the middle antenna and close to the antenna pocket,
 //   so it slides in with the board
 // - Lid: the three USB-C openings are labelled BT / POWER / 5G (power the middle one only)
-// - Lid: 4x M3 into heat-set inserts in the back corners (the lower two sit above the
-//   board, so it still slides under them)
+// - Lid: 4x M3 into heat-set inserts, one in each back corner (the bottom two sit under
+//   the perfboard, which slides in over them)
 //
 // Measure your board before printing: pcb_margin_x / pcb_margin_y below assume the holes
 // are centred on the board; most 7 x 9 cm boards are close.
@@ -51,7 +51,8 @@ pcb_margin_y = (pcb_l - (pcb_rows - 1) * pitch) / 2;  // (5.79)
 term_w       = 5.0;
 term_d       = 7.0;
 term_h       = 10.0;
-under_clr    = 4.0;   // room under the board for the wiring (board sits on ledges this high)
+under_clr    = 8.0;   // board sits on ledges this high: the bottom lid-screw bosses (7.5) fit
+                      // under its back corners, and the wiring has room underneath
 ledge_w      = 2.5;   // side ledges the board slides on (under its hole-free margin)
 lip_over     = 1.4;   // side lips over the board's edge (keep it from lifting)
 lip_gap      = 0.3;   // above the board's top surface
@@ -105,8 +106,8 @@ o96_gap      = 0.6;         // module's lower edge above the perfboard
 W = pcb_w + 2 * pcb_clr;            // 90.6
 lip_h = 1.5;                        // lid alignment lip depth (into the case)
 D = pcb_l + 2 * pcb_clr + lip_h;    // 72.1 (the board stops just short of the lid lip)
-// floor to roof: 36 with the 0.96" screen (outer 94.6 x 77.1 x 40 mm), 32 with the 0.91"
-H = oled_096 ? ceil(under_clr + pcb_t + o96_gap + o96_h + 1.5) : 32;
+// floor to roof: 40 with the 0.96" screen (outer 94.6 x 77.1 x 44 mm), 36 with the 0.91"
+H = oled_096 ? ceil(under_clr + pcb_t + o96_gap + o96_h + 1.5) : under_clr + 28;
 
 // ---------------- built-in exposed GPS ceramic antenna pocket (v4.3, moved to the back) ----------------
 // 20 x 6 x 6.1 mm ceramic antenna; coax exits front-left (+X) notch into bottom pass-through
@@ -131,7 +132,7 @@ oled_frame_d = 3.5;
 oled_win_w   = 25.0;
 oled_win_h   = 7.6;
 oled_cx      = W / 2 + 0.4;
-oled_cz      = 22.0;        // 14.3..29.7 with its frame: clear of the board and its connectors
+oled_cz      = under_clr + 18.0;   // 0.91": its frame clears the board, its terminals and the XIAOs
 
 buz_d      = 12.0;
 buz_clr_d  = buz_d + 2 * fit;
@@ -153,7 +154,7 @@ sma_below  = 12.0;          // how far a bulkhead (nut + body + pigtail) hangs b
 // Lid: 4x M3 screws into heat-set inserts (Ruthex RX-M3x5.7)
 insert_d     = 4.0;
 insert_hole  = 7.5;
-boss         = 8.5;
+boss         = 7.5;          // all four the same; the bottom two clear the board's column-1 pins
 boss_len     = 9.0;
 screw_clear  = 3.4;
 screw_head   = 6.0;
@@ -197,11 +198,11 @@ function smas_y_back() = 38.0 + 9.2 / 2;                         // back of the 
 // apart as the roof allows; the 5 GHz C5 in the middle. Clear of the XIAOs behind them.
 sma_y   = 38.0;
 smas    = [[12.0, sma_y], [W / 2, sma_y], [W - 12.0, sma_y]];
-// lower bosses: high enough that the screw terminals at the board's left and right edges
-// slide in under them
-lo_boss_z = board_top + term_h + 0.6 + boss / 2;
+// one screw in each corner of the lid; the bottom two bosses sit on the floor, under the board
 screws  = [[boss / 2, H - boss / 2], [W - boss / 2, H - boss / 2],
-           [boss / 2, lo_boss_z],    [W - boss / 2, lo_boss_z]];
+           [boss / 2, boss / 2],     [W - boss / 2, boss / 2]];
+assert(boss + 0.5 <= under_clr, "bottom screw bosses must fit under the board");
+assert(boss <= pcb_clr + pcb_margin_x - 0.5 - 0.4, "bottom bosses must clear the board's column-1 pins (pin half-width 0.5 + 0.4 gap)");
 
 // Screw terminals (5.08 mm "301" blocks, 5 mm wide per way, 7 deep, 10 tall):
 // [first column, row, ways]. Pins every second hole; the 4-way is two 2-ways side by side.

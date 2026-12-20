@@ -143,6 +143,8 @@ def route(a, b, occ):
     def ok_enter(h, d):
         if goal(h, d): return True
         if h in CAPHOLES: return False
+        if h[0] in (1, COLS): return False      # keep the edge columns clear: the case's bottom
+                                                # lid-screw bosses pass under them
         if h in JOINTS and h not in HOPPABLE: return False
         if h in RAILHOLES and d != "v": return False          # never run along a rail
         o = occ.get(h, {})

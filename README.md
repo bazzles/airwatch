@@ -584,10 +584,10 @@ openscad -o lid.stl -D 'part="lid"' case/airwatch_case.scad
 [docs/perfboard.md](docs/perfboard.md): one 7 × 9 cm perfboard, used whole, with the
 Bluetooth S3, the main S3 and the 5 GHz C5. Same printing as v4.3 (PA6-CF, 0.16 mm, no
 supports; shell front-face down, lid outside down). Outside it measures about
-95 × 77 × 40 mm with the 0.96" screen (36 mm tall with the 0.91": `oled_096 = false`). Ready-made STLs: `case/airwatch3_shell.stl`, `case/airwatch3_lid.stl`.
+95 × 77 × 44 mm with the 0.96" screen (40 mm tall with the 0.91": `oled_096 = false`). Ready-made STLs: `case/airwatch3_shell.stl`, `case/airwatch3_lid.stl`.
 
 - **Perfboard:** slides in from the back like a drawer, on ledges along both side walls
-  (4 mm underneath for the wiring), held down by side lips. The lid closes behind it.
+  (8 mm underneath for the wiring and the two bottom lid-screw bosses), held down by side lips. The lid closes behind it, with one M3 screw in each corner.
 - **USB-C:** the XIAOs' first pins sit in the board's first row, so their ports are at the
   back edge. The lid has three openings, labelled BT / POWER / 5G: the car cable goes in
   POWER (the main board) only; the other two are for flashing, with the car cable unplugged.
@@ -603,7 +603,7 @@ supports; shell front-face down, lid outside down). Outside it measures about
   (Bluetooth and main) go on the outer two, the C5 in the middle.
 - **GPS module:** plugs into its own 5-pin female header (G1) on the perfboard, upside
   down with its shield up, under the middle antenna, so it slides in with the board.
-- **Lid:** 4 × M3 into heat-set inserts in the back corners.
+- **Lid:** 4 × M3 into heat-set inserts, one in each corner (the bottom two bosses sit under the board).
 
 **Firmware for the 0.96" screen:** add `#define OLED_TALL 1` to `secrets.h` (with the
 builder, on the server's copy too). The firmware then draws a 128 × 64 layout and turns
