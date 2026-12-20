@@ -2,7 +2,7 @@
 
 ![Perfboard layout: top view and underside view](perfboard.svg)
 
-One 6 x 8 cm perfboard carries all three boards. Each XIAO plugs into female
+One perfboard carries all three boards; the layout uses 28 x 20 holes (about 71 x 51 mm). Each XIAO plugs into female
 headers, so any board can be pulled out. The parts you have today (GPS,
 screen, LED, buzzer, button) plug into five small connectors along the bottom.
 The main board keeps exactly the pins it uses now, so this board runs today's
@@ -17,7 +17,10 @@ firmware and the link between the boards are written.
 
 ## What you need
 
-- 1 x double-sided perfboard, 6 x 8 cm (28 x 20 holes, 2.54 mm pitch)
+- 1 x double-sided perfboard, 2.54 mm pitch, at least 28 x 20 holes. The common
+  7 x 9 cm board (30 x 24 holes) fits with room to spare: turn it so the long side runs
+  left to right, use the top-left 28 x 20 holes, and trim the rest off (score both sides
+  along a row of holes and snap it, or cut it with a fine saw) if the case needs it
 - 6 x 7-pin female headers, 2.54 mm (two per XIAO; or cut them from a 40-pin strip)
 - Header pins on all three XIAOs. The "pre-soldered" versions come with them. If wires
   are soldered straight onto your current board, unsolder them and fit pins.

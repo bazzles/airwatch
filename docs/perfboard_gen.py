@@ -1,5 +1,5 @@
 """Perfboard layout for the three-XIAO AirWatch build (makes docs/perfboard.svg and the wire list).
-Grid: 28 columns x 20 rows (6 x 8 cm board, 2.54 mm pitch), (col, row), 1-based.
+Grid: 28 columns x 20 rows (about 71 x 51 mm; fits a common 7 x 9 cm board), 2.54 mm pitch, (col, row), 1-based.
 Writes perfboard.svg (top view + mirrored underside view) and wires.md (the list)."""
 import sys
 
