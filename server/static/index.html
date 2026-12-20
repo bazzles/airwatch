@@ -303,7 +303,9 @@ async board(){
      :"No build yet: add the airwatch-builder service (README: Automatic firmware updates)."}
      ${bd&&bd.bad?`<br><span class="t-HIGH">The board went back to its previous firmware: build ${esc(bd.bad)} crashed after installing, and it won't install that one again.</span><br>`:""}
      ${bd?` The board last checked in ${esc(when(bd.at))} running <b class="${cur&&bd.have===cur.build?"":"t-LOW"}">${esc(bd.have||"?")}</b>${cur&&bd.have===cur.build?" (current)":cur?" (updates on its next arrival)":""}.`:""}
-     ${b?` Builder: ${esc(b.result)} at ${esc(when(b.at))}${b.error?`<br><span class="t-HIGH">${esc(b.error)}</span>`:""}.`:""}</p></div>
+     ${b?` Builder: ${esc(b.result)} at ${esc(when(b.at))}${b.error?`<br><span class="t-HIGH">${esc(b.error)}</span>`:""}.`:""}</p>
+     ${[["bt","Bluetooth board"],["c5","5 GHz board"]].map(([k,name])=>{const c=fw[k],h=fw["board_"+k],r=fw["builder_"+k];if(!c&&!h&&!r)return"";
+       return `<p class="msg"><b>${name}:</b> ${c?`newest build <b>${esc(c.build)}</b> (${(c.size/1024|0)} KB)`:"no build yet"}${h?`; it ran <b class="${c&&h.have===c.build?"":"t-LOW"}">${esc(h.have||"?")}</b> when the main board last checked (${esc(when(h.at))})${c&&h.have===c.build?", current":c?", passed on at the next arrival":""}`:"; not seen yet (the main board reports it once the board is connected)"}${h&&h.bad?`. <span class="t-HIGH">Build ${esc(h.bad)} did not take on it and is skipped.</span>`:""}${r&&r.error?`<br><span class="t-HIGH">Its build failed: ${esc(r.error)}</span>`:""}.</p>`;}).join("")}</div>
    <div class="card"><b>Arrivals home</b>${help(`How long each sync took, stage by stage. <b>Waited</b> = from first hearing your Wi-Fi to starting
    to join (it waits 3 s, longer while a POLICE alert is on or you're still moving). <b>Joined</b> = joining took (direct = straight to the strongest
    access point; scan = it had to search every channel; then "connect" = the access point accepted it, "address" = getting an IP address from the router). <b>Upload</b> = sending the logs. <b>Update</b> = the last firmware download. <b>Where</b> = where the GPS put the board when it started joining:

@@ -7,10 +7,14 @@ on:
   push:
     paths:
       - "airwatch_v2/**"
+      - "airwatch_bt/**"
+      - "airwatch_c5/**"
       - ".github/workflows/firmware-check.yml"
   pull_request:
     paths:
       - "airwatch_v2/**"
+      - "airwatch_bt/**"
+      - "airwatch_c5/**"
   workflow_dispatch:
 
 permissions:
@@ -71,3 +75,15 @@ jobs:
       - name: Compile without BLE 5 (Arduino IDE default)
         if: matrix.config == 'no-secrets'
         run: arduino-cli compile --fqbn "$FQBN" --warnings default airwatch_v2
+
+      - name: Compile the helper boards (three-board build)
+        if: matrix.config == 'no-secrets'
+        run: |
+          cmp airwatch_v2/airwatch_link.h airwatch_bt/airwatch_link.h
+          cmp airwatch_v2/airwatch_link.h airwatch_c5/airwatch_link.h
+          cmp airwatch_bt/airwatch_helper.h airwatch_c5/airwatch_helper.h
+          arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3 --warnings default \
+            --build-property "compiler.c.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
+            --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
+            airwatch_bt
+          arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C5 --warnings default airwatch_c5

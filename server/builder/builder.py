@@ -8,6 +8,14 @@ replaces <data>/firmware/current.bin + current.json: only the newest build is
 kept. The receiver serves it at /firmware and the board installs it the next
 time it arrives home.
 
+The three-board build's helpers are built too, each on its own (one failing
+never holds up the others): airwatch_bt/ -> bt.bin + bt.json (Bluetooth board,
+XIAO ESP32-S3) and airwatch_c5/ -> c5.bin + c5.json (5 GHz board, XIAO
+ESP32-C5). They have no network and no secrets: the main board fetches them
+at home (/firmware?board=bt|c5) and passes them on over the wires between the
+boards. Their build name: <short commit of the last change in that folder>.<4 hex of the
+toolchain>.
+
 Changes to secrets.h are picked up within a minute; GitHub is checked every
 AIRWATCH_INTERVAL_MIN. (The review page's quiet list is not compiled in: the
 board fetches it from the receiver on each arrival.)
@@ -53,6 +61,16 @@ BLE5_FLAGS = (
 )
 APP_SLOT = 0x200000          # partitions.csv: each firmware slot is 2 MB
 
+# What gets built. "out" names the files in <data>/firmware.
+TARGETS = (
+    {"name": "main", "sketch": "airwatch_v2", "fqbn": FQBN, "flags": BLE5_FLAGS,
+     "secrets": True, "out": "current", "slot": APP_SLOT},
+    {"name": "Bluetooth board", "sketch": "airwatch_bt", "fqbn": "esp32:esp32:XIAO_ESP32S3", "flags": BLE5_FLAGS,
+     "secrets": False, "out": "bt", "slot": 0x330000},      # default 8 MB layout: 3.2 MB slots
+    {"name": "5 GHz board", "sketch": "airwatch_c5", "fqbn": "esp32:esp32:XIAO_ESP32C5", "flags": (),
+     "secrets": False, "out": "c5", "slot": 0x330000},
+)
+
 
 try:
     from zoneinfo import ZoneInfo
@@ -86,13 +104,14 @@ def write_json(name, obj):
     os.replace(tmp, os.path.join(OUT, name))
 
 
-def status(result, **extra):
-    write_json("status.json", {"result": result, "at": now(), **extra})
+def status(result, target="current", **extra):
+    name = "status.json" if target == "current" else f"status_{target}.json"
+    write_json(name, {"result": result, "at": now(), **extra})
 
 
-def current_build():
+def current_build(target="current"):
     try:
-        with open(os.path.join(OUT, "current.json"), encoding="utf-8") as f:
+        with open(os.path.join(OUT, f"{target}.json"), encoding="utf-8") as f:
             return json.load(f).get("build")
     except (OSError, ValueError):
         return None
@@ -126,52 +145,65 @@ def check_once():
         log("warning: secrets.h has no UPLOAD_URL - a board running this build cannot update itself")
 
     update_source()
-    commit = run("git", "log", "-1", "--format=%h", "--", "airwatch_v2", cwd=SRC)
-    subject = run("git", "log", "-1", "--format=%s", "--", "airwatch_v2", cwd=SRC)
+    for t in TARGETS:
+        if not os.path.isdir(os.path.join(SRC, t["sketch"])):
+            continue                        # an older repository without that board
+        build_target(t, secrets)
+
+
+def build_target(t, secrets):
+    sketch_dir, out = t["sketch"], t["out"]
+    commit = run("git", "log", "-1", "--format=%h", "--", sketch_dir, cwd=SRC)
+    subject = run("git", "log", "-1", "--format=%s", "--", sketch_dir, cwd=SRC)
     # the build flags and the toolchain are part of the name: a build made
     # by an older builder (other flags or versions) is replaced
-    salt = " ".join(BLE5_FLAGS) + "|" + os.environ.get("AIRWATCH_TOOLCHAIN", "")
-    build = f"{commit}.{hashlib.sha256(secrets + b'|' + salt.encode()).hexdigest()[:4]}"
-    if build == current_build():
-        status("up to date", build=build)
-        log(f"{build} already built")
+    salt = " ".join(t["flags"]) + "|" + os.environ.get("AIRWATCH_TOOLCHAIN", "")
+    inputs = (secrets if t["secrets"] else b"") + b"|" + salt.encode()
+    build = f"{commit}.{hashlib.sha256(inputs).hexdigest()[:4]}"
+    if build == current_build(out):
+        status("up to date", out, build=build)
+        log(f"{t['name']}: {build} already built")
         return
 
-    log(f"building {build}: {subject}")
-    status("building", build=build)
-    sketch = os.path.join(BUILD, "airwatch_v2")
-    shutil.rmtree(BUILD, ignore_errors=True)
-    shutil.copytree(os.path.join(SRC, "airwatch_v2"), sketch)
-    with open(os.path.join(sketch, "secrets.h"), "wb") as f:
-        f.write(secrets)
+    log(f"{t['name']}: building {build}: {subject}")
+    status("building", out, build=build)
+    sketch = os.path.join(BUILD, sketch_dir)
+    out_dir = os.path.join(BUILD, "out-" + out)
+    shutil.rmtree(sketch, ignore_errors=True)
+    shutil.rmtree(out_dir, ignore_errors=True)
+    shutil.copytree(os.path.join(SRC, sketch_dir), sketch)
+    if t["secrets"]:
+        with open(os.path.join(sketch, "secrets.h"), "wb") as f:
+            f.write(secrets)
     with open(os.path.join(sketch, "build_id.h"), "w", encoding="utf-8") as f:
         f.write(f'#define AIRWATCH_BUILD "{build}"\n')
     try:
-        run("arduino-cli", "compile", "--fqbn", FQBN, *BLE5_FLAGS, "--output-dir", os.path.join(BUILD, "out"), sketch)
-        with open(os.path.join(BUILD, "out", "airwatch_v2.ino.bin"), "rb") as f:
+        run("arduino-cli", "compile", "--fqbn", t["fqbn"], *t["flags"], "--output-dir", out_dir, sketch)
+        with open(os.path.join(out_dir, f"{sketch_dir}.ino.bin"), "rb") as f:
             image = f.read()
-        if not image or len(image) > APP_SLOT:
-            raise RuntimeError(f"firmware is {len(image)} bytes; a slot holds {APP_SLOT}")
+        if not image or len(image) > t["slot"]:
+            raise RuntimeError(f"firmware is {len(image)} bytes; a slot holds {t['slot']}")
     except Exception as e:
-        status("failed", build=build, error=str(e)[-1500:])
-        log(f"build {build} FAILED - the board keeps the previous one\n{e}")
+        status("failed", out, build=build, error=str(e)[-1500:])
+        log(f"{t['name']}: build {build} FAILED - it keeps the previous one\n{e}")
         return
     finally:
         # the copy with your passwords is not kept around
         shutil.rmtree(sketch, ignore_errors=True)
 
     os.makedirs(OUT, exist_ok=True)
-    tmp = os.path.join(OUT, "current.bin.tmp")
+    tmp = os.path.join(OUT, f"{out}.bin.tmp")
     with open(tmp, "wb") as f:
         f.write(image)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, os.path.join(OUT, "current.bin"))   # newest only: replaces the last one
-    write_json("current.json", {"build": build, "md5": hashlib.md5(image).hexdigest(), "size": len(image),
-                                "built_at": now(), "commit": commit, "message": subject})
-    shutil.rmtree(os.path.join(BUILD, "out"), ignore_errors=True)
-    status("built", build=build)
-    log(f"built {build} ({len(image):,} bytes): the board installs it when it next gets home")
+    os.replace(tmp, os.path.join(OUT, f"{out}.bin"))   # newest only: replaces the last one
+    write_json(f"{out}.json", {"build": build, "md5": hashlib.md5(image).hexdigest(), "size": len(image),
+                               "built_at": now(), "commit": commit, "message": subject})
+    shutil.rmtree(out_dir, ignore_errors=True)
+    status("built", out, build=build)
+    where = "the board installs it" if t["secrets"] else "the main board passes it on"
+    log(f"{t['name']}: built {build} ({len(image):,} bytes): {where} when it next gets home")
 
 
 def main():

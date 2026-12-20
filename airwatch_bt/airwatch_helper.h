@@ -1,0 +1,289 @@
+// AirWatch helper boards: what the Bluetooth and the 5 GHz board share.
+// Identical copies in airwatch_bt/ and airwatch_c5/ (server/test_smoke.py
+// checks). Include after defining, in the sketch:
+//   HELPER_ROLE, HELPER_NAME, LINK_RX_PIN, LINK_TX_PIN
+// and the hooks below (helperListenStart / helperListenStop / helperConfig).
+//
+// What it does:
+//  - the link to the main board: one sender (loop) for everything, fed by a
+//    ring buffer that the radio callbacks fill without ever waiting;
+//  - HELLO at start-up and every 10 s, STATUS every second;
+//  - firmware updates from the main board (it fetches them at home), checked
+//    against their MD5 before they are used;
+//  - a crash guard: a new build that crashes three times before it has run a
+//    minute is undone (the previous build is still in the other slot).
+#pragma once
+#include <Arduino.h>
+#include <Update.h>
+#include <Preferences.h>
+#include <esp_ota_ops.h>
+#include <freertos/ringbuf.h>
+#include "airwatch_link.h"
+
+#if __has_include("build_id.h")
+  #include "build_id.h"        // written by the log server's builder
+#endif
+#ifndef AIRWATCH_BUILD
+  #define AIRWATCH_BUILD "dev"
+#endif
+
+static void helperListenStart();               // the sketch's radio on
+static void helperListenStop();                // ... off (during an update)
+static void helperConfig(const LinkConfig& c); // settings from the main board
+
+// ---- counters (radio callbacks bump them; loop reads them) ----
+static volatile uint32_t hHeard = 0, hSent = 0, hShed = 0, hDropped = 0;
+static volatile bool     hListening = false;
+static uint8_t           hChannel = 0;         // the sketch sets it (5 GHz board)
+static uint8_t           hFlags = 0;           // LinkStatus.flags bit 0 (long range), set by the sketch
+static uint8_t           hRolledBack = 0;
+static uint32_t          hConfigAt = 0;        // millis() of the last CONFIG from the main board
+static inline void hBump(volatile uint32_t& c) { c = c + 1; }
+
+// ---- sending: callbacks queue whole frames, loop() writes them ----
+static RingbufHandle_t hRing = nullptr;
+constexpr size_t HELPER_RING_BYTES = 48 * 1024;
+
+// From any task. Never waits: a full ring = the frame is lost (counted).
+static bool helperQueue(uint8_t type, const void* a, size_t aLen, const void* b = nullptr, size_t bLen = 0) {
+  uint8_t frame[LINK_MAX_PAYLOAD + LINK_OVERHEAD];
+  const size_t n = linkEncode(frame, type, HELPER_ROLE, a, aLen, b, bLen);
+  if (!n || !hRing) return false;
+  if (xRingbufferSend(hRing, frame, n, 0) != pdTRUE) { hBump(hDropped); return false; }
+  return true;
+}
+
+// loop() only: straight out (waits for room on the wire, which is the point).
+static void helperSendNow(uint8_t type, const void* a, size_t aLen) {
+  static uint8_t frame[LINK_MAX_PAYLOAD + LINK_OVERHEAD];
+  const size_t n = linkEncode(frame, type, HELPER_ROLE, a, aLen);
+  if (n) Serial1.write(frame, n);
+}
+
+static void helperDrain() {
+  for (int i = 0; i < 64; ++i) {
+    size_t size = 0;
+    void* item = xRingbufferReceive(hRing, &size, 0);
+    if (!item) return;
+    Serial1.write(static_cast<const uint8_t*>(item), size);
+    vRingbufferReturnItem(hRing, item);
+  }
+}
+
+static void helperHello() {
+  LinkHello h{};
+  h.proto = LINK_PROTO;
+  h.role = HELPER_ROLE;
+  strlcpy(h.build, AIRWATCH_BUILD, sizeof(h.build));
+  h.uptimeMs = millis();
+  h.resetReason = static_cast<uint8_t>(esp_reset_reason());
+  h.rolledBack = hRolledBack;
+  helperSendNow(LINK_HELLO, &h, sizeof(h));
+}
+
+static void helperStatus() {
+  LinkStatus s{};
+  s.uptimeMs = millis();
+  s.heard = hHeard; s.sent = hSent; s.shed = hShed; s.dropped = hDropped;
+  s.freeHeapKb = static_cast<uint16_t>(ESP.getFreeHeap() / 1024);
+  s.channel = hChannel;
+  s.flags = hFlags | (hListening ? 2 : 0);
+  helperSendNow(LINK_STATUS, &s, sizeof(s));
+}
+
+// ---- crash guard ----
+// "pending" = a build installed by an update that has not yet run a minute.
+static void helperGuardBoot() {
+  Preferences p;
+  if (!p.begin("guard", false)) return;
+  hRolledBack = p.getUChar("rolled", 0);
+  const String pending = p.getString("pending", "");
+  if (pending == AIRWATCH_BUILD) {
+    const esp_reset_reason_t r = esp_reset_reason();
+    const bool crash = r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT;
+    if (crash) {
+      const uint8_t tries = p.getUChar("tries", 0) + 1;
+      p.putUChar("tries", tries);
+      if (tries >= 3) {
+        const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
+        if (other && esp_ota_set_boot_partition(other) == ESP_OK) {
+          p.putString("pending", "");
+          p.putUChar("tries", 0);
+          p.putUChar("rolled", 1);
+          p.end();
+          Serial.printf("[%s] build %s crashed 3 times: back to the previous one\n", HELPER_NAME, AIRWATCH_BUILD);
+          delay(100);
+          esp_restart();
+        }
+      }
+    }
+  }
+  p.end();
+}
+
+// A build installed over the link is kept once it has run a minute AND heard
+// the main board. One that runs but never hears it (a broken link would leave
+// the board reachable only by USB) goes back to the previous build after 3 min.
+static void helperGuardTick(uint32_t now) {
+  static bool done = false;
+  static uint32_t lastCheck = 0;
+  if (done || now < 60000 || now - lastCheck < 5000) return;
+  lastCheck = now;
+  Preferences p;
+  if (!p.begin("guard", false)) return;
+  if (p.getString("pending", "") != AIRWATCH_BUILD) {
+    done = true;
+  } else if (hConfigAt) {
+    p.putString("pending", "");
+    p.putUChar("tries", 0);
+    done = true;
+    Serial.printf("[%s] build %s ran a minute and talks to the main board: kept\n", HELPER_NAME, AIRWATCH_BUILD);
+  } else if (now >= 180000) {
+    const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
+    if (other && esp_ota_set_boot_partition(other) == ESP_OK) {
+      p.putString("pending", "");
+      p.putUChar("tries", 0);
+      p.putUChar("rolled", 1);
+      p.end();
+      Serial.printf("[%s] build %s never heard the main board in 3 min: back to the previous one\n",
+                    HELPER_NAME, AIRWATCH_BUILD);
+      delay(100);
+      esp_restart();
+    }
+    done = true;
+  }
+  p.end();
+}
+
+// ---- updates from the main board ----
+static bool     hUpdating = false;
+static uint32_t hUpdSize = 0, hUpdGot = 0, hUpdLastAt = 0;
+static char     hUpdBuild[24] = "";
+
+static void helperUpdReply(uint8_t code, uint32_t offset) {
+  LinkUpdReply r{code, offset};
+  helperSendNow(LINK_UPD_REPLY, &r, sizeof(r));
+}
+
+static void helperUpdStop(const char* why) {
+  if (!hUpdating) return;
+  Update.abort();
+  hUpdating = false;
+  Serial.printf("[%s] update stopped: %s\n", HELPER_NAME, why);
+  helperListenStart();
+}
+
+static void helperHandle(const LinkParser& p) {
+  if (p.role() != HELPER_ROLE && p.role() != LINK_ROLE_ALL) return;   // for the other helper
+  const uint8_t* d = p.payload();
+  const size_t n = p.len();
+  switch (p.type()) {
+    case LINK_CONFIG:
+      if (n >= sizeof(LinkConfig)) {
+        LinkConfig c;
+        memcpy(&c, d, sizeof(c));
+        hConfigAt = millis();
+        helperConfig(c);
+      }
+      break;
+    case LINK_UPD_BEGIN: {
+      if (n < sizeof(LinkUpdBegin)) break;
+      LinkUpdBegin b;
+      memcpy(&b, d, sizeof(b));
+      b.md5[32] = '\0';
+      b.build[sizeof(b.build) - 1] = '\0';
+      if (hUpdating) Update.abort();
+      helperListenStop();
+      {                                                  // drop what the radio queued: not needed now
+        size_t sz = 0;
+        void* it;
+        while ((it = xRingbufferReceive(hRing, &sz, 0)) != nullptr) vRingbufferReturnItem(hRing, it);
+      }
+      if (!Update.begin(b.size, U_FLASH)) {
+        Serial.printf("[%s] update refused: %s\n", HELPER_NAME, Update.errorString());
+        helperUpdReply(LINK_UPD_ERR, 0);
+        helperListenStart();
+        break;
+      }
+      Update.setMD5(b.md5);
+      hUpdating = true;
+      hUpdSize = b.size;
+      hUpdGot = 0;
+      hUpdLastAt = millis();
+      strlcpy(hUpdBuild, b.build, sizeof(hUpdBuild));
+      Serial.printf("[%s] update to %s: %lu bytes coming\n", HELPER_NAME, hUpdBuild, static_cast<unsigned long>(b.size));
+      helperUpdReply(LINK_UPD_OK, 0);
+      break;
+    }
+    case LINK_UPD_DATA: {
+      if (!hUpdating || n < sizeof(LinkUpdData)) { helperUpdReply(LINK_UPD_ERR, hUpdGot); break; }
+      LinkUpdData h;
+      memcpy(&h, d, sizeof(h));
+      const size_t len = n - sizeof(h);
+      hUpdLastAt = millis();
+      if (h.offset == hUpdGot && len > 0 && hUpdGot + len <= hUpdSize) {
+        if (Update.write(const_cast<uint8_t*>(d + sizeof(h)), len) != len) {
+          helperUpdReply(LINK_UPD_ERR, hUpdGot);
+          helperUpdStop(Update.errorString());
+          break;
+        }
+        hUpdGot += len;
+      }
+      helperUpdReply(LINK_UPD_OK, hUpdGot);   // where it has got to: the main board sends from there
+      break;
+    }
+    case LINK_UPD_END: {
+      if (!hUpdating) { helperUpdReply(LINK_UPD_ERR, 0); break; }
+      const bool complete = (hUpdGot == hUpdSize);
+      if (complete && Update.end()) {
+        hUpdating = false;
+        Preferences g;
+        if (g.begin("guard", false)) {
+          g.putString("pending", hUpdBuild);
+          g.putUChar("tries", 0);
+          g.putUChar("rolled", 0);
+          g.end();
+        }
+        helperUpdReply(LINK_UPD_DONE, hUpdGot);
+        Serial.printf("[%s] update %s checked and installed: restarting\n", HELPER_NAME, hUpdBuild);
+        Serial1.flush();
+        delay(200);
+        ESP.restart();
+      }
+      const bool md5Bad = complete && Update.getError() == UPDATE_ERROR_MD5;
+      helperUpdReply(md5Bad ? LINK_UPD_BADMD5 : LINK_UPD_ERR, hUpdGot);
+      helperUpdStop(md5Bad ? "checksum wrong" : "incomplete");
+      break;
+    }
+    case LINK_UPD_ABORT:
+      helperUpdStop("the main board stopped it");
+      break;
+    default:
+      break;
+  }
+}
+
+static LinkParser hParser;
+
+static void helperBegin() {
+  helperGuardBoot();
+  hRing = xRingbufferCreate(HELPER_RING_BYTES, RINGBUF_TYPE_NOSPLIT);
+  Serial1.setRxBufferSize(8192);
+  Serial1.setTxBufferSize(8192);
+  Serial1.begin(LINK_BAUD, SERIAL_8N1, LINK_RX_PIN, LINK_TX_PIN);
+  helperHello();
+}
+
+// loop(): the link, the update timeout, the guard, HELLO / STATUS.
+static void helperTick(uint32_t now) {
+  int avail = Serial1.available();
+  while (avail-- > 0) {
+    hParser.feed(static_cast<uint8_t>(Serial1.read()), [](const LinkParser& f) { helperHandle(f); });
+  }
+  if (hUpdating && now - hUpdLastAt > 15000) helperUpdStop("nothing from the main board for 15 s");
+  if (!hUpdating) helperDrain();
+  helperGuardTick(now);
+  static uint32_t lastStatus = 0, lastHello = 0;
+  if (now - lastStatus >= 1000) { lastStatus = now; helperStatus(); }
+  if (now - lastHello >= 10000) { lastHello = now; helperHello(); }
+}

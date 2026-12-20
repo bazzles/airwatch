@@ -166,6 +166,22 @@ with tempfile.TemporaryDirectory() as d:
     assert get("/firmware?have=dev&bad=x1.beef")[0] == 200
     assert json.loads(get("/api/firmware")[1])["board"]["bad"] == "x1.beef"
 
+    # the three-board build's helpers: their own builds, and what each says it runs
+    assert get("/firmware?board=bt&have=dev")[0] == 404          # none built yet
+    assert get("/firmware?board=zz&have=dev")[0] == 404          # no such board
+    bt = b"\xe9" + os.urandom(3000)
+    with open(os.path.join(d, "firmware", "bt.bin"), "wb") as f:
+        f.write(bt)
+    with open(os.path.join(d, "firmware", "bt.json"), "w") as f:
+        json.dump({"build": "bbb2222.0a0a", "md5": hashlib.md5(bt).hexdigest(), "size": len(bt)}, f)
+    code, body, h = get("/firmware?board=bt&have=old1.0a0a")
+    assert code == 200 and body == bt and h["X-Build"] == "bbb2222.0a0a"
+    assert get("/firmware?board=bt&have=bbb2222.0a0a")[0] == 204
+    assert get("/firmware?have=abc1234.beef")[0] == 204          # the main board's build is unchanged
+    fw = json.loads(get("/api/firmware")[1])
+    assert fw["bt"]["build"] == "bbb2222.0a0a" and fw["board_bt"]["have"] == "bbb2222.0a0a"
+    assert fw["board"]["have"] == "abc1234.beef" and fw["c5"] is None
+
     # quiet list: add, re-add (replaces), remove; refused without the page's header
     def post(body, header=True):
         req = urllib.request.Request(base + "/api/quiet", data=json.dumps(body).encode(), method="POST",
@@ -439,3 +455,16 @@ with tempfile.TemporaryDirectory() as d:
         _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
 print("smoke test ok")
+
+# The board link's shared files: an Arduino sketch only sees its own folder, so
+# each board has a copy. They must be the same, or the boards talk past each other.
+_root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+def _read(*parts):
+    with open(os.path.join(_root, *parts), "rb") as f:
+        return f.read()
+assert _read("airwatch_v2", "airwatch_link.h") == _read("airwatch_bt", "airwatch_link.h") == _read("airwatch_c5", "airwatch_link.h"), \
+    "airwatch_link.h differs between airwatch_v2/, airwatch_bt/ and airwatch_c5/"
+assert _read("airwatch_bt", "airwatch_helper.h") == _read("airwatch_c5", "airwatch_helper.h"), \
+    "airwatch_helper.h differs between airwatch_bt/ and airwatch_c5/"
+print("link files: the same in every board's folder")
+

@@ -1,0 +1,236 @@
+/*
+ * AirWatch 5 GHz board (Seeed XIAO ESP32-C5)
+ * ==========================================
+ * The three-board AirWatch (docs/perfboard.md): this board listens to 5 GHz
+ * Wi-Fi and passes the frames it hears to the main board, which matches them
+ * against the same signatures as its own 2.4 GHz frames (makers, network
+ * names, WPS, the Fire/EMS filter, quiet routers), alerts and logs them.
+ *
+ * It never transmits: listen-only mode on 5 GHz, it never joins a network.
+ * Fit a DUAL-BAND antenna (2.4/5 GHz).
+ *
+ * Channels: the ones vehicle routers use (36-48, 149-165), plus one of the
+ * radar-shared (DFS) channels after each round, 150 ms each (a round ~1.5 s).
+ *
+ * First install by USB (once; after that the main board updates it at home):
+ *   arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C5 --upload -p PORT airwatch_c5
+ *
+ * USB serial (115200), for checking it on the bench: a summary every 10 s.
+ *   s summary now | l36 stay on channel 36 (l0 = cycle) | d radar channels on/off | h help
+ *
+ * Wires: D6 (TX) -> main board D9, D7 (RX) <- main board D8, 5V, GND.
+ */
+#include <Arduino.h>
+#include <WiFi.h>
+#include <esp_wifi.h>
+
+#define HELPER_ROLE  LINK_ROLE_C5
+#define HELPER_NAME  "5G"
+#define LINK_RX_PIN  12          // D7 <- main board D8
+#define LINK_TX_PIN  11          // D6 -> main board D9
+#include "airwatch_helper.h"
+
+// ---------------- channel plan ----------------
+static const uint8_t BASE_CH[] = {36, 40, 44, 48, 149, 153, 157, 161, 165};
+static const uint8_t DFS_CH[]  = {52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144};
+constexpr size_t NUM_BASE = sizeof(BASE_CH), NUM_DFS = sizeof(DFS_CH);
+constexpr uint32_t DWELL_MS = 150;     // > one beacon interval (102.4 ms)
+static bool dfsOn = true;
+static uint8_t lockedCh = 0;           // 0 = cycle
+static volatile uint8_t curCh = 36;
+static volatile uint32_t perCh[166];
+
+// ---------------- what is passed on ----------------
+// The main board reads the same parts of a frame as it does from its own
+// radio: the whole frame for beacons, probes and joins (their elements:
+// names, makers, WPS), the header for everything else. The same frame type
+// from the same device within a moment is a repeat and is left out: once a
+// second per network is plenty for presence and signal strength.
+constexpr size_t WIFI_FULL_MAX = 36 + 1028 + 4;   // the main board reads elements up to 1028 bytes
+constexpr size_t HEADER_BYTES  = 32;
+constexpr size_t REPEAT_SLOTS  = 2048;
+static uint32_t repKey[REPEAT_SLOTS];
+static uint32_t repAt[REPEAT_SLOTS];
+
+static uint32_t fnv(const uint8_t* p, size_t n, uint32_t h = 2166136261UL) {
+  while (n--) h = (h ^ *p++) * 16777619UL;
+  return h;
+}
+
+static bool isRepeat(uint32_t key, uint32_t windowMs, uint32_t now) {
+  if (key == 0) key = 1;
+  const size_t slot = key % REPEAT_SLOTS;
+  if (repKey[slot] == key && now - repAt[slot] < windowMs) return true;
+  repKey[slot] = key;
+  repAt[slot] = now;
+  return false;
+}
+
+// Wi-Fi task: decide and queue, never wait.
+static void onFrame(void* buf, wifi_promiscuous_pkt_type_t) {
+  const wifi_promiscuous_pkt_t* p = static_cast<const wifi_promiscuous_pkt_t*>(buf);
+  if (!p || p->rx_ctrl.rx_state != 0) return;
+  const size_t sig = p->rx_ctrl.sig_len;          // with the 4-byte FCS
+  if (sig < 28 || !p->payload) return;
+  const uint8_t* f = p->payload;
+  const uint8_t ftype = (f[0] >> 2) & 3, sub = (f[0] >> 4) & 0xF;   // the frame says; the driver's type is unreliable
+  hBump(hHeard);
+  const uint8_t ch = curCh;
+  if (ch < sizeof(perCh) / sizeof(perCh[0])) perCh[ch] = perCh[ch] + 1;
+  if (ftype != 0 && ftype != 2) return;            // control frames: nothing to match
+
+  size_t fwd;
+  uint32_t key, windowMs;
+  const uint32_t now = millis();
+  if (ftype == 0) {
+    const bool elements = (sub == 8 || sub == 5 || sub == 4 || sub == 0 || sub == 2);
+    fwd = std::min(sig, elements ? WIFI_FULL_MAX : static_cast<size_t>(64));
+    key = fnv(f + 10, 6, fnv(&sub, 1));            // the sender
+    switch (sub) {
+      case 8:  windowMs = 1000; break;             // beacon
+      case 5:  windowMs = 1000; key = fnv(f + 4, 6, key); break;   // probe answer, per asker
+      case 4: {                                    // probe: per name asked for
+        windowMs = 500;
+        if (sig >= 26 && f[24] == 0) key = fnv(f + 26, std::min<size_t>(f[25], std::min<size_t>(32, sig - 26)), key);
+        break;
+      }
+      case 0: case 2: windowMs = 200; break;       // join requests: rare, all of them
+      default: windowMs = 500; key = fnv(f + 4, 6, key); break;
+    }
+  } else {
+    fwd = std::min(sig, HEADER_BYTES);
+    key = fnv(f + 10, 6, fnv(f + 4, 6, 0x5A5A5A5AUL));   // per sender and receiver
+    windowMs = 500;
+  }
+  if (isRepeat(key, windowMs, now)) { hBump(hShed); return; }
+
+  LinkWifiHdr h{};
+  h.channel = ch;
+  h.rssi = p->rx_ctrl.rssi;
+  h.pktType = ftype == 0 ? 0 : 2;
+  h.sigLen = static_cast<uint16_t>(sig);
+  if (helperQueue(LINK_WIFI_FRAME, &h, sizeof(h), f, fwd)) hBump(hSent);
+}
+
+static bool setChannel(uint8_t ch) {
+  curCh = ch;
+  hChannel = ch;
+  const esp_err_t err = esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
+  if (err != ESP_OK) {
+    static uint8_t warned = 0;
+    if (warned < 5) { ++warned; Serial.printf("[5G] channel %u refused: %s\n", ch, esp_err_to_name(err)); }
+    return false;
+  }
+  return true;
+}
+
+static void helperListenStart() {
+  esp_wifi_set_promiscuous_rx_cb(&onFrame);
+  hListening = esp_wifi_set_promiscuous(true) == ESP_OK;
+}
+
+static void helperListenStop() {
+  esp_wifi_set_promiscuous(false);
+  hListening = false;
+}
+
+static void helperConfig(const LinkConfig&) {}   // nothing to set on this board yet
+
+static void hop(uint32_t now) {
+  static uint32_t lastHop = 0;
+  static size_t baseIdx = 0, dfsIdx = 0;
+  if (lockedCh || hUpdating || now - lastHop < DWELL_MS) return;
+  lastHop = now;
+  uint8_t ch;
+  if (baseIdx < NUM_BASE) ch = BASE_CH[baseIdx++];
+  else { ch = DFS_CH[dfsIdx]; dfsIdx = (dfsIdx + 1) % NUM_DFS; baseIdx = 0; }
+  if (baseIdx >= NUM_BASE && !dfsOn) baseIdx = 0;
+  setChannel(ch);
+}
+
+// Promiscuous mode on but nothing at all for this long: switch it off and on.
+static void watchdog(uint32_t now) {
+  static uint32_t lastCheck = 0, lastHeard = 0, lastProgress = 0;
+  if (hUpdating || now - lastCheck < 2000) return;
+  lastCheck = now;
+  const uint32_t heard = hHeard;
+  if (heard != lastHeard) { lastHeard = heard; lastProgress = now; return; }
+  if (now - lastProgress < 60000) return;
+  Serial.println(F("[5G] nothing heard for 60 s: restarting listening"));
+  helperListenStop();
+  helperListenStart();
+  setChannel(curCh);
+  lastProgress = now;
+}
+
+static void summary(uint32_t now) {
+  static uint32_t lastHeard = 0, lastSent = 0, lastAt = 0;
+  const float secs = (now - lastAt) / 1000.0f;
+  const uint32_t heard = hHeard, sent = hSent;
+  Serial.printf("[5G] %.0f frames/s heard, %.0f/s sent, repeats left out %lu, lost %lu, %s on %u, main board %s, "
+                "build %s, free %u KB\n",
+                lastAt ? (heard - lastHeard) / secs : 0.0f, lastAt ? (sent - lastSent) / secs : 0.0f,
+                static_cast<unsigned long>(hShed), static_cast<unsigned long>(hDropped),
+                hListening ? (lockedCh ? "staying" : "cycling") : "NOT listening", static_cast<unsigned>(curCh),
+                hConfigAt && now - hConfigAt < 12000 ? "connected" : "not heard",
+                AIRWATCH_BUILD, static_cast<unsigned>(ESP.getFreeHeap() / 1024));
+  Serial.print(F("[5G] frames per channel:"));
+  for (size_t c = 0; c < sizeof(perCh) / sizeof(perCh[0]); ++c)
+    if (perCh[c]) Serial.printf(" %u:%lu", static_cast<unsigned>(c), static_cast<unsigned long>(perCh[c]));
+  Serial.println();
+  lastHeard = heard; lastSent = sent; lastAt = now;
+}
+
+static void help() {
+  Serial.println(F("[5G] s summary | l<ch> stay on a channel, l0 cycle | d radar channels on/off | h help"));
+}
+
+void setup() {
+  Serial.begin(115200);
+  const uint32_t t0 = millis();
+  while (!Serial && millis() - t0 < 1500) delay(10);
+#if ARDUINO_USB_CDC_ON_BOOT
+  Serial.setTxTimeoutMs(0);
+#endif
+  Serial.printf("\n[5G] AirWatch 5 GHz board, build %s (listens only, never transmits)\n", AIRWATCH_BUILD);
+  helperBegin();
+
+  WiFi.mode(WIFI_STA);                  // starts the driver; it never connects
+  WiFi.disconnect();
+  esp_err_t err = esp_wifi_set_band_mode(WIFI_BAND_MODE_5G_ONLY);
+  Serial.printf("[5G] 5 GHz only: %s\n", esp_err_to_name(err));
+  wifi_promiscuous_filter_t filt = {};
+  filt.filter_mask = WIFI_PROMIS_FILTER_MASK_ALL;   // the frame itself decides (the driver's type is unreliable)
+  esp_wifi_set_promiscuous_filter(&filt);
+  helperListenStart();
+  Serial.printf("[5G] listening: %s\n", hListening ? "ok" : "FAILED");
+  if (setChannel(36)) Serial.println(F("[5G] channel 36 accepted"));
+  help();
+}
+
+void loop() {
+  const uint32_t now = millis();
+  helperTick(now);
+  hop(now);
+  watchdog(now);
+  static uint32_t lastSum = 0;
+  if (now - lastSum >= 10000) { lastSum = now; summary(now); }
+
+  static String line;
+  while (Serial.available()) {
+    const char c = static_cast<char>(Serial.read());
+    if (c == '\n' || c == '\r') {
+      if (line == "s") summary(now);
+      else if (line == "d") { dfsOn = !dfsOn; Serial.printf("[5G] radar channels %s\n", dfsOn ? "on" : "off"); }
+      else if (line.startsWith("l")) {
+        lockedCh = static_cast<uint8_t>(line.substring(1).toInt());
+        if (lockedCh) setChannel(lockedCh);
+        Serial.printf("[5G] %s\n", lockedCh ? "staying on that channel" : "cycling");
+      } else if (line.length()) help();
+      line = "";
+    } else if (line.length() < 16) {
+      line += c;
+    }
+  }
+  delay(1);
+}

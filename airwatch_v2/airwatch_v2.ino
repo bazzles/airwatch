@@ -241,6 +241,11 @@
 #include <esp_ota_ops.h>
 #include <esp_task_wdt.h>
 #include <Preferences.h>
+#include <driver/gpio.h>
+#include <esp_rom_gpio.h>
+#include <soc/gpio_sig_map.h>
+#include <MD5Builder.h>
+#include "airwatch_link.h"   // the three-board link (Bluetooth and 5 GHz helper boards)
 
 // Home Wi-Fi details live in secrets.h, next to this file, so they are never
 // part of this sketch when it is shared. No secrets.h = no maintenance mode.
@@ -371,6 +376,24 @@
   #error "Unsupported chip: define AIRWATCH_CUSTOM_PINS and the four pin macros"
 #endif
 
+// Three-board build: the Bluetooth board (XIAO ESP32-S3) and the 5 GHz board
+// (XIAO ESP32-C5) send what they hear over two wires each (docs/perfboard.md).
+// Harmless without them: nothing arrives, and this board keeps its own
+// Bluetooth scan. The chip has three serial ports: one is the GPS, one the
+// 5 GHz link (both ways), and the third (the chip's start-up text port)
+// receives the Bluetooth board; its own output goes to D6, which is not
+// wired. The 5 GHz link's output drives D0 as well, so one port talks to both
+// helpers (every frame names the board it is for).
+#ifndef ENABLE_LINK
+  #define ENABLE_LINK CONFIG_IDF_TARGET_ESP32S3
+#endif
+#if ENABLE_LINK
+  #define LINK_TX_PIN     7          // D8 -> 5 GHz board D7
+  #define LINK_TX2_PIN    1          // D0 -> Bluetooth board D7 (same signal)
+  #define LINK_RX_C5_PIN  8          // D9 <- 5 GHz board D6
+  #define LINK_RX_BT_PIN  9          // D10 <- Bluetooth board D6
+#endif
+
 #define NUM_LEDS          1
 // Screen: OLED_TALL 0 = the 0.91" 128x32 module, 1 = the 0.96" 128x64 module (the
 // three-board case). OLED_FLIP turns the picture round for a screen mounted upside down
@@ -482,7 +505,10 @@ constexpr uint32_t MARK_HISTORY_MS            = 15UL * 60UL * 1000UL;
 // without PSRAM, drop RECENT_TABLE_SIZE_RAM to 384.
 constexpr size_t   RECENT_TABLE_SIZE_RAM      = 512;
 constexpr size_t   RECENT_TABLE_SIZE_PSRAM    = 2048;
-constexpr size_t   OBS_QUEUE_SIZE             = 64;
+constexpr size_t   OBS_QUEUE_SIZE             = 64;      // without PSRAM (internal memory)
+// With PSRAM: 4x the room. The queue fills while loop() is busy writing the log
+// (flash), and the three-board build sends more (Bluetooth full time, 5 GHz).
+constexpr size_t   OBS_QUEUE_SIZE_PSRAM       = 256;
 constexpr uint32_t OBS_THROTTLE_MS            = 1000;    // aim: one report per transmitter per second
 constexpr size_t   OBS_THROTTLE_SLOTS         = 256;
 constexpr size_t   OBS_TEXT_LEN               = 32;      // SSID / BLE name characters kept (the full length)
@@ -1363,7 +1389,7 @@ TrackedDevice deviceCache[DEVICE_CACHE_SIZE];
 // Mark log state
 QueueHandle_t obsQueue = nullptr;
 StaticQueue_t obsQueueControl;
-alignas(4) uint8_t obsQueueStorage[OBS_QUEUE_SIZE * sizeof(Observation)];
+size_t        obsQueueCap = OBS_QUEUE_SIZE;   // slots actually made (more with PSRAM)
 RecentEntry* recentTable = nullptr;     // recentCap entries, allocated in setup()
 RecentIndex* recentIndex = nullptr;
 uint16_t*    recentOrder = nullptr;     // scratch for sorting a mark
@@ -1376,6 +1402,34 @@ bool         recentInPsram = false;
 bool         dumpInProgress = false;    // mark log is printing: hold other serial output
 ObsThrottle wifiObsThrottle{};     // touched only by the Wi-Fi task
 ObsThrottle bleObsThrottle{};      // touched only by the BLE host task
+
+#if ENABLE_LINK
+// One helper board as this board sees it. The link task writes the frames'
+// contents (under linkMux); loop() decides up / down and prints.
+struct LinkPeer {
+  const char* name;
+  uint8_t     role;
+  volatile uint32_t lastAt  = 0;     // millis() of its last good frame (0 = never)
+  volatile uint32_t frames  = 0;
+  volatile bool     helloNew = false;
+  LinkHello   hello{};
+  LinkStatus  status{};
+  bool        up = false;            // loop()'s view: a frame within LINK_DOWN_MS
+  char        bad[24] = "";          // a build that failed to install on it (skipped until a newer one)
+  LinkPeer(const char* n, uint8_t r) : name(n), role(r) {}
+};
+LinkPeer linkBt("Bluetooth", LINK_ROLE_BT), linkC5("5 GHz", LINK_ROLE_C5);
+portMUX_TYPE linkMux = portMUX_INITIALIZER_UNLOCKED;
+LinkParser   linkParseBt, linkParseC5;          // 1.2 KB each: static, never on a stack
+ObsThrottle  linkWifiObsThrottle{};             // touched only by the link task
+ObsThrottle  linkBleObsThrottle{};
+volatile uint32_t linkWifiFrames = 0, linkBleAdverts = 0;
+volatile bool     linkUpdating   = false;       // a helper is being updated: its data is ignored
+LinkUpdReply      linkReply{};                  // the last update reply (under linkMux)
+volatile uint8_t  linkReplyFrom  = 0;
+volatile uint32_t linkReplySeq   = 0;
+constexpr uint32_t LINK_DOWN_MS  = 3000;        // no frame this long: that helper is gone
+#endif
 volatile uint32_t obsDrops         = 0;
 volatile uint32_t phoneShed        = 0;     // phone-type adverts not queued while the queue was over half full
 bool     markLogReady              = false;
@@ -3168,7 +3222,8 @@ static void obsExtractIeDetail(Observation& o, const uint8_t* ies, size_t len) {
 }
 
 static void observeWifiFrame(const HeaderEvent& h, const uint8_t* ssid, size_t ssidLen,
-                             const uint8_t* ies = nullptr, size_t iesLen = 0) {
+                             const uint8_t* ies = nullptr, size_t iesLen = 0,
+                             ObsThrottle* throttle = nullptr) {
 #if ENABLE_MARK_LOG
   if (isGroupMac(h.addr2)) return;
   // Salt: beacons separately from data, and each different searched-for or
@@ -3180,7 +3235,7 @@ static void observeWifiFrame(const HeaderEvent& h, const uint8_t* ssid, size_t s
   if ((h.subtype == 0x04 || joinReq) && ssid && ssidLen) {
     for (size_t i = 0; i < ssidLen; ++i) salt = (salt ^ ssid[i]) * 16777619UL;
   }
-  if (!obsThrottlePass(wifiObsThrottle, h.addr2, millis(), salt)) return;
+  if (!obsThrottlePass(throttle ? *throttle : wifiObsThrottle, h.addr2, millis(), salt)) return;
 
   Observation o{};
   memcpy(o.mac, h.addr2, 6);
@@ -3205,7 +3260,7 @@ static void observeWifiFrame(const HeaderEvent& h, const uint8_t* ssid, size_t s
 
   if (xQueueSend(obsQueue, &o, 0) != pdTRUE) bump(obsDrops);
 #else
-  (void)h; (void)ssid; (void)ssidLen; (void)ies; (void)iesLen;
+  (void)h; (void)ssid; (void)ssidLen; (void)ies; (void)iesLen; (void)throttle;
 #endif
 }
 
@@ -3701,6 +3756,17 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
            static_cast<unsigned>(bleQueueWatermarkBoot), static_cast<unsigned>(BLE_QUEUE_SIZE),
            static_cast<unsigned long>(cacheEvictions));
   f.printf(" phone_shed=%lu build=%s", static_cast<unsigned long>(phoneShed), AIRWATCH_BUILD);
+#if ENABLE_LINK
+  // Helper boards: their build while connected, "off" when not (or never) heard.
+  {
+    char bt[24], c5[24];
+    portENTER_CRITICAL(&linkMux);
+    strlcpy(bt, linkBt.up ? linkBt.hello.build : "", sizeof(bt));
+    strlcpy(c5, linkC5.up ? linkC5.hello.build : "", sizeof(c5));
+    portEXIT_CRITICAL(&linkMux);
+    f.printf(" bt_board=%s c5_board=%s", bt[0] ? bt : "off", c5[0] ? c5 : "off");
+  }
+#endif
   // Bluetooth running at all (a failed start is otherwise silent), and BLE 5
   // extended / long-range adverts heard since power-on.
   f.printf(" ble=%s ble_ext=%lu ble_coded=%lu", bleReady ? (bleCodedOn ? "on+coded" : "on") : "off",
@@ -4153,26 +4219,30 @@ static void recordIeStatistics(uint8_t subtype, size_t avail, const IeParseResul
   }
 }
 
-void wifi_promiscuous_handler(void* buf, wifi_promiscuous_pkt_type_t type) {
-  if (type != WIFI_PKT_MGMT && type != WIFI_PKT_DATA) return;
-
-  const wifi_promiscuous_pkt_t* pkt = reinterpret_cast<wifi_promiscuous_pkt_t*>(buf);
-  if (!pkt || pkt->rx_ctrl.rx_state != 0 || pkt->rx_ctrl.sig_len < 24) return;
-
+// One received frame, from this board's own radio (the Wi-Fi task) or from
+// the 5 GHz board (the link task, fromLink): the same matching for both. The
+// two callers never share state: each has its own event buffer and throttle,
+// and only this board's own frames feed the sniffer watchdog and the home
+// network detection (the 5 GHz board's channels are not ones this one joins).
+static void wifiCapture(const uint8_t* payload, uint16_t sigLen, wifi_promiscuous_pkt_type_t type,
+                        int8_t rssi, uint8_t channel, bool fromLink) {
   // Early RSSI gating: drop fringe/distant frames before parsing headers or copying IEs
-  if (ENABLE_CAPTURE_RSSI_FLOOR && pkt->rx_ctrl.rssi < CAPTURE_RSSI_MIN) {
+  if (ENABLE_CAPTURE_RSSI_FLOOR && rssi < CAPTURE_RSSI_MIN) {
     return;
   }
+  if (!payload || sigLen < 24) return;
 
-  const uint16_t sigLen = pkt->rx_ctrl.sig_len;
-  const uint8_t* payload = pkt->payload;
-  if (!payload) return;
-
+#if ENABLE_LINK
+  ObsThrottle* const throttle = fromLink ? &linkWifiObsThrottle : &wifiObsThrottle;
+  if (fromLink) bump(linkWifiFrames);
+  else
+#else
+  ObsThrottle* const throttle = &wifiObsThrottle;
+#endif
   bump(wifiFramesSeen);     // proof of life for the sniffer watchdog
 
   HeaderEvent header{};
-  if (!fillHeaderEvent(header, payload, sigLen, type,
-                       pkt->rx_ctrl.rssi, pkt->rx_ctrl.channel)) {
+  if (!fillHeaderEvent(header, payload, sigLen, type, rssi, channel)) {
     return;
   }
 
@@ -4206,11 +4276,11 @@ void wifi_promiscuous_handler(void* buf, wifi_promiscuous_pkt_type_t type) {
       parseRawIEsSingle(payload + offset, capLen, parsed);
 
       observeWifiFrame(header, reinterpret_cast<const uint8_t*>(parsed.ssid), parsed.ssidLen,
-                       payload + offset, capLen);
+                       payload + offset, capLen, throttle);
 
 #if HOME_SYNC
       // Is this my home network's beacon? (exact name, optional router address)
-      if (header.subtype == 0x08 && parsed.ssidLen == sizeof(HOME_WIFI_SSID) - 1 &&
+      if (!fromLink && header.subtype == 0x08 && parsed.ssidLen == sizeof(HOME_WIFI_SSID) - 1 &&
           memcmp(parsed.ssid, HOME_WIFI_SSID, parsed.ssidLen) == 0 && header.rssi >= HOME_MIN_RSSI) {
         bool bssidOk = true;
         if (homeBssidFilter) {                // optional list of the home access points
@@ -4257,9 +4327,10 @@ void wifi_promiscuous_handler(void* buf, wifi_promiscuous_pkt_type_t type) {
         return;
       }
 
-      // Static: this callback only ever runs on the Wi-Fi task, one frame at a
-      // time, so the 556-byte event does not need to live on that task's stack.
-      static MgmtIeEvent event;
+      // Static: each caller (the Wi-Fi task, the link task) handles one frame
+      // at a time, so its event does not need to live on that task's stack.
+      static MgmtIeEvent wifiEvent, linkEvent;
+      MgmtIeEvent& event = fromLink ? linkEvent : wifiEvent;
       event.header = header;
       event.ieAvailableLen = static_cast<uint16_t>(min(avail, static_cast<size_t>(0xFFFF)));
       event.ieLen = static_cast<uint16_t>(capLen);
@@ -4277,7 +4348,7 @@ void wifi_promiscuous_handler(void* buf, wifi_promiscuous_pkt_type_t type) {
     }
   }
 
-  observeWifiFrame(header, nullptr, 0);
+  observeWifiFrame(header, nullptr, 0, nullptr, 0, throttle);
 
   if (!prefixHit) return;
 
@@ -4287,6 +4358,13 @@ void wifi_promiscuous_handler(void* buf, wifi_promiscuous_pkt_type_t type) {
     bump(totalDrops);
     bump(headerDrops);
   }
+}
+
+void wifi_promiscuous_handler(void* buf, wifi_promiscuous_pkt_type_t type) {
+  if (type != WIFI_PKT_MGMT && type != WIFI_PKT_DATA) return;
+  const wifi_promiscuous_pkt_t* pkt = reinterpret_cast<wifi_promiscuous_pkt_t*>(buf);
+  if (!pkt || pkt->rx_ctrl.rx_state != 0 || pkt->rx_ctrl.sig_len < 24) return;
+  wifiCapture(pkt->payload, pkt->rx_ctrl.sig_len, type, pkt->rx_ctrl.rssi, pkt->rx_ctrl.channel, false);
 }
 
 // ============================================================
@@ -4648,24 +4726,20 @@ static inline void bleCheckService(BleEvent& ev, bool& matched, uint16_t uuid16)
   }
 }
 
-// Runs in the NimBLE host task for every advertisement heard: match and
-// enqueue only. No Serial, no audio, no heap, no shared counter mutations.
-static void bleEvaluateAdvert(const NimBLEAdvertisedDevice* dev) {
-  if (!dev) return;
+// One advertisement, heard by this board (the NimBLE host task) or by the
+// Bluetooth board (the link task): match and enqueue only. No Serial, no
+// audio, no heap, no shared counter mutations. Each caller has its own
+// throttle. le = the address least-significant byte first, as NimBLE gives it.
+static void bleEvaluateRaw(const uint8_t* le, bool isPublic, int8_t rssiIn,
+                           const uint8_t* payloadData, size_t total, bool ext, bool coded,
+                           ObsThrottle& throttle) {
   bump(bleAdvertsSeen);
-#if AIRWATCH_BLE5
-  if (!dev->isLegacyAdvertisement()) bump(bleExtAdvertsSeen);
-  if (dev->getPrimaryPhy() == BLE_HCI_LE_PHY_CODED || dev->getSecondaryPhy() == BLE_HCI_LE_PHY_CODED)
-    bump(bleCodedAdvertsSeen);
-#endif
-
-  const NimBLEAddress& addr = dev->getAddress();
-  const uint8_t* le = addr.getVal();          // least-significant byte first
-  if (!le) return;
+  if (ext) bump(bleExtAdvertsSeen);
+  if (coded) bump(bleCodedAdvertsSeen);
 
   BleEvent ev{};
   for (int i = 0; i < 6; ++i) ev.mac[i] = le[5 - i];
-  ev.rssi      = static_cast<int8_t>(dev->getRSSI());
+  ev.rssi      = rssiIn;
   ev.category  = CAT_MINOR;
   ev.prefixIdx = 0xFF;
   bool matched = false;
@@ -4674,11 +4748,11 @@ static void bleEvaluateAdvert(const NimBLEAdvertisedDevice* dev) {
   // For the mark log: first company ID / service UUID / name in this advert.
   Observation obs{};
   memcpy(obs.mac, ev.mac, 6);
-  obs.kind = (addr.getType() == BLE_ADDR_PUBLIC) ? OBS_BLE_PUBLIC : OBS_BLE;
+  obs.kind = isPublic ? OBS_BLE_PUBLIC : OBS_BLE;
   obs.rssi = ev.rssi;
 
   // 1) Vendor prefix - only meaningful for public (IEEE-assigned) addresses.
-  if (addr.getType() == BLE_ADDR_PUBLIC) {
+  if (isPublic) {
     size_t idx = 0;
     const MacPrefixTarget* t = matchEligiblePrefixMac(ev.mac, &idx);
     if (t) {
@@ -4689,8 +4763,7 @@ static void bleEvaluateAdvert(const NimBLEAdvertisedDevice* dev) {
   }
 
   // 2) Walk the advertising payload: [len][type][data...] repeated.
-  const std::vector<uint8_t>& payload = dev->getPayload();
-  const size_t total = payload.size();
+  const uint8_t* const payload = payloadData;
   size_t pos = 0;
   while (pos + 1 < total) {
     const uint8_t fieldLen = payload[pos];
@@ -4791,7 +4864,7 @@ static void bleEvaluateAdvert(const NimBLEAdvertisedDevice* dev) {
 
   // 3) Axon body-camera tag anywhere in the raw advert, forwards or reversed.
   if (total >= 9) {
-    const uint8_t* raw = payload.data();
+    const uint8_t* raw = payload;
     for (size_t i = 0; i + 9 <= total; ++i) {
       bool fw = true, bw = true;
       for (size_t k = 0; k < 9 && (fw || bw); ++k) {
@@ -4820,9 +4893,9 @@ static void bleEvaluateAdvert(const NimBLEAdvertisedDevice* dev) {
 
 #if ENABLE_MARK_LOG
   obs.detailLen = static_cast<uint8_t>((total < OBS_DETAIL_LEN) ? total : OBS_DETAIL_LEN);
-  if (obs.detailLen) memcpy(obs.detail, payload.data(), obs.detailLen);
+  if (obs.detailLen) memcpy(obs.detail, payload, obs.detailLen);
   bool phoneAdvert = false;
-  if (!matched && addr.getType() != BLE_ADDR_PUBLIC) {
+  if (!matched && !isPublic) {
     if (obs.kind & OBS_HAS_CID) {
       for (size_t i = 0; i < NUM_BLE_PHONE_COMPANY_IDS; ++i) {
         if (blePhoneCompanyIds[i] == obs.bleCompany) { phoneAdvert = true; break; }
@@ -4837,9 +4910,9 @@ static void bleEvaluateAdvert(const NimBLEAdvertisedDevice* dev) {
   // the queue is over half full (loop() is busy), phone-type adverts wait their
   // turn (counted in phone_shed=). Normally the queue is near empty and every
   // phone is reported once a second like anything else.
-  if (phoneAdvert && uxQueueMessagesWaiting(obsQueue) >= OBS_QUEUE_SIZE / 2) {
+  if (phoneAdvert && uxQueueMessagesWaiting(obsQueue) >= obsQueueCap / 2) {
     bump(phoneShed);
-  } else if (obsThrottlePass(bleObsThrottle, obs.mac, millis())) {
+  } else if (obsThrottlePass(throttle, obs.mac, millis())) {
     if (xQueueSend(obsQueue, &obs, 0) != pdTRUE) bump(obsDrops);
   }
 #endif
@@ -4850,6 +4923,21 @@ static void bleEvaluateAdvert(const NimBLEAdvertisedDevice* dev) {
   if (xQueueSend(bleQueue, &ev, 0) != pdTRUE) {
     bump(bleDrops);
   }
+}
+
+static void bleEvaluateAdvert(const NimBLEAdvertisedDevice* dev) {
+  if (!dev) return;
+  const NimBLEAddress& addr = dev->getAddress();
+  const uint8_t* le = addr.getVal();          // least-significant byte first
+  if (!le) return;
+  bool ext = false, coded = false;
+#if AIRWATCH_BLE5
+  ext   = !dev->isLegacyAdvertisement();
+  coded = dev->getPrimaryPhy() == BLE_HCI_LE_PHY_CODED || dev->getSecondaryPhy() == BLE_HCI_LE_PHY_CODED;
+#endif
+  const std::vector<uint8_t>& payload = dev->getPayload();
+  bleEvaluateRaw(le, addr.getType() == BLE_ADDR_PUBLIC, static_cast<int8_t>(dev->getRSSI()),
+                 payload.data(), payload.size(), ext, coded, bleObsThrottle);
 }
 
 class AirwatchBleCallbacks : public NimBLEScanCallbacks {
@@ -4872,6 +4960,9 @@ static void bleApplyPhy(NimBLEScan* scan) {
 }
 
 static bool bleStartScan() {
+#if ENABLE_LINK
+  if (linkBt.up) return true;        // the Bluetooth board listens full time instead
+#endif
   NimBLEScan* scan = NimBLEDevice::getScan();
   if (!scan) return false;
   // duration 0 = scan until stopped; restart=true clears any stale state
@@ -4904,6 +4995,9 @@ static void bleWatchdog(uint32_t now) {
   static uint32_t lastAdverts  = 0;
   static uint32_t lastProgress = 0;
   if (!bleReady || !timeReached(now, lastCheck + BLE_WATCHDOG_MS)) return;
+#if ENABLE_LINK
+  if (linkBt.up) { lastCheck = now; lastProgress = now; return; }   // not scanning on purpose
+#endif
   lastCheck = now;
 
   NimBLEScan* scan = NimBLEDevice::getScan();
@@ -4928,6 +5022,219 @@ static void bleWatchdog(uint32_t now) {
 }
 
 #endif  // ENABLE_BLE_SCAN
+
+// ============================================================
+// BOARD LINK: the Bluetooth and 5 GHz helper boards
+// ============================================================
+#if ENABLE_LINK
+// Link task: reads both helpers' wires and hands what they heard to the same
+// matching this board's own radios use. Everything else happens in loop().
+static void linkHandle(LinkPeer& peer, const LinkParser& p) {
+  peer.lastAt = millis();
+  ++peer.frames;
+  if (p.role() != peer.role) return;            // a frame from the other helper: crossed wires
+  const uint8_t* d = p.payload();
+  const size_t   n = p.len();
+  switch (p.type()) {
+    case LINK_HELLO:
+      if (n >= sizeof(LinkHello)) {
+        portENTER_CRITICAL(&linkMux);
+        memcpy(&peer.hello, d, sizeof(LinkHello));
+        peer.hello.build[sizeof(peer.hello.build) - 1] = '\0';
+        peer.helloNew = true;
+        portEXIT_CRITICAL(&linkMux);
+      }
+      break;
+    case LINK_STATUS:
+      if (n >= sizeof(LinkStatus)) {
+        portENTER_CRITICAL(&linkMux);
+        memcpy(&peer.status, d, sizeof(LinkStatus));
+        portEXIT_CRITICAL(&linkMux);
+      }
+      break;
+#if ENABLE_BLE_SCAN
+    case LINK_BLE_ADV:
+      if (peer.role == LINK_ROLE_BT && n >= sizeof(LinkBleAdv) && !linkUpdating) {
+        LinkBleAdv a;
+        memcpy(&a, d, sizeof(a));
+        if (sizeof(a) + a.len <= n) {
+          bump(linkBleAdverts);
+          bleEvaluateRaw(a.addr, a.addrType == 0, a.rssi, d + sizeof(a), a.len,
+                         (a.flags & 1) != 0, (a.flags & 2) != 0, linkBleObsThrottle);
+        }
+      }
+      break;
+#endif
+    case LINK_WIFI_FRAME:
+      if (peer.role == LINK_ROLE_C5 && n >= sizeof(LinkWifiHdr) + 24 && !linkUpdating) {
+        LinkWifiHdr h;
+        memcpy(&h, d, sizeof(h));
+        wifiCapture(d + sizeof(h), static_cast<uint16_t>(n - sizeof(h)),
+                    h.pktType == 2 ? WIFI_PKT_DATA : WIFI_PKT_MGMT, h.rssi, h.channel, true);
+      }
+      break;
+    case LINK_UPD_REPLY:
+      if (n >= sizeof(LinkUpdReply)) {
+        portENTER_CRITICAL(&linkMux);
+        memcpy(&linkReply, d, sizeof(LinkUpdReply));
+        linkReplyFrom = peer.role;
+        ++linkReplySeq;
+        portEXIT_CRITICAL(&linkMux);
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+static bool linkPoll(HardwareSerial& port, LinkParser& parser, LinkPeer& peer) {
+  static uint8_t chunk[512];                    // link task only
+  int avail = port.available();
+  if (avail <= 0) return false;
+  for (int rounds = 0; avail > 0 && rounds < 16; ++rounds) {
+    const size_t got = port.read(chunk, std::min<size_t>(static_cast<size_t>(avail), sizeof(chunk)));
+    for (size_t i = 0; i < got; ++i)
+      parser.feed(chunk[i], [&peer](const LinkParser& f) { linkHandle(peer, f); });
+    avail = port.available();
+  }
+  return true;
+}
+
+static void linkTask(void*) {
+  for (;;) {
+    const bool a = linkPoll(Serial0, linkParseBt, linkBt);
+    const bool b = linkPoll(Serial2, linkParseC5, linkC5);
+    if (!a && !b) vTaskDelay(1);
+  }
+}
+
+// From loop() only (one writer): the frame goes out to both helpers.
+static bool linkSend(uint8_t role, uint8_t type, const void* a, size_t aLen,
+                     const void* b = nullptr, size_t bLen = 0) {
+  static uint8_t out[LINK_MAX_PAYLOAD + LINK_OVERHEAD];
+  const size_t n = linkEncode(out, type, role, a, aLen, b, bLen);
+  if (!n) return false;
+  return Serial2.write(out, n) == n;
+}
+
+static void linkSendConfig() {
+  LinkConfig c{};
+  c.flags = bleCodedOn ? 1 : 0;
+  linkSend(LINK_ROLE_ALL, LINK_CONFIG, &c, sizeof(c));
+}
+
+static void linkLoadBad() {
+  Preferences p;
+  if (!p.begin("link", true)) return;
+  p.getString("bt_bad", linkBt.bad, sizeof(linkBt.bad));
+  p.getString("c5_bad", linkC5.bad, sizeof(linkC5.bad));
+  p.end();
+}
+
+static void linkSaveBad(const LinkPeer& peer) {
+  Preferences p;
+  if (!p.begin("link", false)) return;
+  p.putString(peer.role == LINK_ROLE_BT ? "bt_bad" : "c5_bad", peer.bad);
+  p.end();
+}
+
+static void linkBegin() {
+  linkLoadBad();
+  // Bluetooth board -> D10. Receive only: this port also carries the chip's
+  // own start-up text, which goes out on D6 (not wired).
+  Serial0.setRxBufferSize(16384);
+  Serial0.begin(LINK_BAUD, SERIAL_8N1, LINK_RX_BT_PIN, -1);
+  // 5 GHz board <-> D9 / D8, and the same output on D0 for the Bluetooth board.
+  Serial2.setRxBufferSize(16384);
+  Serial2.setTxBufferSize(4096);
+  Serial2.begin(LINK_BAUD, SERIAL_8N1, LINK_RX_C5_PIN, LINK_TX_PIN);
+  esp_rom_gpio_pad_select_gpio(LINK_TX2_PIN);
+  gpio_set_direction(static_cast<gpio_num_t>(LINK_TX2_PIN), GPIO_MODE_OUTPUT);
+  esp_rom_gpio_connect_out_signal(LINK_TX2_PIN, U2TXD_OUT_IDX, false, false);
+  // Without the helpers the two inputs float: hold them at the idle level.
+  gpio_pullup_en(static_cast<gpio_num_t>(LINK_RX_BT_PIN));
+  gpio_pullup_en(static_cast<gpio_num_t>(LINK_RX_C5_PIN));
+  xTaskCreatePinnedToCore(linkTask, "link", 8192, nullptr, 4, nullptr, 0);
+  Console.printf("[LINK] listening for the Bluetooth and 5 GHz boards (%lu baud)\n",
+                 static_cast<unsigned long>(LINK_BAUD));
+}
+
+static void linkPrintPeer(const LinkPeer& peer, uint32_t now) {
+  LinkHello h; LinkStatus st;
+  portENTER_CRITICAL(&linkMux);
+  h = peer.hello; st = peer.status;
+  portEXIT_CRITICAL(&linkMux);
+  if (!peer.lastAt) {
+    Console.printf("[LINK] %s board: never heard\n", peer.name);
+    return;
+  }
+  Console.printf("[LINK] %s board: %s, build %s, up %lus, heard %lu, sent %lu, repeats left out %lu, "
+                 "lost %lu%s%s%s\n",
+                 peer.name, peer.up ? "connected" : "GONE", h.build[0] ? h.build : "?",
+                 static_cast<unsigned long>(st.uptimeMs / 1000UL), static_cast<unsigned long>(st.heard),
+                 static_cast<unsigned long>(st.sent), static_cast<unsigned long>(st.shed),
+                 static_cast<unsigned long>(st.dropped),
+                 (st.flags & 2) ? "" : ", NOT listening",
+                 h.proto != LINK_PROTO ? ", link version differs: update it" : "",
+                 peer.bad[0] ? (String(", skipping build ") + peer.bad).c_str() : "");
+  (void)now;
+}
+
+static void linkPrintAll(uint32_t now) {
+  linkPrintPeer(linkBt, now);
+  linkPrintPeer(linkC5, now);
+  Console.printf("[LINK] bad frames: Bluetooth %lu, 5 GHz %lu; handed over: %lu adverts, %lu frames\n",
+                 static_cast<unsigned long>(linkParseBt.badFrames), static_cast<unsigned long>(linkParseC5.badFrames),
+                 static_cast<unsigned long>(linkBleAdverts), static_cast<unsigned long>(linkWifiFrames));
+}
+
+// loop(): who is up, and this board's own Bluetooth scan to match.
+static void linkTick(uint32_t now) {
+  static uint32_t lastTick = 0, lastConfig = 0;
+  if (!timeReached(now, lastTick + 250)) return;
+  lastTick = now;
+  for (LinkPeer* peer : {&linkBt, &linkC5}) {
+    const uint32_t at = peer->lastAt;
+    const bool up = at && static_cast<int32_t>(now - at) < static_cast<int32_t>(LINK_DOWN_MS);
+    if (peer->helloNew) {
+      peer->helloNew = false;
+      LinkHello h;
+      portENTER_CRITICAL(&linkMux);
+      h = peer->hello;
+      portEXIT_CRITICAL(&linkMux);
+      static char seen[2][24] = {"", ""};
+      char* last = seen[peer->role == LINK_ROLE_BT ? 0 : 1];
+      if (strcmp(last, h.build) != 0 || h.uptimeMs < 15000UL) {
+        strlcpy(last, h.build, 24);
+        Console.printf("[LINK] %s board running build %s (link version %u%s)%s\n", peer->name, h.build,
+                       static_cast<unsigned>(h.proto), h.proto == LINK_PROTO ? "" : ", this board expects another: update it",
+                       h.rolledBack ? " - it undid an update that crashed" : "");
+      }
+      if (h.proto == LINK_PROTO) linkSendConfig();   // a fresh start: settings at once
+    }
+    if (up != peer->up) {
+      peer->up = up;
+      Console.printf("[LINK] %s board %s\n", peer->name, up ? "connected" : "gone (no data for 3 s)");
+#if ENABLE_BLE_SCAN
+      if (peer->role == LINK_ROLE_BT && bleReady) {
+        if (up) {
+          NimBLEDevice::getScan()->stop();
+          Console.println(F("[BLE] the Bluetooth board listens full time: this board's Bluetooth scan is off "
+                            "(its Wi-Fi gets the radio all the time)"));
+        } else {
+          bleStartScan();
+          Console.println(F("[BLE] Bluetooth board gone: this board scans Bluetooth itself again"));
+        }
+      }
+#endif
+    }
+  }
+  if (timeReached(now, lastConfig + 5000)) {
+    lastConfig = now;
+    linkSendConfig();
+  }
+}
+#endif  // ENABLE_LINK
 
 // ============================================================
 // WI-FI SNIFFER WATCHDOG
@@ -5229,8 +5536,9 @@ static void refreshDisplay(bool forceRedraw) {
     display.setCursor(0, 46);
     display.println(alertView.label);
     display.setCursor(0, 56);
-    if (alertView.src == SRC_BLE) display.print(F("Bluetooth "));
-    else                          display.printf("Wi-Fi ch %u ", alertView.channel);
+    if (alertView.src == SRC_BLE)    display.print(F("Bluetooth "));
+    else if (alertView.channel > 14) display.printf("5 GHz ch %u ", alertView.channel);
+    else                             display.printf("Wi-Fi ch %u ", alertView.channel);
     display.printf("x%u", alertView.count);
 #else
     display.setTextSize(2);
@@ -5318,8 +5626,13 @@ static void refreshDisplay(bool forceRedraw) {
                                          static_cast<double>(gps.speedMph));
     else                  display.print(F("GPS: no fix yet"));
     display.setCursor(0, 52);
-    display.printf("M%u  L%u%%  ch %u", static_cast<unsigned>(markCount % 1000U),   // <= 18 of 21 columns
+    display.printf("M%u L%u%% ch%u", static_cast<unsigned>(markCount % 1000U),   // <= 15 of 21 columns
                    static_cast<unsigned>(markLogPercent), static_cast<unsigned>(currentChannel));
+#if ENABLE_LINK
+    // The helper boards, while they are sending (+3 each, 21 columns at most)
+    if (linkBt.up) display.print(F(" BT"));
+    if (linkC5.up) display.print(F(" 5G"));
+#endif
 #endif
   }
 
@@ -5485,6 +5798,10 @@ static void runCommand(const char* cmd, bool fromWeb) {
                         dimMode == DIM_DAY ? "day" : dimMode == DIM_NIGHT ? "night" : "auto");
     dimTick(millis(), true);
 #if ENABLE_BLE_SCAN
+#if ENABLE_LINK
+  } else if (strcasecmp(cmd, "link") == 0) {
+    linkPrintAll(millis());
+#endif
   } else if (strncasecmp(cmd, "ble coded", 9) == 0) {
 #if AIRWATCH_BLE5
     const char* a = cmd + 9;
@@ -5499,6 +5816,9 @@ static void runCommand(const char* cmd, bool fromWeb) {
         bleApplyPhy(scan);
         bleStartScan();
       }
+#if ENABLE_LINK
+      linkSendConfig();                 // the Bluetooth board follows the same switch
+#endif
     }
     Console.printf("[BLE] long range (Coded PHY) %s: %s. Use: ble coded on | ble coded off\n",
                    bleCodedOn ? "ON" : "off",
@@ -5513,7 +5833,7 @@ static void runCommand(const char* cmd, bool fromWeb) {
   } else if (strcasecmp(cmd, "m") == 0) {
     toggleMute(millis());
   } else if (strcasecmp(cmd, "h") == 0 || strcmp(cmd, "?") == 0) {
-    Console.println(F("[HELP] l mark log | j alert journal | ERASE wipe marks+journal | s signatures | d devices | t telemetry on/off | m mute | led LED test | dim auto/day/night | ble coded on/off | r restarts | 0/1/2/3 dwell | w home web | a road web | x leave web"));
+    Console.println(F("[HELP] l mark log | j alert journal | ERASE wipe marks+journal | s signatures | d devices | t telemetry on/off | m mute | led LED test | dim auto/day/night | ble coded on/off | link helper boards | r restarts | 0/1/2/3 dwell | w home web | a road web | x leave web"));
   } else {
     Console.printf("[CMD] unknown command \"%s\" (h = help)\n", cmd);
   }
@@ -6949,6 +7269,196 @@ static void checkForUpdate(uint32_t now) {
 #endif
   ESP.restart();   // not locked: still at home, it rejoins (and finds it is current)
 }
+
+#if ENABLE_LINK
+// ---- updates for the helper boards, passed on over the link ----
+// The helper replies to every update frame with how far it has got, so a
+// lost or broken frame is simply sent again from there.
+static bool linkWaitReply(uint8_t role, uint32_t seqBefore, uint32_t ms, LinkUpdReply& out) {
+  const uint32_t t0 = millis();
+  while (millis() - t0 < ms) {
+    if (linkReplySeq != seqBefore && linkReplyFrom == role) {
+      portENTER_CRITICAL(&linkMux);
+      out = linkReply;
+      portEXIT_CRITICAL(&linkMux);
+      return true;
+    }
+    feedLoopWatchdog();
+    delay(1);
+  }
+  return false;
+}
+
+// 0 = installed and running; 1 = not sent / not taken (try again next time);
+// 2 = installed but it did not come back with it (skip this build).
+static int linkPushImage(LinkPeer& peer, const uint8_t* img, size_t len, const char* md5, const char* build) {
+  LinkUpdBegin b{};
+  b.size = static_cast<uint32_t>(len);
+  strlcpy(b.md5, md5, sizeof(b.md5));
+  strlcpy(b.build, build, sizeof(b.build));
+  LinkUpdReply r{};
+  uint32_t seq = linkReplySeq;
+  linkSend(peer.role, LINK_UPD_BEGIN, &b, sizeof(b));
+  if (!linkWaitReply(peer.role, seq, 10000, r) || r.code != LINK_UPD_OK) {
+    Console.printf("[LINK] %s board did not start the update\n", peer.name);
+    linkSend(peer.role, LINK_UPD_ABORT, nullptr, 0);
+    return 1;
+  }
+  const uint32_t t0 = millis();
+  size_t off = 0;
+  int fails = 0, lastTenth = -1;
+  while (off < len) {
+    const size_t n = std::min(LINK_UPD_CHUNK, len - off);
+    LinkUpdData h{static_cast<uint32_t>(off)};
+    seq = linkReplySeq;
+    linkSend(peer.role, LINK_UPD_DATA, &h, sizeof(h), img + off, n);
+    if (!linkWaitReply(peer.role, seq, 3000, r)) {
+      if (++fails > 8) break;
+      continue;
+    }
+    if (r.code != LINK_UPD_OK || r.offset > len) break;
+    fails = (r.offset == off) ? fails + 1 : 0;
+    if (fails > 8) break;
+    off = r.offset;
+    const int tenth = static_cast<int>(off * 10 / len);
+    if (tenth != lastTenth) {
+      lastTenth = tenth;
+      Console.printf("[LINK] %s board update: %d%%\n", peer.name, tenth * 10);
+    }
+  }
+  if (off < len) {
+    Console.printf("[LINK] %s board update stopped at %u of %u bytes\n", peer.name,
+                   static_cast<unsigned>(off), static_cast<unsigned>(len));
+    linkSend(peer.role, LINK_UPD_ABORT, nullptr, 0);
+    return 1;
+  }
+  seq = linkReplySeq;
+  linkSend(peer.role, LINK_UPD_END, nullptr, 0);
+  if (!linkWaitReply(peer.role, seq, 20000, r) || r.code != LINK_UPD_DONE) {
+    Console.printf("[LINK] %s board did not accept the update (%s)\n", peer.name,
+                   r.code == LINK_UPD_BADMD5 ? "checksum wrong" : "no answer");
+    return 1;
+  }
+  Console.printf("[LINK] %s board: %u bytes sent in %.1f s, it is restarting into %s\n", peer.name,
+                 static_cast<unsigned>(len), (millis() - t0) / 1000.0f, build);
+  // Proof: it comes back saying the new build, and did not undo it.
+  const uint32_t w0 = millis();
+  while (millis() - w0 < 45000) {
+    feedLoopWatchdog();
+    delay(20);
+    LinkHello h;
+    portENTER_CRITICAL(&linkMux);
+    h = peer.hello;
+    portEXIT_CRITICAL(&linkMux);
+    if (static_cast<int32_t>(peer.lastAt - w0) > 0 && h.uptimeMs < 60000UL && millis() - w0 > 1500) {
+      if (strcmp(h.build, build) == 0 && !h.rolledBack) return 0;
+      if (h.rolledBack || (strcmp(h.build, build) != 0 && h.uptimeMs > 10000UL)) break;
+    }
+  }
+  return 2;
+}
+
+static void linkUpdateOne(LinkPeer& peer, const char* board) {
+  if (!peer.lastAt || static_cast<int32_t>(millis() - peer.lastAt) > static_cast<int32_t>(LINK_DOWN_MS)) return;
+  char have[24];
+  portENTER_CRITICAL(&linkMux);
+  strlcpy(have, peer.hello.build, sizeof(have));
+  const uint8_t proto = peer.hello.proto;
+  portEXIT_CRITICAL(&linkMux);
+  if (!have[0]) return;                         // no hello yet
+  (void)proto;                                  // an older link version is exactly what an update fixes
+  String url = serverUrl("/firmware?board=");
+  url += board;
+  url += "&have=";
+  url += have;
+  if (peer.bad[0]) { url += "&bad="; url += peer.bad; }
+  HTTPClient http;
+  http.setTimeout(20000);
+  if (!http.begin(url)) return;
+  http.addHeader("X-AirWatch-Token", UPLOAD_TOKEN);
+  const char* keys[] = {"X-Build", "X-MD5"};
+  http.collectHeaders(keys, 2);
+  const int code = http.GET();
+  if (code != 200) {
+    if (code == 204) Console.printf("[LINK] %s board build %s is the newest\n", peer.name, have);
+    else if (code != 404) Console.printf("[LINK] no update check for the %s board (HTTP %d)\n", peer.name, code);
+    http.end();
+    return;
+  }
+  const int len = http.getSize();
+  const String build = http.header("X-Build");
+  const String md5 = http.header("X-MD5");
+  if (peer.bad[0] && build == peer.bad) {
+    Console.printf("[LINK] skipping build %s for the %s board: it failed there before\n", build.c_str(), peer.name);
+    http.end();
+    return;
+  }
+  if (len <= 0 || len > 0x330000 || md5.length() != 32 || build.length() == 0 || build.length() >= 24) {
+    Console.printf("[LINK] %s board update: server reply incomplete - skipped\n", peer.name);
+    http.end();
+    return;
+  }
+  uint8_t* img = static_cast<uint8_t*>(heap_caps_malloc(static_cast<size_t>(len), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!img) {
+    Console.printf("[LINK] %s board update: no room for %d bytes - skipped\n", peer.name, len);
+    http.end();
+    return;
+  }
+  Console.printf("[LINK] %s board: fetching %s (%d bytes, it has %s)\n", peer.name, build.c_str(), len, have);
+  WiFiClient* st = http.getStreamPtr();
+  size_t got = 0;
+  uint32_t lastData = millis();
+  while (got < static_cast<size_t>(len) && millis() - lastData < 15000) {
+    const size_t a = st->available();
+    if (a) {
+      const int r = st->read(img + got, std::min(a, static_cast<size_t>(len) - got));
+      if (r > 0) { got += static_cast<size_t>(r); lastData = millis(); }
+    } else {
+      if (!http.connected()) break;
+      delay(2);
+    }
+    feedLoopWatchdog();
+  }
+  http.end();
+  MD5Builder m;
+  m.begin();
+  m.add(img, got);
+  m.calculate();
+  if (got != static_cast<size_t>(len) || !m.toString().equalsIgnoreCase(md5)) {
+    Console.printf("[LINK] %s board update: download incomplete or damaged - skipped\n", peer.name);
+    free(img);
+    return;
+  }
+  char note[22];
+  snprintf(note, sizeof(note), "%s board", peer.role == LINK_ROLE_BT ? "BT" : "5G");
+  showNotice("UPDATING", note, millis());
+  refreshDisplay(true);
+  linkUpdating = true;
+  const int result = linkPushImage(peer, img, static_cast<size_t>(len), md5.c_str(), build.c_str());
+  linkUpdating = false;
+  free(img);
+  if (result == 1) {
+    Console.printf("[LINK] %s board update did not go through: trying again next time home\n", peer.name);
+    showNotice("UPDATE FAIL", note, millis());
+  } else if (result == 0) {
+    Console.printf("[LINK] %s board now runs %s\n", peer.name, build.c_str());
+    if (peer.bad[0]) { peer.bad[0] = '\0'; linkSaveBad(peer); }
+    showNotice("UPDATED", note, millis());
+  } else {
+    strlcpy(peer.bad, build.c_str(), sizeof(peer.bad));
+    linkSaveBad(peer);
+    Console.printf("[LINK] %s board kept its old firmware; build %s is skipped until a newer one\n",
+                   peer.name, build.c_str());
+    showNotice("UPDATE FAIL", note, millis());
+  }
+  refreshDisplay(true);
+}
+
+static void linkUpdateHelpers() {
+  linkUpdateOne(linkBt, "bt");
+  linkUpdateOne(linkC5, "c5");
+}
+#endif  // ENABLE_LINK
 #endif  // AUTO_UPDATE
 #endif  // AUTO_UPLOAD
 
@@ -7016,7 +7526,10 @@ static void maintTick(uint32_t now) {
         fetchQuietList();
         sendArrivalReport(upMs);
 #if AUTO_UPDATE
-        checkForUpdate(millis());
+        checkForUpdate(millis());       // restarts if there was one: the helpers follow next time
+#if ENABLE_LINK
+        linkUpdateHelpers();
+#endif
 #endif
         uploadResume();
         maintLastRequestAt = millis();
@@ -7481,11 +7994,19 @@ void setup() {
       bleQueueStorage,
       &bleQueueControl);
 
-  obsQueue = xQueueCreateStatic(
-      OBS_QUEUE_SIZE,
-      sizeof(Observation),
-      obsQueueStorage,
-      &obsQueueControl);
+  {
+    // Tasks only (Wi-Fi, NimBLE, link) touch it, never an interrupt, so its
+    // storage may live in PSRAM.
+    uint8_t* store = nullptr;
+    if (psramFound()) {
+      store = static_cast<uint8_t*>(heap_caps_malloc(OBS_QUEUE_SIZE_PSRAM * sizeof(Observation),
+                                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+      if (store) obsQueueCap = OBS_QUEUE_SIZE_PSRAM;
+    }
+    if (!store) store = static_cast<uint8_t*>(heap_caps_malloc(OBS_QUEUE_SIZE * sizeof(Observation),
+                                                               MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    if (store) obsQueue = xQueueCreateStatic(obsQueueCap, sizeof(Observation), store, &obsQueueControl);
+  }
 
   if (!mgmtIeQueue || !headerQueue || !bleQueue || !obsQueue) {
     fatalInitError("Queue allocation failed");
@@ -7496,6 +8017,9 @@ void setup() {
 #if ENABLE_GPS
   Serial1.setRxBufferSize(2048);          // ~2 s of NMEA, covers slow flash writes
   Serial1.begin(GPS_BAUD, SERIAL_8N1, GPS_RX_PIN, -1);   // receive only: D6 stays free
+#endif
+#if ENABLE_LINK
+  linkBegin();
 #endif
 
   // Recently-heard table: in PSRAM when the board has it enabled, else heap.
@@ -7670,6 +8194,9 @@ static void serviceCore() {
   feedLoopWatchdog();          // long jobs that keep calling this (log dumps) are alive
   gpsPoll();
   uint32_t now = millis();
+#if ENABLE_LINK
+  linkTick(now);
+#endif
 
   // 1. Buzzer sequencer
   audioTick(now);

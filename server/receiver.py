@@ -232,10 +232,15 @@ def quiet_write(entries):
     os.replace(tmp, QUIET)
 
 
-def firmware_info():
-    """current.json written by the builder, or None. Newest build only."""
+# /firmware?board=...: the main board (no board=), and the three-board build's
+# helpers, which the main board fetches and passes on: files the builder writes.
+BOARDS = {"": "current", "bt": "bt", "c5": "c5"}
+
+
+def firmware_info(target="current"):
+    """<target>.json written by the builder, or None. Newest build only."""
     try:
-        with open(os.path.join(FIRMWARE, "current.json"), encoding="utf-8") as f:
+        with open(os.path.join(FIRMWARE, f"{target}.json"), encoding="utf-8") as f:
             info = json.load(f)
         if info.get("build") and info.get("md5") and int(info.get("size", 0)) > 0:
             return info
@@ -245,9 +250,12 @@ def firmware_info():
 
 
 def firmware_status():
-    """For the review page: the build on offer and the builder's last result."""
-    out = {"current": firmware_info()}
-    for key, name in (("builder", "status.json"), ("board", "board.json")):
+    """For the review page: the builds on offer, the builder's last results and
+    what each board said it runs."""
+    out = {"current": firmware_info(), "bt": firmware_info("bt"), "c5": firmware_info("c5")}
+    for key, name in (("builder", "status.json"), ("board", "board.json"),
+                      ("builder_bt", "status_bt.json"), ("board_bt", "board_bt.json"),
+                      ("builder_c5", "status_c5.json"), ("board_c5", "board_c5.json")):
         try:
             with open(os.path.join(FIRMWARE, name), encoding="utf-8") as f:
                 out[key] = json.load(f)
@@ -290,29 +298,35 @@ class Handler(BaseHTTPRequestHandler):
     def firmware(self, q):
         if not self.token_ok("update check"):
             return
-        info = firmware_info()
+        board = q.get("board", [""])[0]
+        if board not in BOARDS:
+            return self.reply(404, "no such board")
+        target = BOARDS[board]
+        info = firmware_info(target)
         have = q.get("have", [""])[0][:40]
+        seen = "board.json" if not board else f"board_{board}.json"
         try:   # what the board runs, for the review page
             os.makedirs(FIRMWARE, exist_ok=True)
-            with open(os.path.join(FIRMWARE, "board.json.tmp"), "w", encoding="utf-8") as f:
+            with open(os.path.join(FIRMWARE, seen + ".tmp"), "w", encoding="utf-8") as f:
                 json.dump({"have": have, "bad": q.get("bad", [""])[0][:40],
                            "at": now_local().isoformat(timespec="seconds")}, f)
-            os.replace(os.path.join(FIRMWARE, "board.json.tmp"), os.path.join(FIRMWARE, "board.json"))
+            os.replace(os.path.join(FIRMWARE, seen + ".tmp"), os.path.join(FIRMWARE, seen))
         except OSError:
             pass
+        what = f"{board} board" if board else "board"
         if not info:
             return self.reply(404, "no build yet")
         if have == info["build"]:
-            log(f"update check from {self.client_address[0]}: {have} is current")
+            log(f"update check from {self.client_address[0]} ({what}): {have} is current")
             self.send_response(204)
             self.end_headers()
             return
-        with open(os.path.join(FIRMWARE, "current.bin"), "rb") as f:
+        with open(os.path.join(FIRMWARE, f"{target}.bin"), "rb") as f:
             data = f.read()
         if len(data) != info["size"] or hashlib.md5(data).hexdigest() != info["md5"]:
             log("firmware: current.bin does not match current.json - not served")
             return self.reply(503, "build being replaced")
-        log(f"update: sending {info['build']} to {self.client_address[0]} (it has {have or '?'})")
+        log(f"update: sending {info['build']} for the {what} to {self.client_address[0]} (it has {have or '?'})")
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))

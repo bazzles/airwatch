@@ -1,0 +1,213 @@
+// AirWatch board link: how the main board and its two helper boards talk.
+//
+// Identical copies live in airwatch_v2/, airwatch_bt/ and airwatch_c5/ (an
+// Arduino sketch can only include files from its own folder);
+// server/test_smoke.py fails if they differ. Change all three together.
+//
+// Wiring (docs/perfboard.md): each helper's TX goes to its own main-board RX
+// pin; the main board's one link TX drives both helpers' RX pins, so frames
+// from the main board name the board they are for.
+//
+// Frame: A5 5A <type> <role> <len lo> <len hi> <payload ...> <crc lo> <crc hi>
+//   role:  helper -> main: who sent it.  main -> helper: who it is for.
+//   crc:   CRC-16/CCITT-FALSE over type, role, len and payload.
+// Bytes that do not make a frame with a good CRC are skipped, so a board that
+// boots and prints its start-up text on the same wire does no harm.
+#pragma once
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+
+constexpr uint32_t LINK_BAUD        = 2000000;   // short wires on one board: plenty of margin
+constexpr uint8_t  LINK_PROTO       = 1;         // bump when a message layout changes
+constexpr size_t   LINK_MAX_PAYLOAD = 1200;      // a whole beacon (36 + 1028 bytes), an update chunk
+constexpr size_t   LINK_OVERHEAD    = 8;         // sync 2 + type + role + len 2 + crc 2
+constexpr size_t   LINK_UPD_CHUNK   = 1024;      // firmware bytes per update frame
+
+enum LinkRole : uint8_t {
+  LINK_ROLE_MAIN = 0,
+  LINK_ROLE_BT   = 1,     // XIAO ESP32-S3, Bluetooth
+  LINK_ROLE_C5   = 2,     // XIAO ESP32-C5, 5 GHz Wi-Fi
+  LINK_ROLE_ALL  = 0xFF,
+};
+
+enum LinkType : uint8_t {
+  // helper -> main
+  LINK_HELLO      = 0x01,   // LinkHello: at start-up and every 10 s
+  LINK_STATUS     = 0x02,   // LinkStatus: every second
+  LINK_BLE_ADV    = 0x10,   // LinkBleAdv + advert payload
+  LINK_WIFI_FRAME = 0x20,   // LinkWifiHdr + the frame from its first byte
+  LINK_UPD_REPLY  = 0x41,   // LinkUpdReply
+  // main -> helper
+  LINK_CONFIG     = 0x81,   // LinkConfig: every 5 s
+  LINK_UPD_BEGIN  = 0xC0,   // LinkUpdBegin
+  LINK_UPD_DATA   = 0xC1,   // LinkUpdData + up to LINK_UPD_CHUNK bytes
+  LINK_UPD_END    = 0xC2,   // (empty): check the MD5, install, restart
+  LINK_UPD_ABORT  = 0xC3,   // (empty)
+};
+
+struct __attribute__((packed)) LinkHello {
+  uint8_t  proto;            // LINK_PROTO
+  uint8_t  role;
+  char     build[24];        // NUL-terminated
+  uint32_t uptimeMs;
+  uint8_t  resetReason;      // esp_reset_reason()
+  uint8_t  rolledBack;       // 1: the last update crashed and was undone
+};
+
+struct __attribute__((packed)) LinkStatus {
+  uint32_t uptimeMs;
+  uint32_t heard;            // adverts / frames received since start-up
+  uint32_t sent;             // ... forwarded to the main board
+  uint32_t shed;             // ... left out as repeats (same thing again within a moment)
+  uint32_t dropped;          // ... lost: link busy
+  uint16_t freeHeapKb;
+  uint8_t  channel;          // 5 GHz board: the channel it is on now (0 for Bluetooth)
+  uint8_t  flags;            // bit 0: Bluetooth long range on; bit 1: listening is running
+};
+
+struct __attribute__((packed)) LinkBleAdv {
+  uint8_t addr[6];           // least-significant byte first, as NimBLE gives it
+  uint8_t addrType;          // 0 public, 1 random (BLE_ADDR_PUBLIC / _RANDOM)
+  int8_t  rssi;
+  uint8_t flags;             // bit 0: extended advert (BLE 5); bit 1: long range (Coded PHY)
+  uint8_t len;               // payload bytes that follow
+};
+
+struct __attribute__((packed)) LinkWifiHdr {
+  uint8_t  channel;
+  int8_t   rssi;
+  uint8_t  pktType;          // 0 management, 2 data (read from the frame itself)
+  uint8_t  reserved;
+  uint16_t sigLen;           // the frame's length as received (with the 4-byte FCS)
+  // then min(sigLen, what fits) bytes of the frame
+};
+
+struct __attribute__((packed)) LinkConfig {
+  uint8_t flags;             // bit 0: Bluetooth long range (Coded PHY) on
+  uint8_t reserved[3];
+};
+
+struct __attribute__((packed)) LinkUpdBegin {
+  uint32_t size;
+  char     md5[33];          // lowercase hex, NUL-terminated
+  char     build[24];
+};
+
+struct __attribute__((packed)) LinkUpdData {
+  uint32_t offset;           // then the bytes
+};
+
+enum LinkUpdCode : uint8_t {
+  LINK_UPD_OK      = 0,      // ready (after BEGIN) / got everything up to `offset` (after DATA)
+  LINK_UPD_DONE    = 1,      // checked and installed: restarting into it
+  LINK_UPD_ERR     = 2,      // gave up: `offset` is where
+  LINK_UPD_BADMD5  = 3,
+};
+
+struct __attribute__((packed)) LinkUpdReply {
+  uint8_t  code;
+  uint32_t offset;
+};
+
+static inline uint16_t linkCrc16(const uint8_t* p, size_t n, uint16_t crc = 0xFFFF) {
+  while (n--) {
+    crc ^= static_cast<uint16_t>(*p++) << 8;
+    for (int i = 0; i < 8; ++i) crc = (crc & 0x8000) ? static_cast<uint16_t>((crc << 1) ^ 0x1021) : static_cast<uint16_t>(crc << 1);
+  }
+  return crc;
+}
+
+// Builds a frame in out (room for len + LINK_OVERHEAD). Returns its length, 0 if too big.
+static inline size_t linkEncode(uint8_t* out, uint8_t type, uint8_t role,
+                                const void* a, size_t aLen, const void* b = nullptr, size_t bLen = 0) {
+  const size_t len = aLen + bLen;
+  if (len > LINK_MAX_PAYLOAD) return 0;
+  out[0] = 0xA5; out[1] = 0x5A; out[2] = type; out[3] = role;
+  out[4] = static_cast<uint8_t>(len); out[5] = static_cast<uint8_t>(len >> 8);
+  if (aLen) memcpy(out + 6, a, aLen);
+  if (bLen) memcpy(out + 6 + aLen, b, bLen);
+  const uint16_t crc = linkCrc16(out + 2, 4 + len);
+  out[6 + len] = static_cast<uint8_t>(crc); out[7 + len] = static_cast<uint8_t>(crc >> 8);
+  return len + LINK_OVERHEAD;
+}
+
+// Byte-at-a-time frame reader: feed(byte, onFrame) calls onFrame(parser) for
+// every whole frame with a good CRC; type / role / payload / len describe it
+// during that call. If something that looked like the start of a frame turns
+// out not to be one (bad length or CRC), its bytes are read again from the
+// next one, so stray bytes never swallow the real frames after them.
+class LinkParser {
+ public:
+  template <typename F>
+  void feed(uint8_t c, F&& onFrame) {
+    pend_[0] = c;
+    size_t np = 1, i = 0;
+    while (i < np) {
+      const int r = step(pend_[i++]);
+      if (r == 1) {
+        onFrame(*this);
+      } else if (r < 0) {
+        // replay: everything after the false start, then whatever was still waiting
+        const size_t keep = rawLen_ > 0 ? rawLen_ - 1 : 0;
+        const size_t rest = np - i;
+        memmove(pend_ + keep, pend_ + i, rest);
+        memcpy(pend_, raw_ + 1, keep);
+        np = keep + rest;
+        i = 0;
+        st_ = 0;
+        rawLen_ = 0;
+      }
+    }
+  }
+  uint8_t type() const { return hdr_[0]; }
+  uint8_t role() const { return hdr_[1]; }
+  const uint8_t* payload() const { return raw_ + 6; }
+  size_t len() const { return want_; }
+  uint32_t goodFrames = 0, badFrames = 0;
+
+ private:
+  // 0 = more needed, 1 = a frame, -1 = not a frame after all (replay)
+  int step(uint8_t c) {
+    if (st_ == 0) {
+      if (c != 0xA5) return 0;
+      raw_[0] = c; rawLen_ = 1; st_ = 1;
+      return 0;
+    }
+    raw_[rawLen_++] = c;
+    switch (st_) {
+      case 1:
+        if (c == 0x5A) { st_ = 2; return 0; }
+        rawLen_ = 0; st_ = 0;
+        if (c == 0xA5) { raw_[0] = c; rawLen_ = 1; st_ = 1; }
+        return 0;
+      case 2: hdr_[0] = c; st_ = 3; return 0;
+      case 3: hdr_[1] = c; st_ = 4; return 0;
+      case 4: hdr_[2] = c; st_ = 5; return 0;
+      case 5:
+        hdr_[3] = c;
+        want_ = static_cast<size_t>(hdr_[2]) | (static_cast<size_t>(c) << 8);
+        if (want_ > LINK_MAX_PAYLOAD) { ++badFrames; return -1; }
+        st_ = want_ ? 6 : 7;
+        return 0;
+      case 6:
+        if (rawLen_ == 6 + want_) st_ = 7;
+        return 0;
+      case 7: st_ = 8; return 0;
+      case 8: {
+        const uint16_t crc = static_cast<uint16_t>(raw_[rawLen_ - 2] | (c << 8));
+        if (crc != linkCrc16(raw_ + 2, 4 + want_)) { ++badFrames; return -1; }
+        ++goodFrames;
+        st_ = 0;
+        rawLen_ = 0;
+        return 1;
+      }
+    }
+    st_ = 0; rawLen_ = 0;
+    return 0;
+  }
+  uint8_t st_ = 0, hdr_[4] = {};
+  size_t  want_ = 0, rawLen_ = 0;
+  uint8_t raw_[LINK_MAX_PAYLOAD + LINK_OVERHEAD];        // the frame being read, from its first byte
+  uint8_t pend_[2 * (LINK_MAX_PAYLOAD + LINK_OVERHEAD)]; // bytes waiting to be (re)read
+};

@@ -617,6 +617,63 @@ It's a first draft from published sizes. Before printing, measure your perfboard
 margins: `pcb_margin_x`, `pcb_margin_y`), the female header height (`hdr_h`), the plastic strip on the XIAO's pins (`pin_spacer`) and how far your
 RP-SMA bulkheads hang below a 2 mm wall (`sma_below`), and adjust them at the top of the file.
 
+### Three-board firmware
+
+Three boards, one job each, managed as one device:
+
+| Board | Folder | Listens to | Also does |
+|---|---|---|---|
+| Main (XIAO ESP32-S3, PSRAM) | `airwatch_v2/` | 2.4 GHz Wi-Fi, full time | GPS, screen, button, alerts, logs, home sync, updates for all three |
+| Bluetooth (XIAO ESP32-S3) | `airwatch_bt/` | Bluetooth LE, full time, passive | sends every advert to the main board |
+| 5 GHz (XIAO ESP32-C5) | `airwatch_c5/` | 5 GHz Wi-Fi (36-48, 149-165, one radar channel per round) | sends what it hears to the main board |
+
+- **The helpers only listen and forward.** The main board runs what they send
+  through the same matching as its own radio: the signatures, the Fire/EMS
+  filter, quiet routers, alerts, the journal and the logs. A 5 GHz alert
+  shows `5 GHz ch 149`; logs keep the channel.
+- **The main board's own Bluetooth goes off** while the Bluetooth board is
+  sending, so its Wi-Fi gets the radio all the time (before, Bluetooth took
+  30 of every 120 ms). If the Bluetooth board stops (unplugged, crashed), the
+  main board scans Bluetooth itself again within 3 s.
+- **Repeats are left out at the source.** The same device saying the same
+  thing within 250 ms (Bluetooth) or within 0.2-1 s (5 GHz, by frame type) is
+  sent once.
+- **The link:** 2 Mbaud serial, every frame checked (CRC), damaged ones
+  skipped. Without the helpers the main board works as before.
+- **On the main board:** `link` on the USB console lists both helpers (build,
+  traffic, losses). The 0.96" screen shows `BT` / `5G` while they send.
+  Every mark records `bt_board=` / `c5_board=` (their build, or `off`).
+
+**First install, by USB, once per helper** (after that they update over the
+wires). Same toolchain as the main firmware; the Bluetooth board needs the
+BLE 5 switch:
+
+```bash
+arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3 --build-property "compiler.c.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" --upload -p PORT airwatch_bt
+```
+
+```bash
+arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C5 --upload -p PORT airwatch_c5
+```
+
+Before plugging it into the perfboard, open its USB console
+(`arduino-cli monitor -p PORT -c baudrate=115200`): every 10 s it prints what
+it hears (`adverts/s` or `frames/s`, and for 5 GHz the frames per channel).
+That is the bench test. `main board: not heard` is expected until it is on
+the perfboard.
+
+**Updates for the helpers** come with the automatic updates (below). The
+builder also builds `airwatch_bt/` and `airwatch_c5/` (`bt.bin`, `c5.bin`).
+At home, after its own update check, the main board asks the receiver for
+each helper's newest build, downloads it into its PSRAM, checks the MD5 and
+sends it over the wires in 1 KB pieces, each one confirmed. The helper checks
+the MD5 again before switching to it. It keeps the new build only once it has
+run a minute without crashing **and** heard the main board. Three crashes,
+or 3 minutes without hearing the main board, put the previous build back
+(still in the other slot), so an update can't leave a helper reachable only
+by USB. A build that failed is skipped until a newer one. The screen shows
+`UPDATING BT board` / `5G board`.
+
 ## Tuning the signatures
 
 The signature tables are near the top of `airwatch_v2.ino`:
@@ -677,7 +734,9 @@ Add the `airwatch-builder` service (it is already in
 
 1. Every 30 minutes the builder checks this GitHub repository. When the
    firmware (`airwatch_v2/`) has changed, it builds it on your server. Changes
-   to your `secrets.h` are picked up within a minute.
+   to your `secrets.h` are picked up within a minute. The three-board build's
+   helpers (`airwatch_bt/`, `airwatch_c5/`) are built the same way, each on
+   its own; the main board passes them on (Three-board firmware, above).
 2. It keeps only the newest build, in `data/firmware/`.
 3. Each time the board gets home, after the upload it asks the receiver for
    the newest build. If it differs from its own, it downloads it, checks the
@@ -721,6 +780,9 @@ airwatch_v2/
   airwatch_v2.ino       the firmware (web page embedded)
   partitions.csv        storage layout (2 × 2 MB app + ~3.9 MB logs)
   secrets.example.h     copy to secrets.h for the web page
+  airwatch_link.h       the link to the helper boards (same file in all three folders)
+airwatch_bt/            three-board build: the Bluetooth board's firmware (+ airwatch_helper.h)
+airwatch_c5/            three-board build: the 5 GHz board's firmware (+ airwatch_helper.h)
 case/
   airwatch_case.scad    3D-printable case (OpenSCAD, v4.3)
   airwatch_shell.stl    ready to print: shell (front face down)

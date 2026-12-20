@@ -1,0 +1,213 @@
+/*
+ * AirWatch Bluetooth board (Seeed XIAO ESP32-S3)
+ * ==============================================
+ * The three-board AirWatch (docs/perfboard.md): this board listens to
+ * Bluetooth LE full time and passes every advert it hears to the main board,
+ * which matches it against the signatures, alerts and logs it, exactly as if
+ * it had heard it itself. With this board running, the main board's own
+ * Bluetooth scan is off and its Wi-Fi gets the radio all the time.
+ *
+ * It never transmits over the air: the scan is passive (no scan requests).
+ *
+ * First install by USB (once; after that the main board updates it at home):
+ *   arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3 \
+ *     --build-property "compiler.c.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
+ *     --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
+ *     --upload -p PORT airwatch_bt
+ * Libraries: NimBLE-Arduino 2.6.0 (as the main firmware).
+ *
+ * USB serial (115200), for checking it on the bench: a summary every 10 s.
+ *   s summary now | v print every advert sent on/off | h help
+ *
+ * Wires: D6 (TX) -> main board D10, D7 (RX) <- main board D0, 5V, GND.
+ */
+#include <Arduino.h>
+#include <NimBLEDevice.h>
+
+#define HELPER_ROLE  LINK_ROLE_BT
+#define HELPER_NAME  "BT"
+#define LINK_RX_PIN  44          // D7 <- main board D0
+#define LINK_TX_PIN  43          // D6 -> main board D10
+#include "airwatch_helper.h"
+
+// BLE 5 (extended adverts, long range) when the build passes NimBLE's switch,
+// as the main firmware does (the builder passes it).
+#if (defined(MYNEWT_VAL_BLE_EXT_ADV) && MYNEWT_VAL_BLE_EXT_ADV) || \
+    (defined(CONFIG_BT_NIMBLE_EXT_ADV) && CONFIG_BT_NIMBLE_EXT_ADV)
+  #define AIRWATCH_BLE5 1
+#else
+  #define AIRWATCH_BLE5 0
+#endif
+
+// Full time: the window is the whole interval. With long range on, NimBLE
+// shares the time between the regular and the long-range radio mode.
+constexpr uint16_t SCAN_INTERVAL_MS = 100;
+constexpr uint16_t SCAN_WINDOW_MS   = 100;
+// The same device saying the same thing again within this time is not sent
+// again (counted as a repeat): 4 updates a second per device is plenty for
+// presence and signal strength, and keeps a crowd of phones off the wire.
+constexpr uint32_t REPEAT_MS        = 250;
+constexpr uint32_t STALL_RESTART_MS = 30000;   // scanning but nothing heard this long: restart it
+
+static bool longRange = false;
+static bool verbose = false;
+
+// ---- repeats: a small table of (address + advert) fingerprints ----
+constexpr size_t REPEAT_SLOTS = 1024;
+static uint32_t repKey[REPEAT_SLOTS];
+static uint32_t repAt[REPEAT_SLOTS];
+
+static uint32_t fnv(const uint8_t* p, size_t n, uint32_t h = 2166136261UL) {
+  while (n--) h = (h ^ *p++) * 16777619UL;
+  return h;
+}
+
+static bool isRepeat(const uint8_t* addr, const uint8_t* payload, size_t len, uint32_t now) {
+  uint32_t key = fnv(payload, len, fnv(addr, 6));
+  if (key == 0) key = 1;
+  const size_t slot = key % REPEAT_SLOTS;
+  if (repKey[slot] == key && now - repAt[slot] < REPEAT_MS) return true;
+  repKey[slot] = key;
+  repAt[slot] = now;
+  return false;
+}
+
+// ---- the scan (NimBLE host task) ----
+class Callbacks : public NimBLEScanCallbacks {
+  void onResult(const NimBLEAdvertisedDevice* dev) override {
+    if (!dev) return;
+    hBump(hHeard);
+    const NimBLEAddress& addr = dev->getAddress();
+    const uint8_t* le = addr.getVal();
+    if (!le) return;
+    const std::vector<uint8_t>& payload = dev->getPayload();
+    const size_t len = std::min<size_t>(payload.size(), 255);
+    if (isRepeat(le, payload.data(), len, millis())) { hBump(hShed); return; }
+    LinkBleAdv a{};
+    memcpy(a.addr, le, 6);
+    a.addrType = addr.getType() == BLE_ADDR_PUBLIC ? 0 : 1;
+    a.rssi = static_cast<int8_t>(dev->getRSSI());
+#if AIRWATCH_BLE5
+    if (!dev->isLegacyAdvertisement()) a.flags |= 1;
+    if (dev->getPrimaryPhy() == BLE_HCI_LE_PHY_CODED || dev->getSecondaryPhy() == BLE_HCI_LE_PHY_CODED) a.flags |= 2;
+#endif
+    a.len = static_cast<uint8_t>(len);
+    if (helperQueue(LINK_BLE_ADV, &a, sizeof(a), payload.data(), len)) {
+      hBump(hSent);
+      if (verbose)
+        Serial.printf("[BT] %02X:%02X:%02X:%02X:%02X:%02X %4d dBm %u bytes\n", le[5], le[4], le[3], le[2], le[1], le[0],
+                      a.rssi, static_cast<unsigned>(len));
+    }
+  }
+  void onScanEnd(const NimBLEScanResults&, int) override { hListening = false; }
+};
+static Callbacks callbacks;
+
+static void applyPhy(NimBLEScan* scan) {
+#if AIRWATCH_BLE5
+  scan->setPhy(longRange ? NimBLEScan::SCAN_ALL : NimBLEScan::SCAN_1M);
+#endif
+  scan->setInterval(SCAN_INTERVAL_MS);
+  scan->setWindow(SCAN_WINDOW_MS);
+}
+
+static void helperListenStart() {
+  NimBLEScan* scan = NimBLEDevice::getScan();
+  hListening = scan->start(0, false, true);
+}
+
+static void helperListenStop() {
+  NimBLEDevice::getScan()->stop();
+  hListening = false;
+}
+
+static void helperConfig(const LinkConfig& c) {
+  const bool want = (c.flags & 1) != 0;
+#if AIRWATCH_BLE5
+  if (want != longRange) {
+    longRange = want;
+    hFlags = longRange ? 1 : 0;
+    Serial.printf("[BT] long range (Coded PHY) %s, as the main board says\n", longRange ? "on" : "off");
+    if (!hUpdating) {
+      NimBLEScan* scan = NimBLEDevice::getScan();
+      scan->stop();
+      applyPhy(scan);
+      helperListenStart();
+    }
+  }
+#else
+  (void)want;
+#endif
+}
+
+static void watchdog(uint32_t now) {
+  static uint32_t lastCheck = 0, lastHeard = 0, lastProgress = 0;
+  if (hUpdating || now - lastCheck < 2000) return;
+  lastCheck = now;
+  const uint32_t heard = hHeard;
+  if (heard != lastHeard) { lastHeard = heard; lastProgress = now; }
+  NimBLEScan* scan = NimBLEDevice::getScan();
+  if (!scan->isScanning() || now - lastProgress >= STALL_RESTART_MS) {
+    Serial.println(F("[BT] scan stopped or silent: restarting it"));
+    scan->stop();
+    helperListenStart();
+    lastProgress = now;
+  }
+}
+
+static void summary(uint32_t now) {
+  static uint32_t lastHeard = 0, lastSent = 0, lastAt = 0;
+  const float secs = (now - lastAt) / 1000.0f;
+  const uint32_t heard = hHeard, sent = hSent;
+  Serial.printf("[BT] %.0f adverts/s heard, %.0f/s sent, repeats left out %lu, lost %lu, %s, main board %s, "
+                "build %s, free %u KB\n",
+                lastAt ? (heard - lastHeard) / secs : 0.0f, lastAt ? (sent - lastSent) / secs : 0.0f,
+                static_cast<unsigned long>(hShed), static_cast<unsigned long>(hDropped),
+                hListening ? (longRange ? "listening (+ long range)" : "listening") : "NOT listening",
+                hConfigAt && now - hConfigAt < 12000 ? "connected" : "not heard",
+                AIRWATCH_BUILD, static_cast<unsigned>(ESP.getFreeHeap() / 1024));
+  lastHeard = heard; lastSent = sent; lastAt = now;
+}
+
+void setup() {
+  Serial.begin(115200);
+  const uint32_t t0 = millis();
+  while (!Serial && millis() - t0 < 1500) delay(10);
+#if ARDUINO_USB_CDC_ON_BOOT
+  Serial.setTxTimeoutMs(0);             // no computer attached: never wait on USB
+#endif
+  pinMode(LED_BUILTIN, OUTPUT);
+  digitalWrite(LED_BUILTIN, HIGH);      // user LED off (it is active low)
+  Serial.printf("\n[BT] AirWatch Bluetooth board, build %s (listens only, never transmits)\n", AIRWATCH_BUILD);
+  helperBegin();
+
+  if (!NimBLEDevice::init("")) {
+    Serial.println(F("[BT] Bluetooth would not start - restarting in 5 s"));
+    delay(5000);
+    ESP.restart();
+  }
+  NimBLEScan* scan = NimBLEDevice::getScan();
+  scan->setScanCallbacks(&callbacks, /*wantDuplicates=*/true);
+  scan->setActiveScan(false);           // passive: never sends a scan request
+  scan->setDuplicateFilter(0);
+  scan->setMaxResults(0);
+  applyPhy(scan);
+  helperListenStart();
+  Serial.printf("[BT] scanning full time%s: %s\n", AIRWATCH_BLE5 ? " (BLE 5)" : "", hListening ? "ok" : "FAILED");
+  Serial.println(F("[BT] s summary | v print every advert sent | h help"));
+}
+
+void loop() {
+  const uint32_t now = millis();
+  helperTick(now);
+  watchdog(now);
+  static uint32_t lastSum = 0;
+  if (now - lastSum >= 10000) { lastSum = now; summary(now); }
+  while (Serial.available()) {
+    const char c = static_cast<char>(Serial.read());
+    if (c == 's') summary(now);
+    else if (c == 'v') { verbose = !verbose; Serial.printf("[BT] every advert %s\n", verbose ? "printed" : "not printed"); }
+    else if (c == 'h') Serial.println(F("[BT] s summary | v print every advert sent | h help"));
+  }
+  delay(1);
+}

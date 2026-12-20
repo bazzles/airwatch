@@ -61,7 +61,15 @@ What to check:
 Commands: `s` summary, `l36` stay on channel 36 (`l0` cycle again), `d` radar
 channels on/off, `w200` 200 ms per channel, `v` new lines on/off, `r` clear.
 
-## 3. Later: the final build
+## 3. The road firmware
+
+`airwatch_bt/` and `airwatch_c5/` (next to `airwatch_v2/`) are the real
+firmware for these two boards: they listen full time and send everything to
+the main board over the link below. Their USB console prints the same kind of
+summary as these sketches, so flashing them directly works as the bench test
+too (main README: Three-board firmware).
+
+## 4. The final build
 
 Three boards side by side on one perfboard (a common 7 x 9 cm board fits): see
 [docs/perfboard.md](../docs/perfboard.md) for the layout, the numbered wire list
