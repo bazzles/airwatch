@@ -510,7 +510,11 @@ constexpr size_t   OBS_QUEUE_SIZE             = 64;      // without PSRAM (inter
 // (flash), and the three-board build sends more (Bluetooth full time, 5 GHz).
 constexpr size_t   OBS_QUEUE_SIZE_PSRAM       = 256;
 constexpr uint32_t OBS_THROTTLE_MS            = 1000;    // aim: one report per transmitter per second
-constexpr size_t   OBS_THROTTLE_SLOTS         = 256;
+constexpr size_t   OBS_THROTTLE_SLOTS         = 256;     // in internal memory (no PSRAM)
+// With PSRAM: 8x. A crowd larger than the table makes addresses share slots and
+// push each other out, and then nothing is held back: every advert / frame of
+// theirs reaches loop() (which walks the whole recent table for each one).
+constexpr size_t   OBS_THROTTLE_SLOTS_PSRAM   = 2048;
 constexpr size_t   OBS_TEXT_LEN               = 32;      // SSID / BLE name characters kept (the full length)
 #if AIRWATCH_BLE5 && CONFIG_IDF_TARGET_ESP32S3
 constexpr size_t   OBS_DETAIL_LEN             = 128;     // BLE 5 extended adverts are longer. Wi-Fi: WPS
@@ -1178,9 +1182,14 @@ struct RecentIndex {
 };
 
 // Per-task "did I already report this address in the last second" memory.
-struct ObsThrottle {
-  uint32_t key[OBS_THROTTLE_SLOTS];
-  uint32_t at[OBS_THROTTLE_SLOTS];
+// Starts on its own small arrays; setup() moves it to bigger ones in PSRAM
+// before any radio starts (obsThrottlesToPsram).
+struct ObsThrottle {               // all zero at start (no stored image)
+  uint32_t  smallKey[OBS_THROTTLE_SLOTS];
+  uint32_t  smallAt[OBS_THROTTLE_SLOTS];
+  uint32_t* key;                   // nullptr = the small arrays
+  uint32_t* at;
+  uint32_t  slots;                 // 0 = OBS_THROTTLE_SLOTS
 };
 
 // Declared here before any function implementations so the Arduino preprocessor
@@ -1400,8 +1409,8 @@ ProbeNames*  recentProbes = nullptr;
 size_t       recentCap   = 0;
 bool         recentInPsram = false;
 bool         dumpInProgress = false;    // mark log is printing: hold other serial output
-ObsThrottle wifiObsThrottle{};     // touched only by the Wi-Fi task
-ObsThrottle bleObsThrottle{};      // touched only by the BLE host task
+ObsThrottle wifiObsThrottle;     // touched only by the Wi-Fi task
+ObsThrottle bleObsThrottle;      // touched only by the BLE host task
 
 #if ENABLE_LINK
 // One helper board as this board sees it. The link task writes the frames'
@@ -1422,8 +1431,8 @@ struct LinkPeer {
 LinkPeer linkBt("Bluetooth", LINK_ROLE_BT), linkC5("5 GHz", LINK_ROLE_C5);
 portMUX_TYPE linkMux = portMUX_INITIALIZER_UNLOCKED;
 LinkParser   linkParseBt, linkParseC5;          // 1.2 KB each: static, never on a stack
-ObsThrottle  linkWifiObsThrottle{};             // touched only by the link task
-ObsThrottle  linkBleObsThrottle{};
+ObsThrottle  linkWifiObsThrottle;             // touched only by the link task
+ObsThrottle  linkBleObsThrottle;
 volatile uint32_t linkWifiFrames = 0, linkBleAdverts = 0;
 volatile bool     linkUpdating   = false;       // a helper is being updated: its data is ignored
 LinkUpdReply      linkReply{};                  // the last update reply (under linkMux)
@@ -3102,10 +3111,12 @@ static bool obsThrottlePass(ObsThrottle& t, const uint8_t mac[6], uint32_t now, 
   key ^= ((static_cast<uint32_t>(mac[0]) << 8) | mac[1]) * 2654435761UL;
   key ^= salt;
   if (key == 0) key = 1;
-  const size_t slot = (key ^ (key >> 7) ^ (key >> 15)) % OBS_THROTTLE_SLOTS;
-  if (t.key[slot] == key && (now - t.at[slot]) < OBS_THROTTLE_MS) return false;
-  t.key[slot] = key;
-  t.at[slot]  = now;
+  uint32_t* const keys = t.key ? t.key : t.smallKey;
+  uint32_t* const ats  = t.key ? t.at  : t.smallAt;
+  const size_t slot = (key ^ (key >> 7) ^ (key >> 15)) % (t.slots ? t.slots : OBS_THROTTLE_SLOTS);
+  if (keys[slot] == key && (now - ats[slot]) < OBS_THROTTLE_MS) return false;
+  keys[slot] = key;
+  ats[slot]  = now;
   return true;
 }
 
@@ -8016,6 +8027,20 @@ void setup() {
     if (!store) store = static_cast<uint8_t*>(heap_caps_malloc(OBS_QUEUE_SIZE * sizeof(Observation),
                                                                MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     if (store) obsQueue = xQueueCreateStatic(obsQueueCap, sizeof(Observation), store, &obsQueueControl);
+  }
+  // The "reported this second" throttles: 8x bigger in PSRAM (tasks only touch them).
+  if (psramFound()) {
+    ObsThrottle* all[] = {&wifiObsThrottle, &bleObsThrottle
+#if ENABLE_LINK
+                          , &linkWifiObsThrottle, &linkBleObsThrottle
+#endif
+                         };
+    for (ObsThrottle* t : all) {
+      uint32_t* k = static_cast<uint32_t*>(ps_calloc(OBS_THROTTLE_SLOTS_PSRAM, sizeof(uint32_t)));
+      uint32_t* a = static_cast<uint32_t*>(ps_calloc(OBS_THROTTLE_SLOTS_PSRAM, sizeof(uint32_t)));
+      if (k && a) { t->key = k; t->at = a; t->slots = OBS_THROTTLE_SLOTS_PSRAM; }
+      else { free(k); free(a); }
+    }
   }
 
   if (!mgmtIeQueue || !headerQueue || !bleQueue || !obsQueue) {
