@@ -64,9 +64,10 @@ hdr_h      = 8.5;
 pin_spacer = 2.5;
 xiao_pcb_t = 1.0;
 xiao_cols  = [6, 15, 24];   // centre columns: Bluetooth S3, main S3, 5 GHz C5 (perfboard layout)
-usb_open_w = 15.0;          // the ports sit ~5.7 mm in from the lid's face, so a plug's
-usb_open_h = 10.0;          // moulding has to go in: room for most straight cables
-usb_chamfer = 2.5;          // 45-degree lead-in on the outside (the straight part stays 3 mm, as with a 3 mm lid)
+usb_open_w = 15.0;          // the ports sit 6.7 mm in from the lid's face (4 mm lid), so a plug's
+usb_open_h = 10.0;          // moulding has to go in: room for most straight cables (test-fit yours)
+usb_chamfer = 2.5;          // 45-degree lead-in on the outside; straight after it: 1.5 mm in the lid
+                            // + 1.5 mm through its lip (3 mm, as with the old 3 mm lid)
 usb_labels = ["BT", "POWER", "5G"];   // debossed over the openings, outside of the lid
 label_size = 3.6;
 label_deep = 0.6;
@@ -161,7 +162,8 @@ vents      = true;
 vent_len   = 9.0;
 vent_y     = [12, 26, 40];       // front ends of the slots (the corner bosses start at y 55.6)
 vent_z_low  = 14.5;              // slot 13.25-15.75: 2 mm over the lips (top 11.2)
-vent_z_high = 34.0;              // slot 32.75-35.25: clear of the roof bosses and bulkheads
+vent_z_high = H - 6.0;           // 34 (slot 32.75-35.25) with the 0.96" screen; follows H, so it stays
+                                 // under the roof's 3 mm edge rounding (which starts at H - 1)
 o96_relief  = 0.8;               // front-wall relief behind the screen's pins (wall stays 1.2 there)
 
 // Lid: 4x M3 screws into heat-set inserts (Ruthex RX-M3x5.7)

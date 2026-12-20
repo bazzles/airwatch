@@ -79,7 +79,7 @@ def scrub(x):
                     out[k] = out[lk] = None
                     out[k[:-3] + "position"] = "near-home"
         return out
-    if isinstance(x, list):
+    if isinstance(x, (list, tuple)):
         return [scrub(v) for v in x]
     if isinstance(x, str):
         x = _PAIR.sub(lambda m: "near-home" if _near(m.group(1), m.group(2)) else m.group(0), x)
@@ -111,7 +111,7 @@ _DROP = {"raw", "adv", "header", "vie"}
 def slim(x):
     if isinstance(x, dict):
         return {k: slim(v) for k, v in x.items() if k not in _DROP and v not in (None, "", [], {})}
-    if isinstance(x, list):
+    if isinstance(x, (list, tuple)):
         return [slim(v) for v in x]
     return x
 
@@ -293,8 +293,8 @@ def call(name, args):
             result, limit = t[1](**(args or {})), MAX_CHARS
             if isinstance(result, tuple):         # (text, a bigger limit asked for)
                 result, limit = result
-            text = result if isinstance(result, str) else json.dumps(slim(result), separators=(",", ":"))
-            text = scrub(text if isinstance(result, str) else json.dumps(scrub(json.loads(text)), separators=(",", ":")))
+            # positions near home: in the data (lat / lon fields), then in the text (pairs inside lists, log lines)
+            text = scrub(result if isinstance(result, str) else json.dumps(scrub(slim(result)), separators=(",", ":")))
             if len(text) > limit:
                 text = text[:limit] + f"\n... cut at {limit} characters: ask for less (limit, one drive) or more (max_chars)."
             return text

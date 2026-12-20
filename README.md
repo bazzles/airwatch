@@ -682,11 +682,12 @@ The board tells the main board its chip and the builder builds for it, so you
 can swap one for another: flash the new one by USB first.
 
 **First install, by USB, once per helper** (after that they update over the
-wires). Same toolchain as the main firmware; the Bluetooth board needs the
-BLE 5 switch. Use `XIAO_ESP32S3`, `XIAO_ESP32C3` or `XIAO_ESP32C6`:
+wires). Same toolchain as the main firmware; BLE 5 is switched on by the
+folder's `build_opt.h`, nothing to add. Use `XIAO_ESP32S3`, `XIAO_ESP32C3` or
+`XIAO_ESP32C6`:
 
 ```bash
-arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C3 --build-property "compiler.c.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" --upload -p PORT airwatch_bt
+arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C3 --upload -p PORT airwatch_bt
 ```
 
 ```bash
@@ -757,17 +758,17 @@ malformed.
 
 ## BLE 5
 
-Builds made by the builder (and the GitHub check) include BLE 5: the board also
-hears **extended adverts** (longer, newer-style Bluetooth messages) on the
+Every build includes BLE 5, from the Arduino IDE too: `build_opt.h` in the
+sketch folder switches it on for every file of the build, the NimBLE library
+included, and a build without it stops with an error (it would miss BLE 5
+adverts). The board hears **extended adverts** (longer, newer-style Bluetooth messages) on the
 regular radio mode, at the same listening time as before. **Long range** (Coded
 PHY) is a switch, `ble coded on`, because listening to both modes splits the
 time between them (and on a single board, takes time from Wi-Fi). The
 Bluetooth board of the three-board build listens to long range by default
 (`bt coded on`). Every mark records whether Bluetooth was running and how many
 BLE 5 adverts were heard; the Board tab's Capture health shows it (a red **OFF**
-means Bluetooth failed to start). Building from the Arduino IDE gives the older
-behaviour; with `arduino-cli`, add
-`--build-property "compiler.c.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1"`.
+means Bluetooth failed to start).
 
 ## Automatic firmware updates
 

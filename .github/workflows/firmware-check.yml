@@ -16,6 +16,8 @@ on:
       - "airwatch_v2/**"
       - "airwatch_bt/**"
       - "airwatch_c5/**"
+      - "tools/**"
+      - ".github/workflows/firmware-check.yml"
   workflow_dispatch:
 
 permissions:
@@ -78,7 +80,7 @@ jobs:
             --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
             airwatch_v2
 
-      - name: Compile without BLE 5 (Arduino IDE default)
+      - name: Compile with no extra flags, as the Arduino IDE does (build_opt.h must switch BLE 5 on, or it stops)
         if: matrix.config == 'no-secrets'
         run: arduino-cli compile --fqbn "$FQBN" --warnings default airwatch_v2
 
@@ -99,11 +101,9 @@ jobs:
           cmp airwatch_v2/airwatch_link.h airwatch_bt/airwatch_link.h
           cmp airwatch_v2/airwatch_link.h airwatch_c5/airwatch_link.h
           cmp airwatch_bt/airwatch_helper.h airwatch_c5/airwatch_helper.h
-          # the Bluetooth board: any of three XIAOs (the builder picks the one the main board reports)
+          # the Bluetooth board: any of three XIAOs (the builder picks the one the main board reports);
+          # no extra flags: its build_opt.h switches BLE 5 on
           for chip in S3 C3 C6; do
-            arduino-cli compile --fqbn "esp32:esp32:XIAO_ESP32$chip" --warnings default \
-              --build-property "compiler.c.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
-              --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
-              airwatch_bt
+            arduino-cli compile --fqbn "esp32:esp32:XIAO_ESP32$chip" --warnings default airwatch_bt
           done
           arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C5 --warnings default airwatch_c5

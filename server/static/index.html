@@ -138,6 +138,7 @@ const loaded={};
 document.addEventListener("click",e=>{const th=e.target.closest("th.s");if(!th)return;const tb=th.closest("table").tBodies[0];
   const i=[...th.parentNode.children].indexOf(th),asc=!th.classList.contains("asc");
   th.parentNode.querySelectorAll("th").forEach(x=>x.classList.remove("asc","desc"));th.classList.add(asc?"asc":"desc");
+  if(tb._sort){tb._sort(i,asc);return}   // a table drawn in pages sorts its data, not just the rows on screen
   const key=r=>{const c=r.children[i];const v=c?(c.dataset.v??c.textContent.trim()):"";const n=parseFloat(v);return v!==""&&!isNaN(n)&&/^-?[\d.]/.test(v)?n:v.toLowerCase()};
   [...tb.rows].filter(r=>r.classList.contains("detail")).forEach(r=>r.remove());   // close expanded rows first
   [...tb.rows].sort((a,b)=>{const x=key(a),y=key(b);return (x>y?1:x<y?-1:0)*(asc?1:-1)}).forEach(r=>tb.append(r))});
@@ -451,8 +452,13 @@ async journal(){
    <input type="search" class="tabq" id="jq"><p class="msg">Every alert, newest first. Click a column to sort, or a row to see its signal over time.</p><div class="scroll"><table><thead><tr>${JHEAD}</tr></thead><tbody id="jt"></tbody></table></div>`;
   const idx=j.alerts.map((a,i)=>[a,i,JSON.stringify(a).toLowerCase()]);   // index + search text, once
   // 200 rows at a time (thousands of rows with sparklines stall a phone), search after a pause in typing
-  let shown=200,timer=null;
+  let shown=200,timer=null,order=null;
+  // sorting: the whole list (by the column's value), then the first rows shown; "show more" stays last
+  const JKEY=[a=>a.time||"",a=>a.end||"",a=>((a.label||"")+" "+(a.ssid||"")).toLowerCase(),a=>a.best??-999,null,a=>a.dur??-1,a=>a.mph??-1,a=>a.moved??-1];
+  $("#jt")._sort=(c,asc)=>{const k=JKEY[c];if(!k)return;const d=asc?1:-1;
+   order=(x,y)=>{const u=k(x[0]),v=k(y[0]);return (u>v?1:u<v?-1:0)*d};shown=200;draw()};
   const draw=()=>{const q=$("#jq").value.toLowerCase(),hits=idx.filter(([a,i,t])=>!q||t.includes(q));
+   if(order)hits.sort(order);
    $("#jt").innerHTML=hits.slice(0,shown).map(([a,i])=>journalRow(a,i)).join("")+(hits.length>shown
     ?`<tr><td colspan="9"><button class="tb" id="jmore">Show ${Math.min(200,hits.length-shown)} more (${hits.length-shown} left)</button></td></tr>`:"");
    const m=$("#jmore");if(m)m.onclick=e=>{e.stopPropagation();shown+=200;draw()}};
@@ -671,6 +677,7 @@ function boardProblems(fw,dr,rs,hl){
   if(last&&(last.drops||last.ble_drops))out.push({bad:1,html:`Drive ${last.drive}: ${last.drops+last.ble_drops} target frames lost.`});
   if(last&&last.ble==="off")out.push({bad:1,html:`Drive ${last.drive}: Bluetooth didn't start.`});
   if(last&&last.queue_full)out.push({html:`Drive ${last.drive}: a capture queue filled up (${esc(last.queue_peak)}).`});
+  if(last&&last.recent_evicted)out.push({html:`Drive ${last.drive}: the device table was full ${last.recent_evicted} time${last.recent_evicted>1?"s":""} (a crowd pushed devices out early; Board &gt; Capture health).`});
   const hb=hl.filter(r=>recent(r.uploaded)&&/browned|crashed/.test(r.line));
   if(hb.length)out.push({html:`${hb.length} power dip${hb.length>1?"s":""} / crash${hb.length>1?"es":""} while joining your Wi-Fi in the last week (Home Wi-Fi log).`});
   return out}

@@ -281,15 +281,16 @@
 // BUILD OPTIONS
 // ============================================================
 
-// BLE 5 (extended adverts; long range as a switch): on when the build passes
-// NimBLE-Arduino's switch - MYNEWT_VAL_BLE_EXT_ADV=1 from 2.6.0 on,
-// CONFIG_BT_NIMBLE_EXT_ADV=1 before (2.6.0 #undefs that one). The builder and
-// the GitHub check pass both; an Arduino IDE build passes neither.
+// BLE 5 (extended adverts; long range as a switch), always: build_opt.h next to
+// this file passes NimBLE-Arduino's switch (MYNEWT_VAL_BLE_EXT_ADV=1 from 2.6.0
+// on, CONFIG_BT_NIMBLE_EXT_ADV=1 before) to every file of the build, the
+// library included, from the Arduino IDE as well as arduino-cli. Without it
+// BLE 5 adverts would go unheard, so a build without it stops here.
 #if (defined(MYNEWT_VAL_BLE_EXT_ADV) && MYNEWT_VAL_BLE_EXT_ADV) || \
     (defined(CONFIG_BT_NIMBLE_EXT_ADV) && CONFIG_BT_NIMBLE_EXT_ADV)
   #define AIRWATCH_BLE5 1
 #else
-  #define AIRWATCH_BLE5 0
+  #error "BLE 5 is off: build_opt.h (next to this file) is missing - it switches BLE 5 on"
 #endif
 
 // 1 = also scan Bluetooth LE advertisements (Axon body cams, TASERs, holster
@@ -1146,7 +1147,6 @@ struct RecentEntry {
   uint8_t  probeCount;     // names in recentProbes[slot]
   uint8_t  probedMask;     // bit i: it searched for recentProbes[slot][i] (probe request)
   uint8_t  joinedMask;     // bit i: it asked to join recentProbes[slot][i] (assoc / reassoc)
-  bool     marked;         // already written to the log during this stay in range
   uint32_t fp;             // Wi-Fi: layout fingerprint (see obsExtractIeDetail), 0 = none
   bool     phone;          // BLE: phone-type advert: written in marks, left out of samples
   bool     hidden;         // Wi-Fi: a hidden network's beacon / probe answer
@@ -3848,9 +3848,6 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
 
     // Every mark is complete, follow-ups included (owner's rule: a visual
     // confirmation keeps everything that was heard).
-    if (!sample) {               // samples leave the follow-up bookkeeping alone
-      r.marked     = true;
-    }
     ++written;
 
     const bool ble = (r.kinds & (OBS_BLE | OBS_BLE_PUBLIC)) != 0;
@@ -3966,7 +3963,6 @@ static bool     everMarked = false;
 
 static void eraseMarkLog() {
   if (!markLogReady) { Console.println(F("[LOG] storage not available")); return; }
-  for (size_t i = 0; i < recentCap; ++i) recentTable[i].marked = false;
   everMarked = false;
   LittleFS.remove(MARK_LOG_PATH);
   LittleFS.remove(JOURNAL_PATH);
@@ -6870,24 +6866,47 @@ static void roadEnter(uint32_t now) {
 // Stop passive Wi-Fi listening and join the home network. Bluetooth
 // detection, alerts and the mark button carry on.
 // Join home Wi-Fi without knowing the channel. With HOME_WIFI_BSSID set, only
-// one of those access points is ever tried: the one heard most recently (its
-// beacons pass the same list), else the first listed. Even trying to log in
-// to a look-alike network with your name would hand it a WPA2 handshake that
-// can be cracked offline, so the name alone is never enough.
-static void homeJoinAnyChannel() {
+// those access points are ever tried, one at a time: the one heard most
+// recently (its beacons pass the same list), else the listed ones in turn. Even
+// trying to log in to a look-alike network with your name would hand it a WPA2
+// handshake that can be cracked offline, so the name alone is never enough.
+// Returns false when there is nothing it may join (a HOME_WIFI_BSSID it could
+// not read): then it does not try at all.
+// fallback: the fast join to the one heard most recently did not connect. The
+// first time, that same one is tried again on every channel (usually only the
+// channel was off). If joining already failed on the try before (the retry
+// count survives the restart), the next listed one is tried instead: that one
+// may be rebooting or out of reach from the driveway.
+static bool homeJoinAnyChannel(bool fallback = false) {
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);   // finds it on whatever channel it is on
-  if (!homeBssidFilter || homeBssidCount == 0) {
+  if (!homeBssidFilter) {
     WiFi.begin(HOME_WIFI_SSID, HOME_WIFI_PASSWORD);   // no list: the strongest with this name
-    return;
+    return true;
   }
+  if (homeBssidCount == 0) {                   // a list was given but none of it could be read
+    Console.println(F("[HOME] HOME_WIFI_BSSID has no address it could read: not joining by name alone"));
+    return false;
+  }
+  // the listed ones in turn, one more on each failed try (kept across the restart)
+  const uint32_t tries = (maintRetryMagic == MAINT_RETRY_MAGIC) ? maintRetryCount : 0;
+  const bool avoidHeard = fallback && tries > 0 && homeBssidCount > 1;
   uint8_t bssid[6];
   portENTER_CRITICAL(&homeBestMux);
   memcpy(bssid, const_cast<const uint8_t*>(homeBestBssid), 6);
   portEXIT_CRITICAL(&homeBestMux);
-  bool listed = false;
-  for (uint8_t i = 0; i < homeBssidCount && !listed; ++i) listed = (memcmp(homeBssidList[i], bssid, 6) == 0);
-  if (!listed) memcpy(bssid, homeBssidList[0], 6);
+  int heard = -1;
+  for (uint8_t i = 0; i < homeBssidCount && heard < 0; ++i)
+    if (memcmp(homeBssidList[i], bssid, 6) == 0) heard = i;
+  uint8_t pick;
+  if (heard >= 0 && !avoidHeard) pick = static_cast<uint8_t>(heard);
+  else if (heard >= 0) pick = static_cast<uint8_t>((heard + 1 + (tries - 1) % (homeBssidCount - 1)) % homeBssidCount);
+  else pick = static_cast<uint8_t>(tries % homeBssidCount);
+  memcpy(bssid, homeBssidList[pick], 6);
+  Console.printf("[HOME] joining listed access point %u of %u (%02X:%02X:%02X:%02X:%02X:%02X)\n",
+                 static_cast<unsigned>(pick + 1), static_cast<unsigned>(homeBssidCount),
+                 bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5]);
   WiFi.begin(HOME_WIFI_SSID, HOME_WIFI_PASSWORD, 0, bssid);
+  return true;
 }
 
 // Joined: is it really one of the listed access points? (Checked before the
@@ -7501,7 +7520,9 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
     http.end();
     return;
   }
-  if (len <= 0 || len > 0x330000 || md5.length() != 32 || build.length() == 0 || build.length() >= 24) {
+  // the helper's update slot: 3.2 MB on the S3 and C5 (8 MB flash), 1.25 MB on the C3 / C6 (4 MB)
+  const int slot = (chip == 5 || chip == 13) ? 0x140000 : 0x330000;
+  if (len <= 0 || len > slot || md5.length() != 32 || build.length() == 0 || build.length() >= 24) {
     Console.printf("[LINK] %s board update: server reply incomplete - skipped\n", peer.name);
     http.end();
     return;
@@ -7655,7 +7676,7 @@ static void maintTick(uint32_t now) {
         maintFastJoin = false;
         Console.println(F("[HOME] fast join did not connect: scanning all channels"));
         WiFi.disconnect(false, false);
-        homeJoinAnyChannel();
+        homeJoinAnyChannel(/*fallback=*/true);
       } else if ((now - maintStartedAt) >= MAINT_JOIN_TIMEOUT_MS) {
         maintExit("could not join home Wi-Fi in 20 s (out of range, or check secrets.h) - will retry", MAINT_EXIT_RETRY);
       }

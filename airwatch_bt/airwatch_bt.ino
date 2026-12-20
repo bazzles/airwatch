@@ -18,11 +18,9 @@
  * built-in one instead.
  *
  * First install by USB (once; after that the main board updates it at home),
- * with FQBN esp32:esp32:XIAO_ESP32S3, XIAO_ESP32C3 or XIAO_ESP32C6:
- *   arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C6 \
- *     --build-property "compiler.c.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
- *     --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
- *     --upload -p PORT airwatch_bt
+ * with FQBN esp32:esp32:XIAO_ESP32S3, XIAO_ESP32C3 or XIAO_ESP32C6 (BLE 5 is
+ * switched on by build_opt.h in this folder, nothing to add):
+ *   arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C6 --upload -p PORT airwatch_bt
  * Libraries: NimBLE-Arduino 2.6.0 (as the main firmware).
  *
  * USB serial (115200), for checking it on the bench: a summary every 10 s.
@@ -42,13 +40,15 @@
 #endif
 #include "airwatch_helper.h"
 
-// BLE 5 (extended adverts, long range) when the build passes NimBLE's switch,
-// as the main firmware does (the builder passes it).
+// BLE 5 (extended adverts, long range), always: build_opt.h next to this file
+// passes NimBLE's switch to every file of the build, the library included (the
+// Arduino IDE and arduino-cli both read it). Without it BLE 5 adverts would go
+// unheard, so a build without it stops here.
 #if (defined(MYNEWT_VAL_BLE_EXT_ADV) && MYNEWT_VAL_BLE_EXT_ADV) || \
     (defined(CONFIG_BT_NIMBLE_EXT_ADV) && CONFIG_BT_NIMBLE_EXT_ADV)
   #define AIRWATCH_BLE5 1
 #else
-  #define AIRWATCH_BLE5 0
+  #error "BLE 5 is off: build_opt.h (next to this file) is missing - it switches BLE 5 on"
 #endif
 
 // Full time: the window is the whole interval. With long range on (the
@@ -214,11 +214,18 @@ void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, HIGH);      // user LED off (it is active low)
 #endif
-#if CONFIG_IDF_TARGET_ESP32C6 && !defined(BT_ONBOARD_ANTENNA)
-  // The XIAO C6 has an antenna switch: its start-up code turns the switch on
-  // (WIFI_ENABLE low) and picks the built-in antenna; HIGH picks the socket.
+#if CONFIG_IDF_TARGET_ESP32C6
+  // The XIAO C6 has an antenna switch: WIFI_ENABLE low powers it (the core's
+  // start-up code does that too; set here so it never depends on it), and
+  // WIFI_ANT_CONFIG picks the antenna: HIGH = the U.FL socket, LOW = built-in.
+  pinMode(WIFI_ENABLE, OUTPUT);
+  digitalWrite(WIFI_ENABLE, LOW);
   pinMode(WIFI_ANT_CONFIG, OUTPUT);
+#ifdef BT_ONBOARD_ANTENNA
+  digitalWrite(WIFI_ANT_CONFIG, LOW);
+#else
   digitalWrite(WIFI_ANT_CONFIG, HIGH);
+#endif
 #endif
   Serial.printf("\n[BT] AirWatch Bluetooth board (%s), build %s (listens only, never transmits)\n",
                 ESP.getChipModel(), AIRWATCH_BUILD);

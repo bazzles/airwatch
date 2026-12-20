@@ -28,7 +28,6 @@ import hmac
 import json
 import os
 import re
-import shutil
 import threading
 import urllib.parse
 import zlib
@@ -642,6 +641,9 @@ class Handler(BaseHTTPRequestHandler):
                     data = f.read()
             except OSError:
                 return self.reply(503, "build being replaced")
+            # the same check as /firmware: never a new .bin under the last build's name
+            if len(data) != info["size"] or hashlib.md5(data).hexdigest() != info["md5"]:
+                return self.reply(503, "build being replaced - try again in a moment")
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(len(data)))

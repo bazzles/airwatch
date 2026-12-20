@@ -18,6 +18,7 @@
 #include <Preferences.h>
 #include <esp_ota_ops.h>
 #include <esp_chip_info.h>
+#include <esp_task_wdt.h>
 #include <freertos/ringbuf.h>
 #include "airwatch_link.h"
 
@@ -175,6 +176,26 @@ static void helperGuardTick(uint32_t now) {
   p.end();
 }
 
+// ---- loop() watchdog: 5 s normally, 30 s while an update comes in ----
+// Writing the update erases flash a block at a time (well under a second
+// each), so 5 s is plenty in theory; the margin keeps a slow flash or a busy
+// moment from turning an update into a "crash" (which counts towards undoing it).
+constexpr uint32_t HELPER_WDT_MS        = 5000;
+constexpr uint32_t HELPER_WDT_UPDATE_MS = 30000;
+static void helperWdt(uint32_t ms) {
+  esp_task_wdt_config_t cfg = {};
+  cfg.timeout_ms = ms;
+  cfg.idle_core_mask = 0;
+#ifdef CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0
+  cfg.idle_core_mask |= 1U << 0;
+#endif
+#ifdef CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1
+  cfg.idle_core_mask |= 1U << 1;
+#endif
+  cfg.trigger_panic = true;
+  esp_task_wdt_reconfigure(&cfg);
+}
+
 // ---- updates from the main board ----
 static bool     hUpdating = false;
 static uint32_t hUpdSize = 0, hUpdGot = 0, hUpdLastAt = 0;
@@ -189,6 +210,7 @@ static void helperUpdStop(const char* why) {
   if (!hUpdating) return;
   Update.abort();
   hUpdating = false;
+  helperWdt(HELPER_WDT_MS);
   Serial.printf("[%s] update stopped: %s\n", HELPER_NAME, why);
   helperListenStart();
 }
@@ -213,6 +235,7 @@ static void helperHandle(const LinkParser& p) {
       b.md5[32] = '\0';
       b.build[sizeof(b.build) - 1] = '\0';
       if (hUpdating) Update.abort();
+      helperWdt(HELPER_WDT_UPDATE_MS);
       helperListenStop();
       {                                                  // drop what the radio queued: not needed now
         size_t sz = 0;
@@ -222,6 +245,7 @@ static void helperHandle(const LinkParser& p) {
       if (!Update.begin(b.size, U_FLASH)) {
         Serial.printf("[%s] update refused: %s\n", HELPER_NAME, Update.errorString());
         helperUpdReply(LINK_UPD_ERR, 0);
+        helperWdt(HELPER_WDT_MS);
         helperListenStart();
         break;
       }
@@ -242,6 +266,7 @@ static void helperHandle(const LinkParser& p) {
       const size_t len = n - sizeof(h);
       hUpdLastAt = millis();
       if (h.offset == hUpdGot && len > 0 && hUpdGot + len <= hUpdSize) {
+        esp_task_wdt_reset();
         if (Update.write(const_cast<uint8_t*>(d + sizeof(h)), len) != len) {
           helperUpdReply(LINK_UPD_ERR, hUpdGot);
           helperUpdStop(Update.errorString());
@@ -255,6 +280,7 @@ static void helperHandle(const LinkParser& p) {
     case LINK_UPD_END: {
       if (!hUpdating) { helperUpdReply(LINK_UPD_ERR, 0); break; }
       const bool complete = (hUpdGot == hUpdSize);
+      esp_task_wdt_reset();
       if (complete && Update.end()) {
         hUpdating = false;
         Preferences g;
@@ -288,7 +314,7 @@ static LinkParser hParser;
 // Call at the end of setup() (setup runs on the same task, so not before):
 // a loop() that stops (a radio driver hang, a stuck write) then restarts the
 // board within the watchdog time, as a crash, and a bad update is undone.
-static void helperWatchdogOn() { enableLoopWDT(); }
+static void helperWatchdogOn() { helperWdt(HELPER_WDT_MS); enableLoopWDT(); }
 
 static void helperBegin() {
   helperGuardBoot();

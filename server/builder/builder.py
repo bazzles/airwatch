@@ -145,6 +145,9 @@ def status(result, target="current", **extra):
 
 
 def current_build(target="current"):
+    """The build on offer, or None: also when its .bin is missing (then it is built again)."""
+    if not os.path.isfile(os.path.join(OUT, f"{target}.bin")):
+        return None
     try:
         with open(os.path.join(OUT, f"{target}.json"), encoding="utf-8") as f:
             return json.load(f).get("build")
@@ -185,10 +188,12 @@ def check_once():
         log("warning: secrets.h has no UPLOAD_URL - a board running this build cannot update itself")
 
     update_source()
+    failed = False
     for t in TARGETS:
         if not os.path.isdir(os.path.join(SRC, t["sketch"])):
             continue                        # an older repository without that board
-        build_target(resolve(t), secrets)
+        failed = not build_target(resolve(t), secrets) or failed
+    return failed
 
 
 def build_target(t, secrets):
@@ -203,7 +208,7 @@ def build_target(t, secrets):
     if build == current_build(out):
         status("up to date", out, build=build, chip=t["chip"])
         log(f"{t['name']}: {build} already built")
-        return
+        return True
 
     log(f"{t['name']}: building {build}: {subject}")
     status("building", out, build=build, chip=t["chip"])
@@ -226,7 +231,7 @@ def build_target(t, secrets):
     except Exception as e:
         status("failed", out, build=build, chip=t["chip"], error=str(e)[-1500:])
         log(f"{t['name']}: build {build} FAILED - it keeps the previous one\n{e}")
-        return
+        return False
     finally:
         # the copy with your passwords is not kept around
         shutil.rmtree(sketch, ignore_errors=True)
@@ -244,6 +249,7 @@ def build_target(t, secrets):
     status("built", out, build=build, chip=t["chip"])
     where = "the board installs it" if t["secrets"] else "the main board passes it on"
     log(f"{t['name']}: built {build} ({len(image):,} bytes): {where} when it next gets home")
+    return True
 
 
 def main():
@@ -251,6 +257,7 @@ def main():
         return check_once()
     log(f"watching {REPO} ({BRANCH}) every {INTERVAL // 60} min, secrets.h every minute")
     last_check, last_local = 0.0, None
+    quick = 0                          # retries in 5 min in a row (a real compile error fails every time)
     while True:
         local = watched()
         if time.time() - last_check >= INTERVAL or local != last_local:
@@ -258,11 +265,18 @@ def main():
                 log("secrets.h or the Bluetooth board's chip changed")
             last_check, last_local = time.time(), local
             try:
-                check_once()
+                failed = check_once()
             except Exception as e:     # network down, GitHub unreachable ...: try again in 5 min, not 30
                 status("error", error=str(e)[-1500:])
                 log(f"check failed (trying again in 5 min): {e}")
                 last_check = time.time() - INTERVAL + 300
+                failed = None
+            if failed and quick < 3:   # a build failed (out of disk, memory ...): again in 5 min, 3 times
+                quick += 1
+                last_check = time.time() - INTERVAL + 300
+                log(f"a build failed: trying again in 5 min ({quick} of 3)")
+            elif failed is False:
+                quick = 0
         time.sleep(60)
 
 

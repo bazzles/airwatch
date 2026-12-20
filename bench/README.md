@@ -24,7 +24,7 @@ Build with the same toolchain as the main firmware (core 3.3.13,
 NimBLE-Arduino 2.6.0; see the main README's install commands):
 
 ```bash
-arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3 --build-property "compiler.c.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" --upload -p PORT bench/ble_scanner
+arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3 --upload -p PORT bench/ble_scanner
 ```
 
 ```bash
