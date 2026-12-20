@@ -163,7 +163,7 @@ out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {PW} {H}" width="{
        '.wn{font-size:11px;font-weight:700;fill:#111;text-anchor:middle}.lg{font-size:13px;fill:#222}</style>',
        f'<rect width="{PW}" height="{H}" fill="#fff"/>',
        panel(0, False, "1. Top view - where the parts go",
-             "6 x 8 cm perfboard (28 x 20 holes). Each XIAO plugs into two 7-pin female headers; USB-C at the top edge. "
+             "28 x 20 holes of a 7 x 9 cm perfboard. Each XIAO plugs into two 7-pin female headers; USB-C at the top edge. "
              "Rails are on the underside."),
        panel(PH, True, "2. Underside view - the wires (mirrored: what you see while soldering)",
              "Solder one insulated wire between the two holes with the same number. Route it any way; crossing other wires is fine.")]

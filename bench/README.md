@@ -63,7 +63,7 @@ channels on/off, `w200` 200 ms per channel, `v` new lines on/off, `r` clear.
 
 ## 3. Later: the final build
 
-Three boards side by side on one 6 x 8 cm perfboard: see
+Three boards side by side on one perfboard (a common 7 x 9 cm board fits): see
 [docs/perfboard.md](../docs/perfboard.md) for the layout, the numbered wire list
 and the steps. The links between the boards:
 

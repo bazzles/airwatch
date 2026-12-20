@@ -2,7 +2,7 @@
 <style>.t{font-size:22px;font-weight:700;fill:#111}.st{font-size:14px;fill:#444}.pcb{fill:#e8d8a4;stroke:#b39b55;stroke-width:2}.hole{fill:#fff8e1;stroke:#c9b06a;stroke-width:1}.n{font-size:11px;fill:#555;text-anchor:middle}.rl{font-size:13px;font-weight:700}.xiao{fill:#2f6f4f;stroke:#174030;stroke-width:2}.usb{fill:#9aa0a6;stroke:#555}.bl{font-size:13px;font-weight:700;fill:#fff;text-anchor:middle}.bs{font-size:12px;fill:#d7f5e5;text-anchor:middle}.bs2{font-size:12px;font-weight:700;fill:#174030;text-anchor:middle}.pad{fill:#c0c0c0;stroke:#555;stroke-width:1}.pl{font-size:10px;font-weight:700;fill:#174030}.pli{font-size:10px;font-weight:700;fill:#ffffff}.jst{fill:#f6f6f6;stroke:#666;stroke-width:1.5}.cl{font-size:10px;fill:#222;text-anchor:middle}.ct{font-size:12px;font-weight:700;fill:#222;text-anchor:middle}.wn{font-size:11px;font-weight:700;fill:#111;text-anchor:middle}.lg{font-size:13px;fill:#222}</style>
 <rect width="1056" height="1802" fill="#fff"/>
 <g transform="translate(0,0)">
-<text x="40" y="28" class="t">1. Top view - where the parts go</text><text x="40" y="50" class="st">6 x 8 cm perfboard (28 x 20 holes). Each XIAO plugs into two 7-pin female headers; USB-C at the top edge. Rails are on the underside.</text>
+<text x="40" y="28" class="t">1. Top view - where the parts go</text><text x="40" y="50" class="st">28 x 20 holes of a 7 x 9 cm perfboard. Each XIAO plugs into two 7-pin female headers; USB-C at the top edge. Rails are on the underside.</text>
 <rect x="70" y="86" width="916" height="660" rx="10" class="pcb"/>
 <circle cx="96.0" cy="112.0" r="3.4" class="hole"/>
 <circle cx="128.0" cy="112.0" r="3.4" class="hole"/>
