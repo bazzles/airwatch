@@ -96,9 +96,10 @@ o96_glass_t  = 1.5;
 o96_pcb_t    = 1.3;
 o96_stand    = o96_glass_t + 0.3;   // standoffs: the glass stays 0.3 mm off the wall
 o96_stand_d  = 3.4;         // posts on the module's corner pads, clear of the glass
-o96_aa_c     = 10.7;        // centre of the lit area, measured from the pin-header edge
-o96_win_w    = 24.0;        // lit area 21.7 x 10.9, plus a margin
-o96_win_h    = 13.0;
+o96_aa_c     = 11.65;       // centre of the lit area from the pin-header edge: the listing's
+                            // drawing puts it at 12.6, its photo at 10.7; the window covers both
+o96_win_w    = 24.0;        // lit area 21.74 x 10.86 (listing), plus a margin
+o96_win_h    = 14.0;
 o96_hdr_edge = 1.6;         // header pin centre line from that edge
 o96_gap      = 0.6;         // module's lower edge above the perfboard
 
@@ -177,7 +178,7 @@ usb_z  = xiao_z + xiao_pcb_t + 1.6;                               // USB-C centr
 
 o96_z0  = under_clr + pcb_t + o96_gap;                          // screen's lower (header) edge
 o96_cx  = W / 2;
-o96_wz  = o96_z0 + o96_aa_c;                                      // window centre height (16.9)
+o96_wz  = o96_z0 + o96_aa_c;                                      // window centre height (21.85)
 o96_holes = [for (sx = [-1, 1], sz = [-1, 1]) [o96_cx + sx * o96_hole / 2, o96_z0 + o96_h / 2 + sz * o96_hole / 2]];
 front_z = oled_096 ? o96_wz : oled_cz;                            // buzzer and LED in line with the window
 // LED front left, buzzer front right (next to their connectors on the perfboard)
