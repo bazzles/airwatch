@@ -1,10 +1,12 @@
 """Perfboard layout for the three-XIAO AirWatch build (makes docs/perfboard.svg and the wire list).
-Grid: 28 columns x 20 rows (about 71 x 51 mm; fits a common 7 x 9 cm board), 2.54 mm pitch, (col, row), 1-based.
+Grid: the whole common 7 x 9 cm board, 30 columns x 24 rows, 2.54 mm pitch, (col, row), 1-based,
+long side left to right. The XIAOs' first pins are on row 1 so their USB-C ports reach the back edge
+(the case's lid); the free rows at the front take the GPS module.
 Writes perfboard.svg (top view + mirrored underside view) and wires.md (the list)."""
 import sys
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "."   # python3 perfboard_gen.py docs
-COLS, ROWS = 28, 20
+COLS, ROWS = 30, 24
 LEFT_PINS  = ["D0", "D1", "D2", "D3", "D4", "D5", "D6"]
 RIGHT_PINS = ["5V", "GND", "3V3", "D10", "D9", "D8", "D7"]
 BOARDS = {  # key: (left col, right col, chip, role)
@@ -13,13 +15,14 @@ BOARDS = {  # key: (left col, right col, chip, role)
     "C5":   (21, 27, "XIAO ESP32-C5", "5 GHz board"),
 }
 NAMES = {"BT": "Bluetooth", "MAIN": "Main", "C5": "5 GHz"}
-PIN_ROW0 = 3
+PIN_ROW0 = 1
 def pin(b, n):
     l, r, *_ = BOARDS[b]
     return (l, PIN_ROW0 + LEFT_PINS.index(n)) if n in LEFT_PINS else (r, PIN_ROW0 + RIGHT_PINS.index(n))
 
-RAILS = {"5V": (11, 2, 28), "GND": (12, 2, 28)}          # row, from col, to col (underside, bare wire)
-CONN_ROW = 16
+RAILS = {"5V": (9, 2, 28), "GND": (10, 2, 28)}          # row, from col, to col (underside, bare wire)
+CONN_ROW = 14
+GPS_ZONE = (17, 23, 19, 23)   # cols, rows: the GPS module sits here on VHB tape (its own short wires to J1)
 CONNS = {   # key: (first col, pin labels, title, what plugs in)
     "J5": (2,  ["SW", "GND"], "Button", "mark button"),
     "J4": (5,  ["+", "-"], "Buzzer", "buzzer"),
@@ -73,7 +76,7 @@ pinholes = {pin(b, p) for b in BOARDS for p in LEFT_PINS + RIGHT_PINS}
 for e, ns in ends.items():
     if e in pinholes: assert len(ns) == 1, (e, ns)       # one wire per header pin
 
-P, M, TOP = 32, 80, 96
+P, M, TOP = 32, 80, 120
 PW = COLS * P + 2 * M
 PH = ROWS * P + TOP + 120
 def xy(c, r, mir):
@@ -92,9 +95,17 @@ def panel(oy, mir, title, sub):
     for r in range(1, ROWS + 1):
         for c in range(1, COLS + 1):
             x, y = xy(c, r, mir); s.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" class="hole"/>')
-    for c in (1, 5, 10, 15, 20, 25, 28):
-        x, _ = xy(c, 1, mir); s.append(f'<text x="{x:.1f}" y="{TOP-18}" class="n">{c}</text>')
-    for r in (1, 5, 10, 15, 20):
+    for c in (1, 5, 10, 15, 20, 25, 30):
+        x, _ = xy(c, 1, mir); s.append(f'<text x="{x:.1f}" y="{TOP + ROWS * P + 24}" class="n">{c}</text>')
+    gc0, gc1, gr0, gr1 = GPS_ZONE
+    (gx0, gy0), (gx1, gy1) = xy(gc0, gr0, mir), xy(gc1, gr1, mir)
+    s.append(f'<rect x="{min(gx0, gx1) - P / 2:.1f}" y="{gy0 - P / 2:.1f}" width="{abs(gx1 - gx0) + P:.1f}" '
+             f'height="{gy1 - gy0 + P:.1f}" rx="6" fill="#d9ead3" stroke="#6a9a5b" stroke-dasharray="6 4" '
+             f'opacity="{0.35 if mir else 1}"/>')
+    if not mir:
+        s.append(f'<text x="{(gx0 + gx1) / 2:.1f}" y="{(gy0 + gy1) / 2:.1f}" class="ct">GPS module</text>'
+                 f'<text x="{(gx0 + gx1) / 2:.1f}" y="{(gy0 + gy1) / 2 + 16:.1f}" class="n">on VHB tape, short wires to J1</text>')
+    for r in (1, 5, 10, 15, 20, 24):
         _, y = xy(1, r, mir); xx = M - 24 if not mir else M + COLS * P + 24
         s.append(f'<text x="{xx}" y="{y+4:.1f}" class="n">{r}</text>')
     # rails (on the underside: drawn faint in the top view)
@@ -163,8 +174,8 @@ out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {PW} {H}" width="{
        '.wn{font-size:11px;font-weight:700;fill:#111;text-anchor:middle}.lg{font-size:13px;fill:#222}</style>',
        f'<rect width="{PW}" height="{H}" fill="#fff"/>',
        panel(0, False, "1. Top view - where the parts go",
-             "28 x 20 holes of a 7 x 9 cm perfboard. Each XIAO plugs into two 7-pin female headers; USB-C at the top edge. "
-             "Rails are on the underside."),
+             "Whole 7 x 9 cm board (30 x 24 holes). XIAOs in female headers from row 1, USB-C at the back edge. "
+             "Rails underneath."),
        panel(PH, True, "2. Underside view - the wires (mirrored: what you see while soldering)",
              "Solder one insulated wire between the two holes with the same number. Route it any way; crossing other wires is fine.")]
 lx, ly = M - 40, 2 * PH + 30
