@@ -313,7 +313,9 @@ async board(){
      ${bd?` The board last checked in ${esc(when(bd.at))} running <b class="${cur&&bd.have===cur.build?"":"t-LOW"}">${esc(bd.have||"?")}</b>${cur&&bd.have===cur.build?" (current)":cur?" (updates on its next arrival)":""}.`:""}
      ${b?` Builder: ${esc(b.result)} at ${esc(when(b.at))}${b.error?`<br><span class="t-HIGH">${esc(b.error)}</span>`:""}.`:""}</p>
      ${[["bt","Bluetooth board"],["c5","5 GHz board"]].map(([k,name])=>{const c=fw[k],h=fw["board_"+k],r=fw["builder_"+k];if(!c&&!h&&!r)return"";
-       return `<p class="msg"><b>${name}:</b> ${c?`newest build <b>${esc(c.build)}</b> (${(c.size/1024|0)} KB)`:"no build yet"}${h?`; it ran <b class="${c&&h.have===c.build?"":"t-LOW"}">${esc(h.have||"?")}</b> when the main board last checked (${esc(when(h.at))})${c&&h.have===c.build?", current":c?", passed on at the next arrival":""}`:"; not seen yet (the main board reports it once the board is connected)"}${h&&h.bad?`. <span class="t-HIGH">Build ${esc(h.bad)} did not take on it and is skipped.</span>`:""}${r&&r.error?`<br><span class="t-HIGH">Its build failed: ${esc(r.error)}</span>`:""}.</p>`;}).join("")}</div>
+       const chip=k==="bt"&&h&&h.chip?` (XIAO ${esc(h.chip.toUpperCase())})`:"",other=chipOff(k,c,h);
+       if(other)return `<p class="msg"><b>${name}${chip}:</b> ${other}${r&&r.error?`<br><span class="t-HIGH">Its build failed: ${esc(r.error)}</span>`:""}</p>`;
+       return `<p class="msg"><b>${name}${chip}:</b> ${c?`newest build <b>${esc(c.build)}</b> (${(c.size/1024|0)} KB)`:"no build yet"}${h?`; it ran <b class="${c&&h.have===c.build?"":"t-LOW"}">${esc(h.have||"?")}</b> when the main board last checked (${esc(when(h.at))})${c&&h.have===c.build?", current":c?", passed on at the next arrival":""}`:"; not seen yet (the main board reports it once the board is connected)"}${h&&h.bad?`. <span class="t-HIGH">Build ${esc(h.bad)} did not take on it and is skipped.</span>`:""}${r&&r.error?`<br><span class="t-HIGH">Its build failed: ${esc(r.error)}</span>`:""}.</p>`;}).join("")}</div>
    <div class="card"><b>Arrivals home</b>${help(`How long each sync took, stage by stage. <b>Waited</b> = from first hearing your Wi-Fi to starting
    to join (it waits 3 s, longer while a POLICE alert is on or you're still moving). <b>Joined</b> = joining took (direct = straight to the strongest
    access point; scan = it had to search every channel; then "connect" = the access point accepted it, "address" = getting an IP address from the router). <b>Upload</b> = sending the logs. <b>Update</b> = the last firmware download. <b>Where</b> = where the GPS put the board when it started joining:
@@ -645,6 +647,11 @@ async function driveDetail(n,ds,j,ms,dr){
 
 const fwCurrent=fw=>!!(fw.current&&fw.board&&fw.board.have===fw.current.build);
 // ---------------- board problems (Home and Board) ----------------
+// The Bluetooth board can be a XIAO S3, C3 or C6: a build made for another chip than the
+// one the main board reported is never sent (the builder makes the right one within a minute).
+function chipOff(k,c,h){
+  if(k!=="bt"||!c||!h||!h.chip||(c.chip||"s3")===h.chip)return"";
+  return `the main board says it is a XIAO ${esc(h.chip.toUpperCase())}, the newest build is for the ${esc((c.chip||"s3").toUpperCase())}: the builder makes a ${esc(h.chip.toUpperCase())} build next, and it goes over at the next arrival.`}
 function boardProblems(fw,dr,rs,hl){
   const out=[],cur=fw.current,bd=fw.board,b=fw.builder,recent=s=>{const d=new Date((s||"").slice(0,10)+"T12:00:00");return !isNaN(d)&&(Date.now()-d)<7*864e5};
   if(bd&&bd.bad)out.push({bad:1,html:`The board went back to its previous firmware (build ${esc(bd.bad)} crashed after installing).`});
@@ -654,7 +661,9 @@ function boardProblems(fw,dr,rs,hl){
   for(const [k,name] of [["bt","Bluetooth board"],["c5","5 GHz board"]]){const c=fw[k],h=fw["board_"+k],r=fw["builder_"+k];
    if(r&&r.error)out.push({bad:1,html:`${name}: its build failed: ${esc(r.error)}`});
    if(h&&h.bad)out.push({bad:1,html:`${name}: build ${esc(h.bad)} did not take (crashed or lost the main board) and is skipped.`});
-   if(c&&h&&h.have&&h.have!==c.build)out.push({html:`${name} runs ${esc(h.have)}; newest is ${esc(c.build)} (the main board passes it on at the next arrival).`})}
+   const other=chipOff(k,c,h);
+   if(other)out.push({html:`${name}: ${other}`});
+   else if(c&&h&&h.have&&h.have!==c.build)out.push({html:`${name} runs ${esc(h.have)}; newest is ${esc(c.build)} (the main board passes it on at the next arrival).`})}
   const crash=rs.filter(r=>recent(r.uploaded)&&/CRASH|FROZE/.test(r.line)),dip=rs.filter(r=>recent(r.uploaded)&&/POWER/.test(r.line));
   if(crash.length)out.push({bad:1,html:`${crash.length} crash${crash.length>1?"es":""} in the last week.`});
   if(dip.length)out.push({html:`${dip.length} power dip${dip.length>1?"s":""} in the last week (the car's USB supply sagged).`});

@@ -45,6 +45,7 @@ services:
       - no-new-privileges:true
     environment:
       AIRWATCH_INTERVAL_MIN: "30"          # how often to look for new commits
+      # AIRWATCH_BT_CHIP: "c3"             # Bluetooth board: s3 / c3 / c6 (default: what the main board reports)
       # AIRWATCH_REPO: "https://github.com/nullexxx/airwatch.git"
       # AIRWATCH_BRANCH: "main"
     volumes:

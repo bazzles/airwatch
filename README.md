@@ -114,7 +114,7 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
 
 | Part | Notes |
 |---|---|
-| Seeed XIAO ESP32-S3 | Built and tested with PSRAM enabled (`PSRAM=opi`). The XIAO ESP32-C3 no longer fits: the firmware (1.4 MB) outgrew its 4 MB flash with two update slots and the log. The code still compiles for it (checked on GitHub), nothing more. |
+| Seeed XIAO ESP32-S3 | The only main board: built with PSRAM enabled (`PSRAM=opi`). It uses the PSRAM and 8 MB of flash (two 2 MB update slots plus the log). |
 | 2.4 GHz antenna, SMA | Through a U.FL → SMA bulkhead pigtail to the XIAO's antenna socket. |
 | GPS ceramic antenna, 20 × 6 mm | Optional, comes with the ATGM336H. It sits in the case roof. |
 | SSD1306 0.91" OLED, 128×32, I²C | |
@@ -125,8 +125,7 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
 
 ## Wiring
 
-Pins for the XIAO ESP32-S3. The sketch picks the right GPIO numbers from the board
-you build for.
+Pins for the XIAO ESP32-S3.
 
 | Part | Connection | XIAO pin (GPIO) |
 |---|---|---|
@@ -138,8 +137,8 @@ you build for.
 | GPS TX | GPS VCC to 3V3. GPS RX stays unconnected. | D7 (GPIO44) |
 | Antenna | U.FL pigtail | antenna socket |
 
-Planned three-board version (a second XIAO ESP32-S3 for Bluetooth and a XIAO ESP32-C5
-for 5 GHz, side by side on one perfboard; same pins for the parts above):
+Planned three-board version (a second XIAO for Bluetooth, an S3, C3 or C6, and a
+XIAO ESP32-C5 for 5 GHz, side by side on one perfboard; same pins for the parts above):
 [docs/perfboard.md](docs/perfboard.md). Bench tests for the new boards: [bench/](bench/).
 
 Notes:
@@ -606,8 +605,12 @@ supports; shell front-face down, lid outside down). Outside it measures about
   down with its shield up, under the middle antenna, so it slides in with the board.
 - **Lid:** 4 mm thick, 4 × M3 × 8 socket-head screws into heat-set inserts (Ruthex M3 × 5.7), one in
   each corner (the bottom two bosses sit under the board). M3 × 10 is too long: it bottoms out.
-- **Vents:** three slots low on each side (into the space under the board) and three high near the
-  back, so warm air can rise through. `vents = false` closes them.
+- **Vents:** two rows of three slots on each side, both above the board: in just over the board's
+  lips (13-16 mm up), out under the roof (33-35 mm up), so air rises past the three XIAOs. Not
+  under the board: it fills the case's width, so that space is all but closed off from the boards
+  on top (and only wires are down there). `vents = false` closes them.
+- **Lid inserts:** the holes are cut after everything else, so nothing fills them (the board's
+  ledges used to reach 0.75 mm into the bottom two).
 - **GPS antenna pocket:** 0.2 mm of room each side of the 6 mm antenna, with 0.3 mm crush ribs
   that hold it.
 
@@ -630,7 +633,7 @@ Three boards, one job each, managed as one device:
 | Board | Folder | Listens to | Also does |
 |---|---|---|---|
 | Main (XIAO ESP32-S3, PSRAM) | `airwatch_v2/` | 2.4 GHz Wi-Fi, full time | GPS, screen, button, alerts, logs, home sync, updates for all three |
-| Bluetooth (XIAO ESP32-S3) | `airwatch_bt/` | Bluetooth LE, full time, passive | sends every advert to the main board |
+| Bluetooth (XIAO ESP32-S3, C3 or C6) | `airwatch_bt/` | Bluetooth LE, full time, passive | sends every advert to the main board |
 | 5 GHz (XIAO ESP32-C5) | `airwatch_c5/` | 5 GHz Wi-Fi (36-48, 149-165, one radar channel per round) | sends what it hears to the main board |
 
 - **The helpers only listen and forward.** The main board runs what they send
@@ -650,12 +653,30 @@ Three boards, one job each, managed as one device:
   traffic, losses). The 0.96" screen shows `BT` / `5G` while they send.
   Every mark records `bt_board=` / `c5_board=` (their build, or `off`).
 
+**Which XIAO for the Bluetooth board.** Any of the S3, C3 or C6, in the same
+spot with the same four wires (5V, GND, D6, D7). Its job is one radio and a
+serial link, so the S3's second core, PSRAM and 8 MB are unused there:
+
+| | S3 | C3 | C6 |
+|---|---|---|---|
+| Bluetooth | BLE 5 (long range too) | BLE 5, the same radio controller and settings as the S3 | BLE 5, a newer controller |
+| Processor | 2 cores, 240 MHz | 1 core, 160 MHz | 1 core, 160 MHz |
+| Antenna | U.FL only | U.FL only | built-in **and** U.FL: the firmware switches to U.FL (the case's pigtail); `BT_ONBOARD_ANTENNA` keeps the built-in one |
+| Firmware | 543 KB | 583 KB | 695 KB (each slot holds 1.25 MB on the C3 / C6) |
+
+The C3 is the closest match to the S3 (same Bluetooth controller, same
+settings), so it should hear the same. One core is plenty: each advert is a
+few dozen bytes copied into a queue. None of these three has been tested on
+the bench yet: do the bench test below on whichever you use.
+The board tells the main board its chip and the builder builds for it, so you
+can swap one for another: flash the new one by USB first.
+
 **First install, by USB, once per helper** (after that they update over the
 wires). Same toolchain as the main firmware; the Bluetooth board needs the
-BLE 5 switch:
+BLE 5 switch. Use `XIAO_ESP32S3`, `XIAO_ESP32C3` or `XIAO_ESP32C6`:
 
 ```bash
-arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3 --build-property "compiler.c.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" --upload -p PORT airwatch_bt
+arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C3 --build-property "compiler.c.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" --upload -p PORT airwatch_bt
 ```
 
 ```bash
@@ -670,6 +691,9 @@ the perfboard.
 
 **Updates for the helpers** come with the automatic updates (below). The
 builder also builds `airwatch_bt/` and `airwatch_c5/` (`bt.bin`, `c5.bin`).
+The Bluetooth board's build is for the chip the main board last reported
+(the review page's Board tab shows it); `AIRWATCH_BT_CHIP` in the builder's
+settings fixes it instead. A build for another chip is never sent.
 At home, after its own update check, the main board asks the receiver for
 each helper's newest build, downloads it into its PSRAM, checks the MD5 and
 sends it over the wires in 1 KB pieces, each one confirmed. The helper checks

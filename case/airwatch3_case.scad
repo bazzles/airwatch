@@ -153,12 +153,15 @@ btn_seat_d = 0.6;
 sma_hole   = 6.7;           // RP-SMA bulkhead, 1/4"-36 thread
 sma_below  = 12.0;          // how far a bulkhead (nut + body + pigtail) hangs below the roof
 
-// Vents (side walls): clear of the bosses at the back corners and the board's lips
+// Vents (side walls), two rows of three per side, both above the board: the board fills
+// the case's width and nearly its depth, so the space under it is all but sealed from the
+// boards on top (and nothing under it makes heat). Air comes in just above the board's
+// lips, level with the XIAOs, and leaves ~20 mm higher, under the roof.
 vents      = true;
 vent_len   = 9.0;
-vent_y_low  = [10, 24, 38];      // through the wall and the board's ledge, below the board
-vent_y_high = [14, 28, 42];
-vent_z_low  = 4.0;
+vent_y     = [12, 26, 40];       // front ends of the slots (the corner bosses start at y 55.6)
+vent_z_low  = 14.5;              // slot 13.25-15.75: 2 mm over the lips (top 11.2)
+vent_z_high = 34.0;              // slot 32.75-35.25: clear of the roof bosses and bulkheads
 o96_relief  = 0.8;               // front-wall relief behind the screen's pins (wall stays 1.2 there)
 
 // Lid: 4x M3 screws into heat-set inserts (Ruthex RX-M3x5.7)
@@ -280,7 +283,7 @@ module gps_nub(x_wall, dir, y_mid) {
 
 // Perfboard ledge (under) and lip (over) along one side wall, front to just short of the lid
 // one vent: 2.5 mm wide (across the print), vent_len long, its top end pointed
-// x0..x0+len across the wall (and the board ledge, for the low ones)
+// x0..x0+len across the wall
 module vent_slot(x0, y0, zc, len) {
   hull() {
     translate([x0, y0, zc - 1.25]) cube([len, vent_len, 2.5]);
@@ -361,15 +364,15 @@ module shell() {
       translate([notch_x0, gant_y0 - total_drop - 0.1, H - total_drop - 1])
         cube([gant_notch_w, total_drop + 0.2, total_drop + 1]);
 
-      // Vents: low on both sides into the space under the board, high near the
-      // back, so warm air can rise through. Long along the print's vertical,
-      // pointed at the top end: no overhangs.
-      if (vents) for (side = [0, 1]) {
-        // low: through the wall and the whole 2.5 mm ledge, plus 0.5 mm
-        lo = wall + 1 + ledge_w + 0.5;
-        for (y = vent_y_low)  vent_slot(side ? W - ledge_w - 0.5 : -wall - 1, y, vent_z_low, lo);
-        for (y = vent_y_high) vent_slot(side ? W - 1 : -wall - 1, y, H - 6.0, wall + 3);
-      }
+      // Vents: in level with the boards, out under the roof. Long along the
+      // print's vertical, pointed at the top end: no overhangs.
+      if (vents) for (side = [0, 1]) for (y = vent_y) for (z = [vent_z_low, vent_z_high])
+        vent_slot(side ? W - 1 : -wall - 1, y, z, wall + 3);
+
+      // Insert holes, cut last: nothing added above (the board's ledges run into the
+      // bottom bosses) may fill them
+      for (c = screws) translate([c[0], D - insert_hole, c[1]])
+        rotate([-90, 0, 0]) cylinder(d = insert_d, h = insert_hole + 1);
 
       // 0.96" screen: room in the front wall for its header pins' tips and solder,
       // which stick out on the glass side (the pins are at the bottom edge)

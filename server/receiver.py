@@ -236,6 +236,11 @@ def quiet_write(entries):
 # /firmware?board=...: the main board (no board=), and the three-board build's
 # helpers, which the main board fetches and passes on: files the builder writes.
 BOARDS = {"": "current", "bt": "bt", "c5": "c5"}
+# The Bluetooth board can be a XIAO S3, C3 or C6: the main board says which
+# (chip=), and a build for another chip is never handed out. A main board too
+# old to say means the S3 (the only one before). The builder reads the chip
+# from board_bt.json and builds for it.
+CHIPS = {"bt": ("s3", "c3", "c6"), "c5": ("c5",), "": ("s3",)}
 
 
 def firmware_info(target="current"):
@@ -303,13 +308,16 @@ class Handler(BaseHTTPRequestHandler):
         if board not in BOARDS:
             return self.reply(404, "no such board")
         target = BOARDS[board]
+        chip = q.get("chip", [""])[0] or CHIPS[board][0]
+        if chip not in CHIPS[board]:
+            return self.reply(404, "no such chip for that board")
         info = firmware_info(target)
         have = q.get("have", [""])[0][:40]
         seen = "board.json" if not board else f"board_{board}.json"
-        try:   # what the board runs, for the review page
+        try:   # what the board runs, for the review page (and the builder: which chip)
             os.makedirs(FIRMWARE, exist_ok=True)
             with open(os.path.join(FIRMWARE, seen + ".tmp"), "w", encoding="utf-8") as f:
-                json.dump({"have": have, "bad": q.get("bad", [""])[0][:40],
+                json.dump({"have": have, "bad": q.get("bad", [""])[0][:40], "chip": chip,
                            "at": now_local().isoformat(timespec="seconds")}, f)
             os.replace(os.path.join(FIRMWARE, seen + ".tmp"), os.path.join(FIRMWARE, seen))
         except OSError:
@@ -317,6 +325,10 @@ class Handler(BaseHTTPRequestHandler):
         what = f"{board} board" if board else "board"
         if not info:
             return self.reply(404, "no build yet")
+        if info.get("chip", CHIPS[board][0]) != chip:   # swapped boards: the builder makes it next
+            log(f"update check ({what}): the build on hand is for {info.get('chip')}, the board is {chip} - "
+                f"the builder builds for {chip} within a minute")
+            return self.reply(404, "no build for that chip yet")
         if have == info["build"]:
             log(f"update check from {self.client_address[0]} ({what}): {have} is current")
             self.send_response(204)

@@ -19,7 +19,7 @@
 #include <string.h>
 
 constexpr uint32_t LINK_BAUD        = 2000000;   // short wires on one board: plenty of margin
-constexpr uint8_t  LINK_PROTO       = 1;         // bump when a message layout changes
+constexpr uint8_t  LINK_PROTO       = 2;         // bump when a message layout changes
 constexpr size_t   LINK_MAX_PAYLOAD = 1200;      // a whole beacon (36 + 1028 bytes), an update chunk
 constexpr size_t   LINK_OVERHEAD    = 8;         // sync 2 + type + role + len 2 + crc 2
 constexpr size_t   LINK_UPD_CHUNK   = 1024;      // firmware bytes per update frame
@@ -53,7 +53,19 @@ struct __attribute__((packed)) LinkHello {
   uint32_t uptimeMs;
   uint8_t  resetReason;      // esp_reset_reason()
   uint8_t  rolledBack;       // 1: the last update crashed and was undone
+  uint8_t  chip;             // esp_chip_info() model: the Bluetooth board can be an S3, C3 or C6
 };
+
+// The chip's short name, as the builder and the receiver use it ("" = unknown).
+inline const char* linkChipName(uint8_t model) {
+  switch (model) {
+    case 9:  return "s3";    // CHIP_ESP32S3
+    case 5:  return "c3";    // CHIP_ESP32C3
+    case 13: return "c6";    // CHIP_ESP32C6
+    case 23: return "c5";    // CHIP_ESP32C5
+    default: return "";
+  }
+}
 
 struct __attribute__((packed)) LinkStatus {
   uint32_t uptimeMs;

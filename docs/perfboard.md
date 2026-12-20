@@ -13,7 +13,7 @@ what they hear to the main board over the link wires.
 | Board | Job |
 |---|---|
 | XIAO ESP32-S3 (your current board), middle | main board: 2.4 GHz Wi-Fi, GPS, screen, alerts, logs, uploads |
-| XIAO ESP32-S3 (new), left | Bluetooth |
+| XIAO ESP32-S3, C3 or C6 (any of them: same pins, same wires), left | Bluetooth |
 | XIAO ESP32-C5 (new), right | 5 GHz Wi-Fi |
 
 How to read the pictures: holes are given as **column,row**. Columns 1-30 run left to right

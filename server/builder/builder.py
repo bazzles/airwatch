@@ -9,9 +9,11 @@ kept. The receiver serves it at /firmware and the board installs it the next
 time it arrives home.
 
 The three-board build's helpers are built too, each on its own (one failing
-never holds up the others): airwatch_bt/ -> bt.bin + bt.json (Bluetooth board,
-XIAO ESP32-S3) and airwatch_c5/ -> c5.bin + c5.json (5 GHz board, XIAO
-ESP32-C5). They have no network and no secrets: the main board fetches them
+never holds up the others): airwatch_bt/ -> bt.bin + bt.json (Bluetooth board:
+a XIAO ESP32-S3, -C3 or -C6) and airwatch_c5/ -> c5.bin + c5.json (5 GHz board,
+XIAO ESP32-C5). The Bluetooth board is built for the chip the main board last
+reported (the receiver keeps it in board_bt.json): swap boards and the next
+build is for the new one, within a minute of the main board saying so. They have no network and no secrets: the main board fetches them
 at home (/firmware?board=bt|c5) and passes them on over the wires between the
 boards. Their build name: <short commit of the last change in that folder>.<4 hex of the
 toolchain>.
@@ -30,6 +32,8 @@ Settings (environment):
   AIRWATCH_INTERVAL_MIN  default 30
   AIRWATCH_SECRETS       default /secrets/secrets.h
   AIRWATCH_DATA          default /data
+  AIRWATCH_BT_CHIP       s3 / c3 / c6: build the Bluetooth board for this chip
+                         whatever the main board reports (default: unset)
 """
 import datetime
 import hashlib
@@ -61,15 +65,46 @@ BLE5_FLAGS = (
 )
 APP_SLOT = 0x200000          # partitions.csv: each firmware slot is 2 MB
 
+# The Bluetooth board's chips: board name and update slot (the S3's default
+# 8 MB layout has 3.2 MB slots, the C3's and C6's 4 MB layout 1.25 MB).
+BT_CHIPS = {
+    "s3": ("esp32:esp32:XIAO_ESP32S3", 0x330000),
+    "c3": ("esp32:esp32:XIAO_ESP32C3", 0x140000),
+    "c6": ("esp32:esp32:XIAO_ESP32C6", 0x140000),
+}
+
 # What gets built. "out" names the files in <data>/firmware.
 TARGETS = (
     {"name": "main", "sketch": "airwatch_v2", "fqbn": FQBN, "flags": BLE5_FLAGS,
-     "secrets": True, "out": "current", "slot": APP_SLOT},
-    {"name": "Bluetooth board", "sketch": "airwatch_bt", "fqbn": "esp32:esp32:XIAO_ESP32S3", "flags": BLE5_FLAGS,
-     "secrets": False, "out": "bt", "slot": 0x330000},      # default 8 MB layout: 3.2 MB slots
+     "secrets": True, "out": "current", "slot": APP_SLOT, "chip": "s3"},
+    {"name": "Bluetooth board", "sketch": "airwatch_bt", "flags": BLE5_FLAGS,
+     "secrets": False, "out": "bt", "chip": None},           # fqbn / slot: bt_chip()
     {"name": "5 GHz board", "sketch": "airwatch_c5", "fqbn": "esp32:esp32:XIAO_ESP32C5", "flags": (),
-     "secrets": False, "out": "c5", "slot": 0x330000},
+     "secrets": False, "out": "c5", "slot": 0x330000, "chip": "c5"},
 )
+
+
+def bt_chip():
+    """The Bluetooth board's chip: AIRWATCH_BT_CHIP, else what the main board
+    last reported (board_bt.json, written by the receiver), else the S3."""
+    chip = os.environ.get("AIRWATCH_BT_CHIP", "").strip().lower()
+    if chip in BT_CHIPS:
+        return chip
+    try:
+        with open(os.path.join(OUT, "board_bt.json"), encoding="utf-8") as f:
+            chip = json.load(f).get("chip", "")
+    except (OSError, ValueError, AttributeError):
+        chip = ""
+    return chip if chip in BT_CHIPS else "s3"
+
+
+def resolve(t):
+    """The target with its chip, board name and slot filled in."""
+    if t["chip"] is not None:
+        return t
+    chip = bt_chip()
+    fqbn, slot = BT_CHIPS[chip]
+    return {**t, "chip": chip, "fqbn": fqbn, "slot": slot, "name": f"{t['name']} ({chip.upper()})"}
 
 
 try:
@@ -135,6 +170,11 @@ def local_inputs():
         return b""
 
 
+def watched():
+    """Checked every minute: secrets.h and the Bluetooth board's chip."""
+    return local_inputs() + b"|" + bt_chip().encode()
+
+
 def check_once():
     if not os.path.isfile(SECRETS):
         status("waiting", error=f"no secrets.h at {SECRETS}: mount yours there (read-only)")
@@ -148,7 +188,7 @@ def check_once():
     for t in TARGETS:
         if not os.path.isdir(os.path.join(SRC, t["sketch"])):
             continue                        # an older repository without that board
-        build_target(t, secrets)
+        build_target(resolve(t), secrets)
 
 
 def build_target(t, secrets):
@@ -157,16 +197,16 @@ def build_target(t, secrets):
     subject = run("git", "log", "-1", "--format=%s", "--", sketch_dir, cwd=SRC)
     # the build flags and the toolchain are part of the name: a build made
     # by an older builder (other flags or versions) is replaced
-    salt = " ".join(t["flags"]) + "|" + os.environ.get("AIRWATCH_TOOLCHAIN", "")
+    salt = " ".join(t["flags"]) + "|" + os.environ.get("AIRWATCH_TOOLCHAIN", "") + "|" + t["fqbn"]
     inputs = (secrets if t["secrets"] else b"") + b"|" + salt.encode()
     build = f"{commit}.{hashlib.sha256(inputs).hexdigest()[:4]}"
     if build == current_build(out):
-        status("up to date", out, build=build)
+        status("up to date", out, build=build, chip=t["chip"])
         log(f"{t['name']}: {build} already built")
         return
 
     log(f"{t['name']}: building {build}: {subject}")
-    status("building", out, build=build)
+    status("building", out, build=build, chip=t["chip"])
     sketch = os.path.join(BUILD, sketch_dir)
     out_dir = os.path.join(BUILD, "out-" + out)
     shutil.rmtree(sketch, ignore_errors=True)
@@ -184,7 +224,7 @@ def build_target(t, secrets):
         if not image or len(image) > t["slot"]:
             raise RuntimeError(f"firmware is {len(image)} bytes; a slot holds {t['slot']}")
     except Exception as e:
-        status("failed", out, build=build, error=str(e)[-1500:])
+        status("failed", out, build=build, chip=t["chip"], error=str(e)[-1500:])
         log(f"{t['name']}: build {build} FAILED - it keeps the previous one\n{e}")
         return
     finally:
@@ -199,9 +239,9 @@ def build_target(t, secrets):
         os.fsync(f.fileno())
     os.replace(tmp, os.path.join(OUT, f"{out}.bin"))   # newest only: replaces the last one
     write_json(f"{out}.json", {"build": build, "md5": hashlib.md5(image).hexdigest(), "size": len(image),
-                               "built_at": now(), "commit": commit, "message": subject})
+                               "built_at": now(), "commit": commit, "message": subject, "chip": t["chip"]})
     shutil.rmtree(out_dir, ignore_errors=True)
-    status("built", out, build=build)
+    status("built", out, build=build, chip=t["chip"])
     where = "the board installs it" if t["secrets"] else "the main board passes it on"
     log(f"{t['name']}: built {build} ({len(image):,} bytes): {where} when it next gets home")
 
@@ -212,10 +252,10 @@ def main():
     log(f"watching {REPO} ({BRANCH}) every {INTERVAL // 60} min, secrets.h every minute")
     last_check, last_local = 0.0, None
     while True:
-        local = local_inputs()
+        local = watched()
         if time.time() - last_check >= INTERVAL or local != last_local:
             if last_local is not None and local != last_local:
-                log("secrets.h changed")
+                log("secrets.h or the Bluetooth board's chip changed")
             last_check, last_local = time.time(), local
             try:
                 check_once()

@@ -17,6 +17,7 @@
 #include <Update.h>
 #include <Preferences.h>
 #include <esp_ota_ops.h>
+#include <esp_chip_info.h>
 #include <freertos/ringbuf.h>
 #include "airwatch_link.h"
 
@@ -26,6 +27,8 @@
 #ifndef AIRWATCH_BUILD
   #define AIRWATCH_BUILD "dev"
 #endif
+static_assert(CHIP_ESP32S3 == 9 && CHIP_ESP32C3 == 5 && CHIP_ESP32C6 == 13 && CHIP_ESP32C5 == 23,
+              "linkChipName() in airwatch_link.h uses these numbers");
 static_assert(sizeof(AIRWATCH_BUILD) <= 24, "build name must fit LinkHello.build and the guard's comparison");
 
 static void helperListenStart();               // the sketch's radio on
@@ -81,6 +84,9 @@ static void helperHello() {
   h.uptimeMs = millis();
   h.resetReason = static_cast<uint8_t>(esp_reset_reason());
   h.rolledBack = hRolledBack;
+  esp_chip_info_t ci;
+  esp_chip_info(&ci);
+  h.chip = static_cast<uint8_t>(ci.model);
   helperSendNow(LINK_HELLO, &h, sizeof(h));
 }
 

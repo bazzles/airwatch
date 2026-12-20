@@ -181,6 +181,27 @@ with tempfile.TemporaryDirectory() as d:
     fw = json.loads(get("/api/firmware")[1])
     assert fw["bt"]["build"] == "bbb2222.0a0a" and fw["board_bt"]["have"] == "bbb2222.0a0a"
     assert fw["board"]["have"] == "abc1234.beef" and fw["c5"] is None
+    # the Bluetooth board can be an S3 (the default when not said), C3 or C6: a build is
+    # only handed to the chip it was made for, and the chip asked about is kept for the builder
+    assert fw["board_bt"]["chip"] == "s3"
+    assert get("/firmware?board=bt&chip=s3&have=old1.0a0a")[0] == 200
+    assert get("/firmware?board=bt&chip=c6&have=old1.0a0a")[0] == 404      # the build is for the S3
+    assert json.loads(get("/api/firmware")[1])["board_bt"]["chip"] == "c6"
+    assert get("/firmware?board=bt&chip=c5&have=old1.0a0a")[0] == 404      # not a Bluetooth board chip
+    with open(os.path.join(d, "firmware", "bt.json"), "w") as f:
+        json.dump({"build": "ccc3333.0a0a", "md5": hashlib.md5(bt).hexdigest(), "size": len(bt), "chip": "c6"}, f)
+    assert get("/firmware?board=bt&chip=c6&have=old1.0a0a")[0] == 200
+    assert get("/firmware?board=bt&have=old1.0a0a")[0] == 404              # an old main board: S3
+    import builder.builder as _bld
+    _bld.OUT = os.path.join(d, "firmware")
+    with open(os.path.join(d, "firmware", "board_bt.json"), "w") as f:
+        json.dump({"have": "x", "chip": "c3"}, f)
+    t = _bld.resolve(_bld.TARGETS[1])
+    assert (t["chip"], t["fqbn"], t["slot"]) == ("c3", "esp32:esp32:XIAO_ESP32C3", 0x140000)
+    assert _bld.resolve(_bld.TARGETS[0])["fqbn"].startswith("esp32:esp32:XIAO_ESP32S3")
+    os.environ["AIRWATCH_BT_CHIP"] = "c6"
+    assert _bld.bt_chip() == "c6"
+    del os.environ["AIRWATCH_BT_CHIP"]
 
     # quiet list: add, re-add (replaces), remove; refused without the page's header
     def post(body, header=True):

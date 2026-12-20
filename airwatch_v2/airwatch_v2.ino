@@ -4,29 +4,22 @@
  * Listens only. Never transmits, associates, or sends BLE scan requests.
  *
  * BOARDS
- *   Seeed XIAO ESP32-C3 or XIAO ESP32-S3 (same wiring on both: buzzer D2,
- *   NeoPixel D3, OLED SDA D4 / SCL D5). Neither board has an antenna switch:
- *   the U.FL connector is the only antenna, so nothing needs enabling here.
+ *   Seeed XIAO ESP32-S3 with PSRAM (buzzer D2, NeoPixel D3, OLED SDA D4 /
+ *   SCL D5, button D1, GPS D7). It has no antenna switch: the U.FL connector
+ *   is the only antenna, so nothing needs enabling here. The three-board
+ *   build adds a Bluetooth board (XIAO S3, C3 or C6) and a 5 GHz board
+ *   (XIAO C5): airwatch_bt/, airwatch_c5/, docs/perfboard.md.
  *
  * LIBRARIES (Arduino Library Manager)
  *   Adafruit NeoPixel, Adafruit GFX Library, Adafruit SSD1306,
  *   NimBLE-Arduino 2.x (by h2zero)
  *
  * ARDUINO IDE SETTINGS
- *   Board:  XIAO_ESP32C3  or  XIAO_ESP32S3   (the chip is detected at build
- *   time and the right GPIO numbers are picked automatically)
+ *   Board:  XIAO_ESP32S3, PSRAM: OPI PSRAM (arduino-cli: XIAO_ESP32S3:PSRAM=opi)
  *   Built against esp32 core 3.3.13 + NimBLE-Arduino 2.6.0 (2.5.x also works).
  *   Storage layout: partitions.csv next to this file (3.9 MB for marks,
- *     two 2 MB firmware slots) is used automatically. The notes below are for
- *     building without it.
- *   Partition scheme:
- *     C3: "No OTA (2MB APP/2MB SPIFFS)"  (arduino-cli: add
- *         :PartitionScheme=no_ota to the board name). The build does not
- *         comfortably fit the C3's default 1.2 MB app slot, and this layout
- *         gives the mark log about 2 MB.
- *     S3: leave the default (3MB APP/1.5MB SPIFFS). It has no "No OTA"
- *         option and does not need one.
- *   Keep the same scheme on every flash: changing it wipes the mark log.
+ *     two 2 MB firmware slots) is used automatically. Keep it on every
+ *     flash: a different layout wipes the mark log.
  *
  * WHAT YOU HEAR  (works with an active buzzer; BUZZER_IS_PASSIVE adds pitch)
  *   short-short        once at power-on: buzzer works, monitor is running
@@ -350,11 +343,12 @@
 // ============================================================
 // HARDWARE PIN DEFINITIONS
 // ============================================================
-// The XIAO variants declare D2..D5 as constants, not macros, so they cannot
-// be tested with #ifdef. Select raw GPIO numbers by chip instead.
+#if !CONFIG_IDF_TARGET_ESP32S3
+  #error "The main board is a XIAO ESP32-S3 (board XIAO_ESP32S3, PSRAM=opi)"
+#endif
 #if defined(AIRWATCH_CUSTOM_PINS)
   // define BUZZER_PIN / LED_PIN / I2C_SDA / I2C_SCL yourself before this point
-#elif CONFIG_IDF_TARGET_ESP32S3      // XIAO ESP32-S3: D2=3 D3=4 D4=5 D5=6
+#else                                // XIAO ESP32-S3: D2=3 D3=4 D4=5 D5=6
   #define BUZZER_PIN  3
   #define LED_PIN     4
   #define I2C_SDA     5
@@ -363,20 +357,9 @@
   #define BOOT_BUTTON_PIN 0          // on-board BOOT button
   #define GPS_RX_PIN  44             // D7 <- GPS TX
   #define GPS_TX_PIN  43             // D6 (not needed; leave GPS RX unconnected)
-#elif CONFIG_IDF_TARGET_ESP32C3      // XIAO ESP32-C3: D2=4 D3=5 D4=6 D5=7
-  #define BUZZER_PIN  4
-  #define LED_PIN     5
-  #define I2C_SDA     6
-  #define I2C_SCL     7
-  #define MARK_BUTTON_PIN 3          // D1, button to GND
-  #define BOOT_BUTTON_PIN 9          // on-board BOOT button
-  #define GPS_RX_PIN  20             // D7 <- GPS TX
-  #define GPS_TX_PIN  21             // D6
-#else
-  #error "Unsupported chip: define AIRWATCH_CUSTOM_PINS and the four pin macros"
 #endif
 
-// Three-board build: the Bluetooth board (XIAO ESP32-S3) and the 5 GHz board
+// Three-board build: the Bluetooth board (XIAO ESP32-S3, -C3 or -C6) and the 5 GHz board
 // (XIAO ESP32-C5) send what they hear over two wires each (docs/perfboard.md).
 // Harmless without them: nothing arrives, and this board keeps its own
 // Bluetooth scan. The chip has three serial ports: one is the GPS, one the
@@ -385,7 +368,7 @@
 // wired. The 5 GHz link's output drives D0 as well, so one port talks to both
 // helpers (every frame names the board it is for).
 #ifndef ENABLE_LINK
-  #define ENABLE_LINK CONFIG_IDF_TARGET_ESP32S3
+  #define ENABLE_LINK 1
 #endif
 #if ENABLE_LINK
   #define LINK_TX_PIN     7          // D8 -> 5 GHz board D7
@@ -517,7 +500,7 @@ constexpr size_t   OBS_THROTTLE_SLOTS         = 256;     // in internal memory (
 // theirs reaches loop() (which walks the whole recent table for each one).
 constexpr size_t   OBS_THROTTLE_SLOTS_PSRAM   = 2048;
 constexpr size_t   OBS_TEXT_LEN               = 32;      // SSID / BLE name characters kept (the full length)
-#if AIRWATCH_BLE5 && CONFIG_IDF_TARGET_ESP32S3
+#if AIRWATCH_BLE5
 constexpr size_t   OBS_DETAIL_LEN             = 128;     // BLE 5 extended adverts are longer. Wi-Fi: WPS
 #else
 constexpr size_t   OBS_DETAIL_LEN             = 64;      // BLE: raw advert (31). Wi-Fi: WPS maker/model/name
@@ -3792,11 +3775,14 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
   // Helper boards: their build while connected, "off" when not (or never) heard.
   {
     char bt[24], c5[24];
+    uint8_t btChip;
     portENTER_CRITICAL(&linkMux);
     strlcpy(bt, linkBt.up ? linkBt.hello.build : "", sizeof(bt));
     strlcpy(c5, linkC5.up ? linkC5.hello.build : "", sizeof(c5));
+    btChip = linkBt.hello.chip;
     portEXIT_CRITICAL(&linkMux);
     f.printf(" bt_board=%s c5_board=%s", bt[0] ? bt : "off", c5[0] ? c5 : "off");
+    if (bt[0] && linkChipName(btChip)[0]) f.printf(" bt_chip=%s", linkChipName(btChip));
   }
 #endif
   // Bluetooth running at all (a failed start is otherwise silent), and BLE 5
@@ -5072,9 +5058,11 @@ static void linkHandle(LinkPeer& peer, const LinkParser& p) {
   const size_t   n = p.len();
   switch (p.type()) {
     case LINK_HELLO:
-      if (n >= sizeof(LinkHello)) {
+      // a version-1 helper's HELLO ends before .chip: taken, with the chip unknown
+      if (n >= offsetof(LinkHello, chip)) {
         portENTER_CRITICAL(&linkMux);
-        memcpy(&peer.hello, d, sizeof(LinkHello));
+        peer.hello.chip = 0;
+        memcpy(&peer.hello, d, std::min(n, sizeof(LinkHello)));
         peer.hello.build[sizeof(peer.hello.build) - 1] = '\0';
         peer.helloNew = true;
         peer.helloSeq = peer.helloSeq + 1;
@@ -5242,7 +5230,8 @@ static void linkTick(uint32_t now) {
       char* last = seen[peer->role == LINK_ROLE_BT ? 0 : 1];
       if (strcmp(last, h.build) != 0 || h.uptimeMs < 15000UL) {
         strlcpy(last, h.build, 24);
-        Console.printf("[LINK] %s board running build %s (link version %u%s)%s\n", peer->name, h.build,
+        Console.printf("[LINK] %s board (%s) running build %s (link version %u%s)%s\n", peer->name,
+                       linkChipName(h.chip)[0] ? linkChipName(h.chip) : "chip not given", h.build,
                        static_cast<unsigned>(h.proto), h.proto == LINK_PROTO ? "" : ", this board expects another: update it",
                        h.rolledBack ? " - it undid an update that crashed" : "");
       }
@@ -7458,6 +7447,7 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
   portENTER_CRITICAL(&linkMux);
   strlcpy(have, peer.hello.build, sizeof(have));
   const uint8_t proto = peer.hello.proto;
+  const uint8_t chip = peer.hello.chip;
   portEXIT_CRITICAL(&linkMux);
   if (!have[0]) return;                         // no hello yet
   (void)proto;                                  // an older link version is exactly what an update fixes
@@ -7465,6 +7455,7 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
   url += board;
   url += "&have=";
   url += have;
+  if (linkChipName(chip)[0]) { url += "&chip="; url += linkChipName(chip); }   // which Bluetooth board build
   if (peer.bad[0]) { url += "&bad="; url += peer.bad; }
   HTTPClient http;
   http.setTimeout(20000);
@@ -7934,7 +7925,6 @@ static void resetReportBegin() {
     esp_core_dump_summary_t* sum = static_cast<esp_core_dump_summary_t*>(malloc(sizeof(esp_core_dump_summary_t)));
     if (sum && esp_core_dump_get_summary(sum) == ESP_OK) {
       n = std::min(n, sizeof(lastResetText) - 1);    // snprintf returns the untruncated length
-#if defined(__XTENSA__)                     // ESP32-S3: cause code and a backtrace
       n += snprintf(lastResetText + n, sizeof(lastResetText) - n, " | task=%s pc=0x%08lx cause=%lu bt=",
                     sum->exc_task, static_cast<unsigned long>(sum->exc_pc),
                     static_cast<unsigned long>(sum->ex_info.exc_cause));
@@ -7943,11 +7933,6 @@ static void resetReportBegin() {
         n += snprintf(lastResetText + n, sizeof(lastResetText) - n, "%s%08lx", i ? "," : "",
                       static_cast<unsigned long>(sum->exc_bt_info.bt[i]));
       }
-#else                                       // RISC-V (C3): cause and return address, no backtrace
-      n += snprintf(lastResetText + n, sizeof(lastResetText) - n, " | task=%s pc=0x%08lx cause=%lu ra=0x%08lx",
-                    sum->exc_task, static_cast<unsigned long>(sum->exc_pc),
-                    static_cast<unsigned long>(sum->ex_info.mcause), static_cast<unsigned long>(sum->ex_info.ra));
-#endif
       esp_core_dump_image_erase();          // report each crash once
     }
     free(sum);

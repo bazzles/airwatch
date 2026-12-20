@@ -1,6 +1,6 @@
 /*
- * AirWatch Bluetooth board (Seeed XIAO ESP32-S3)
- * ==============================================
+ * AirWatch Bluetooth board (Seeed XIAO ESP32-S3, ESP32-C3 or ESP32-C6)
+ * ===================================================================
  * The three-board AirWatch (docs/perfboard.md): this board listens to
  * Bluetooth LE full time and passes every advert it hears to the main board,
  * which matches it against the signatures, alerts and logs it, exactly as if
@@ -9,8 +9,17 @@
  *
  * It never transmits over the air: the scan is passive (no scan requests).
  *
- * First install by USB (once; after that the main board updates it at home):
- *   arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3 \
+ * Any of the three XIAOs works, in the same spot with the same wires: the job
+ * (one radio, two wires) needs little, and all three have a BLE 5 radio. The
+ * board tells the main board its chip, and the builder makes the matching
+ * build, so updates keep working if you swap one for another (flash the new
+ * one by USB first). On the C6 the external antenna socket is switched on
+ * (the case's pigtail goes there); define BT_ONBOARD_ANTENNA to use its
+ * built-in one instead.
+ *
+ * First install by USB (once; after that the main board updates it at home),
+ * with FQBN esp32:esp32:XIAO_ESP32S3, XIAO_ESP32C3 or XIAO_ESP32C6:
+ *   arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C6 \
  *     --build-property "compiler.c.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
  *     --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
  *     --upload -p PORT airwatch_bt
@@ -26,8 +35,11 @@
 
 #define HELPER_ROLE  LINK_ROLE_BT
 #define HELPER_NAME  "BT"
-#define LINK_RX_PIN  44          // D7 <- main board D0
-#define LINK_TX_PIN  43          // D6 -> main board D10
+#define LINK_RX_PIN  D7          // <- main board D0  (S3 GPIO44, C3 GPIO20, C6 GPIO17)
+#define LINK_TX_PIN  D6          // -> main board D10 (S3 GPIO43, C3 GPIO21, C6 GPIO16)
+#if !(CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C6)
+  #error "The Bluetooth board is a XIAO ESP32-S3, ESP32-C3 or ESP32-C6"
+#endif
 #include "airwatch_helper.h"
 
 // BLE 5 (extended adverts, long range) when the build passes NimBLE's switch,
@@ -176,9 +188,18 @@ void setup() {
 #if ARDUINO_USB_CDC_ON_BOOT
   Serial.setTxTimeoutMs(0);             // no computer attached: never wait on USB
 #endif
+#ifdef LED_BUILTIN                     // S3 / C6 (the C3 has none)
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, HIGH);      // user LED off (it is active low)
-  Serial.printf("\n[BT] AirWatch Bluetooth board, build %s (listens only, never transmits)\n", AIRWATCH_BUILD);
+#endif
+#if CONFIG_IDF_TARGET_ESP32C6 && !defined(BT_ONBOARD_ANTENNA)
+  // The XIAO C6 has an antenna switch: its start-up code turns the switch on
+  // (WIFI_ENABLE low) and picks the built-in antenna; HIGH picks the socket.
+  pinMode(WIFI_ANT_CONFIG, OUTPUT);
+  digitalWrite(WIFI_ANT_CONFIG, HIGH);
+#endif
+  Serial.printf("\n[BT] AirWatch Bluetooth board (%s), build %s (listens only, never transmits)\n",
+                ESP.getChipModel(), AIRWATCH_BUILD);
   helperBegin();
 
   if (!NimBLEDevice::init("")) {

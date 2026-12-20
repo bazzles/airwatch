@@ -82,13 +82,6 @@ jobs:
         if: matrix.config == 'no-secrets'
         run: arduino-cli compile --fqbn "$FQBN" --warnings default airwatch_v2
 
-      - name: Compile check for the XIAO ESP32-C3 (code only - the firmware no longer fits its 4 MB flash)
-        if: matrix.config == 'no-secrets'
-        run: |
-          mkdir -p /tmp/c3 && cp -r airwatch_v2 /tmp/c3/ && rm /tmp/c3/airwatch_v2/partitions.csv
-          arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C3 --warnings default \
-            --build-property upload.maximum_size=3145728 /tmp/c3/airwatch_v2
-
       - name: Link test (CRC and frame reader, with AddressSanitizer)
         if: matrix.config == 'no-secrets'
         run: |
@@ -106,8 +99,11 @@ jobs:
           cmp airwatch_v2/airwatch_link.h airwatch_bt/airwatch_link.h
           cmp airwatch_v2/airwatch_link.h airwatch_c5/airwatch_link.h
           cmp airwatch_bt/airwatch_helper.h airwatch_c5/airwatch_helper.h
-          arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3 --warnings default \
-            --build-property "compiler.c.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
-            --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
-            airwatch_bt
+          # the Bluetooth board: any of three XIAOs (the builder picks the one the main board reports)
+          for chip in S3 C3 C6; do
+            arduino-cli compile --fqbn "esp32:esp32:XIAO_ESP32$chip" --warnings default \
+              --build-property "compiler.c.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
+              --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
+              airwatch_bt
+          done
           arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C5 --warnings default airwatch_c5
