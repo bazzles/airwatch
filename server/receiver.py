@@ -324,7 +324,7 @@ class Handler(BaseHTTPRequestHandler):
         with open(os.path.join(FIRMWARE, f"{target}.bin"), "rb") as f:
             data = f.read()
         if len(data) != info["size"] or hashlib.md5(data).hexdigest() != info["md5"]:
-            log("firmware: current.bin does not match current.json - not served")
+            log(f"firmware: {target}.bin does not match {target}.json - not served")
             return self.reply(503, "build being replaced")
         log(f"update: sending {info['build']} for the {what} to {self.client_address[0]} (it has {have or '?'})")
         self.send_response(200)

@@ -6,9 +6,9 @@ One 7 x 9 cm perfboard carries all three boards, used whole (30 x 24 holes, no t
 Each XIAO plugs into female headers, and so does the GPS module (G1), so any of them can be
 pulled out. The screen, LED, buzzer and button wires go into screw terminals near the
 front edge, close to where those parts sit in the case.
-The main board keeps exactly the pins it uses now, so this board runs today's firmware as
-soon as it's built; the two new boards just sit idle until their firmware and the link
-between the boards are written.
+The main board keeps exactly the pins it uses now. The two new boards run their own
+firmware (`airwatch_bt/`, `airwatch_c5/`: main README, Three-board firmware) and send
+what they hear to the main board over the link wires.
 
 | Board | Job |
 |---|---|
@@ -36,10 +36,11 @@ it over to solder.
   strips are plenty.
 - Header pins on all three XIAOs (the "pre-soldered" versions come with them) and on the
   GPS module (yours already has its 5 pins, pointing up from the side with the parts).
-- Screw terminals from the kit (5.08 mm pitch: their pins go in every second hole; 2-way
-  10 x 7 x 10 mm, 3-way 15 x 7 x 10 mm). The LED's and the button's sit side by side on
-  row 23 (0.2 mm apart, the way the blocks are made to butt together), the buzzer's on
-  the same row on the right:
+- Screw terminals from the kit (5.08 mm pitch: their pins go in every second hole;
+  5.08 mm wide per way, 7 deep, 10 tall). The LED's and the button's sit side by side on
+  row 23 and touch: **slide them together by their dovetails before soldering** (as for
+  J2's two blocks), or trim the facing dovetail so they sit flat. The buzzer's is on the
+  same row on the right; the screen's on row 14, which leaves its wires room to bend:
   - J3, LED: one 3-way (DIN, 5V, GND);
   - J5, button: one 2-way (SW, GND);
   - J4, buzzer: one 2-way (+, -);
@@ -160,6 +161,10 @@ empty space at the front corners as the board goes in. In order:
    GPS antenna into its pocket at the back of the roof.
 3. With the board just behind the case: screw in the screen, LED, buzzer and button
    wires, plug the GPS lead into the module and the three pigtails into the XIAOs.
+   Dress the screen's four wires sideways or up right behind their jumper sockets
+   (or solder them straight to the screen's pins, with heat-shrink, instead of using
+   sockets), and the LED's wires down and toward the front-left corner: both pass
+   close to other parts as the board goes in.
 4. Slide the board in, folding the spare wire forward; then the lid.
 
 Each board's antenna connector gets a short pigtail to an SMA socket in the case. The
@@ -177,8 +182,8 @@ The cut length includes 3 mm stripped at each end and a little slack.
 | 2 | Bluetooth GND | 9,2 | GND rail | 8,10 | 35 mm |  |
 | 3 | Main 5V | 18,1 | 5V rail | 20,9 | 40 mm |  |
 | 4 | Main GND | 18,2 | GND rail | 22,10 | 45 mm | passes over the unused 5 GHz D1 pin |
-| 5 | 5 GHz 5V | 27,1 | 5V rail | 26,9 | 35 mm |  |
-| 6 | 5 GHz GND | 27,2 | GND rail | 28,10 | 35 mm |  |
+| 5 | 5 GHz 5V | 27,1 | 5V rail | 28,9 | 35 mm |  |
+| 6 | 5 GHz GND | 27,2 | GND rail | 26,10 | 35 mm |  |
 | | **Board links** | | | | | |
 | 7 | Main D8 | 18,6 | 5 GHz D7 | 27,7 | 40 mm | main talks to the 5 GHz board; passes over the unused 5 GHz D5 pin |
 | 8 | 5 GHz D6 | 21,7 | Main D9 | 18,5 | 25 mm | the 5 GHz board talks to main |
@@ -188,17 +193,17 @@ The cut length includes 3 mm stripped at each end and a little slack.
 | 11 | Main D1 | 12,2 | J5 SW | 7,23 | 80 mm | button |
 | 12 | Main D2 | 12,3 | J4 + | 22,23 | 90 mm | buzzer |
 | 13 | Main D3 | 12,4 | J3 DIN | 1,23 | 90 mm | LED data; passes over the unused Bluetooth D10 pin; passes over the unused Bluetooth D3 pin |
-| 14 | Main D4 | 12,5 | J2 SDA | 17,16 | 55 mm | screen |
-| 15 | Main D5 | 12,6 | J2 SCL | 15,16 | 50 mm | screen |
+| 14 | Main D4 | 12,5 | J2 SDA | 17,14 | 50 mm | screen |
+| 15 | Main D5 | 12,6 | J2 SCL | 15,14 | 40 mm | screen |
 | 16 | Main D7 | 18,7 | G1 TX | 21,16 | 45 mm | GPS data into the main board |
-| 17 | Main 3V3 | 18,3 | J2 3V3 | 13,16 | 65 mm | screen power |
-| 18 | J2 3V3 | 13,16 | G1 VCC | 19,16 | 35 mm | GPS power (second wire on J2 3V3) |
+| 17 | Main 3V3 | 18,3 | J2 3V3 | 13,14 | 60 mm | screen power |
+| 18 | J2 3V3 | 13,14 | G1 VCC | 19,16 | 35 mm | GPS power (second wire on J2 3V3) |
 | 19 | J3 5V | 3,23 | 5V rail | 3,9 | 50 mm | LED power (crosses the GND rail) |
 | | **Ground hops** | | | | | |
 | 20 | J5 GND | 9,23 | GND rail | 9,10 | 50 mm |  |
 | 21 | J4 - | 24,23 | GND rail | 24,10 | 50 mm |  |
 | 22 | J3 GND | 5,23 | GND rail | 4,10 | 50 mm |  |
-| 23 | J2 GND | 11,16 | GND rail | 11,10 | 30 mm |  |
+| 23 | J2 GND | 11,14 | GND rail | 11,10 | 25 mm |  |
 | 24 | G1 GND | 20,16 | GND rail | 20,10 | 30 mm |  |
 <!-- /wires -->
 
@@ -210,6 +215,11 @@ connector pin.
 - Power the whole thing through the **main board's** USB-C only. Before you plug a
   computer into **any** of the three boards, unplug the car cable, so two 5 V supplies
   never meet.
+- A computer plugged into any one board powers all three, plus the GPS, screen, LED
+  and C1, from one computer port: more than some ports give (500 mA), so flashing can
+  fail or the board can brown out. Do the first flash of each new board **loose, before
+  it goes in its headers**. After that the main board updates them over the wires; if
+  you ever need USB again, pull the other two boards out of their headers first.
 - Never join the three boards' 3V3 pins; each makes its own 3.3 V from the 5 V rail.
 - The links (wires 7 to 10) cross over: one board's D6 sends to the other board's
   receiving pin. That is intended.

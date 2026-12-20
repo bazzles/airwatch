@@ -1412,6 +1412,7 @@ struct LinkPeer {
   volatile uint32_t lastAt  = 0;     // millis() of its last good frame (0 = never)
   volatile uint32_t frames  = 0;
   volatile bool     helloNew = false;
+  volatile uint32_t helloSeq = 0;    // HELLOs received: a fresh one can be told from the last one
   LinkHello   hello{};
   LinkStatus  status{};
   bool        up = false;            // loop()'s view: a frame within LINK_DOWN_MS
@@ -5042,6 +5043,7 @@ static void linkHandle(LinkPeer& peer, const LinkParser& p) {
         memcpy(&peer.hello, d, sizeof(LinkHello));
         peer.hello.build[sizeof(peer.hello.build) - 1] = '\0';
         peer.helloNew = true;
+        ++peer.helloSeq;
         portEXIT_CRITICAL(&linkMux);
       }
       break;
@@ -7333,6 +7335,8 @@ static int linkPushImage(LinkPeer& peer, const uint8_t* img, size_t len, const c
     return 1;
   }
   seq = linkReplySeq;
+  uint32_t helloSeen = peer.helloSeq;           // from here on, only a HELLO sent after the restart counts
+  const uint32_t tEnd = millis();
   linkSend(peer.role, LINK_UPD_END, nullptr, 0);
   if (!linkWaitReply(peer.role, seq, 20000, r) || r.code != LINK_UPD_DONE) {
     Console.printf("[LINK] %s board did not accept the update (%s)\n", peer.name,
@@ -7341,19 +7345,25 @@ static int linkPushImage(LinkPeer& peer, const uint8_t* img, size_t len, const c
   }
   Console.printf("[LINK] %s board: %u bytes sent in %.1f s, it is restarting into %s\n", peer.name,
                  static_cast<unsigned>(len), (millis() - t0) / 1000.0f, build);
-  // Proof: it comes back saying the new build, and did not undo it.
-  const uint32_t w0 = millis();
-  while (millis() - w0 < 45000) {
+  // Proof: it comes back saying the new build, and did not undo it. Only a
+  // HELLO from after the restart counts: a new one (helloSeq), with an uptime
+  // shorter than the time since the END (an older HELLO still on the wire, or
+  // one the old firmware sent just before restarting, is skipped).
+  while (millis() - tEnd < 45000) {
     feedLoopWatchdog();
     delay(20);
+    if (peer.helloSeq == helloSeen) continue;
+    helloSeen = peer.helloSeq;
     LinkHello h;
     portENTER_CRITICAL(&linkMux);
     h = peer.hello;
     portEXIT_CRITICAL(&linkMux);
-    if (static_cast<int32_t>(peer.lastAt - w0) > 0 && h.uptimeMs < 60000UL && millis() - w0 > 1500) {
-      if (strcmp(h.build, build) == 0 && !h.rolledBack) return 0;
-      if (h.rolledBack || (strcmp(h.build, build) != 0 && h.uptimeMs > 10000UL)) break;
+    if (h.uptimeMs > millis() - tEnd + 500) continue;          // not from after the restart
+    if (strcmp(h.build, build) == 0) {
+      if (!h.rolledBack) return 0;
+      break;
     }
+    if (h.rolledBack || h.uptimeMs > 10000UL) break;           // undone, or still the old build 10 s on
   }
   return 2;
 }

@@ -48,7 +48,7 @@ pitch        = 2.54;
 pcb_margin_x = (pcb_w - (pcb_cols - 1) * pitch) / 2;  // board edge to first hole centre (8.17)
 pcb_margin_y = (pcb_l - (pcb_rows - 1) * pitch) / 2;  // (5.79)
 // screw terminal block size (per way: 5 mm wide), from the kit's spec
-term_w       = 5.0;
+term_w       = 5.08;         // the blocks' pitch: side by side they touch (slide them together)
 term_d       = 7.0;
 term_h       = 10.0;
 under_clr    = 8.0;   // board sits on ledges this high: the bottom lid-screw bosses (7.5) fit
@@ -64,15 +64,16 @@ hdr_h      = 8.5;
 pin_spacer = 2.5;
 xiao_pcb_t = 1.0;
 xiao_cols  = [6, 15, 24];   // centre columns: Bluetooth S3, main S3, 5 GHz C5 (perfboard layout)
-usb_open_w = 13.5;          // fits most USB-C plug over-mouldings
-usb_open_h = 9.0;
+usb_open_w = 15.0;          // the ports sit ~5.7 mm in from the lid's face, so a plug's
+usb_open_h = 10.0;          // moulding has to go in: room for most straight cables
+usb_chamfer = 1.5;          // 45-degree lead-in on the outside
 usb_labels = ["BT", "POWER", "5G"];   // debossed over the openings, outside of the lid
 label_size = 3.6;
 label_deep = 0.6;
 
 // GPS module (ATGM336H, 13 x 16 mm board, 5 pins along one 13 mm edge) on G1: a 5-pin
-// female header at row 22, columns 19-23; the module goes in upside down, its board
-// reaching back over rows 16-21 (docs/perfboard.md)
+// female header at row 16, columns 19-23; the module goes in upside down, its board
+// reaching back over rows 10-15 (docs/perfboard.md)
 gps_row      = 16;
 gps_col_mid  = 21;
 gps_brd_w    = 13.0;
@@ -173,8 +174,8 @@ board_top = board_z0 + pcb_t;
 function col_x(c) = board_x0 + pcb_margin_x + (c - 1) * pitch;
 function row_y(r) = board_y1 - pcb_margin_y - (r - 1) * pitch;   // row 1 = back
 
-xiao_z = board_top + hdr_h + pin_spacer;                          // XIAO board underside (16.6)
-usb_z  = xiao_z + xiao_pcb_t + 1.6;                               // USB-C centre height (19.2)
+xiao_z = board_top + hdr_h + pin_spacer;                          // XIAO board underside (20.6)
+usb_z  = xiao_z + xiao_pcb_t + 1.6;                               // USB-C centre height (23.2)
 
 o96_z0  = under_clr + pcb_t + o96_gap;                          // screen's lower (header) edge
 o96_cx  = W / 2;
@@ -207,7 +208,7 @@ assert(boss <= pcb_clr + pcb_margin_x - 0.5 - 0.4, "bottom bosses must clear the
 
 // Screw terminals (5.08 mm "301" blocks, 5 mm wide per way, 7 deep, 10 tall):
 // [first column, row, ways]. Pins every second hole; the 4-way is two 2-ways side by side.
-terms   = [[1, 23, 3], [7, 23, 2], [11, 16, 4], [22, 23, 2]];
+terms   = [[1, 23, 3], [7, 23, 2], [11, 14, 4], [22, 23, 2]];
 cap_col = 5;
 module term_box(t) {
   cx = (col_x(t[0]) + col_x(t[0] + 2 * (t[2] - 1))) / 2;
@@ -420,20 +421,23 @@ module lid() {
 
     // Labels over the openings, readable from behind (debossed into the outside face)
     for (i = [0 : len(xiao_cols) - 1])
-      translate([col_x(xiao_cols[i]), D + lid_t - label_deep, usb_z + usb_open_h / 2 + 1.6 + label_size / 2])
+      translate([col_x(xiao_cols[i]), D + lid_t - label_deep, usb_z + usb_open_h / 2 + usb_chamfer + 1.0 + label_size / 2])
         rotate([90, 0, 180]) linear_extrude(label_deep + 1)
           text(usb_labels[i], size = label_size, halign = "center", valign = "center",
                font = "Liberation Sans:style=Bold");
 
-    // Three USB-C openings (rounded, 0.8 mm outside chamfer for the plug's moulding)
+    // Three USB-C openings (rounded, a 45-degree lead-in outside for the plug's moulding)
     for (c = xiao_cols)
       translate([col_x(c), D - lip_h - 1, usb_z])
         rotate([-90, 0, 0]) {
           linear_extrude(lid_t + lip_h + 2)
             offset(r = 1.5) square([usb_open_w - 3, usb_open_h - 3], center = true);
-          translate([0, 0, lid_t + lip_h + 1 - 0.8])
-            linear_extrude(0.8 + 1, scale = [(usb_open_w + 1.6) / usb_open_w, (usb_open_h + 1.6) / usb_open_h])
-              offset(r = 1.5) square([usb_open_w - 3, usb_open_h - 3], center = true);
+          translate([0, 0, lid_t + lip_h + 1 - usb_chamfer])     // 45 degrees out to the outer face
+            hull() {
+              linear_extrude(0.01) offset(r = 1.5) square([usb_open_w - 3, usb_open_h - 3], center = true);
+              translate([0, 0, usb_chamfer])
+                linear_extrude(1) offset(r = 1.5 + usb_chamfer) square([usb_open_w - 3, usb_open_h - 3], center = true);
+            }
         }
   }
 }

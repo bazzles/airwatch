@@ -44,9 +44,11 @@ static inline void hBump(volatile uint32_t& c) { c = c + 1; }
 static RingbufHandle_t hRing = nullptr;
 constexpr size_t HELPER_RING_BYTES = 48 * 1024;
 
-// From any task. Never waits: a full ring = the frame is lost (counted).
+// From the board's one radio task (the NimBLE host task / the Wi-Fi task),
+// never from two: the frame buffer is static (1.2 KB is too much for a radio
+// task's stack). Never waits: a full ring = the frame is lost (counted).
 static bool helperQueue(uint8_t type, const void* a, size_t aLen, const void* b = nullptr, size_t bLen = 0) {
-  uint8_t frame[LINK_MAX_PAYLOAD + LINK_OVERHEAD];
+  static uint8_t frame[LINK_MAX_PAYLOAD + LINK_OVERHEAD];
   const size_t n = linkEncode(frame, type, HELPER_ROLE, a, aLen, b, bLen);
   if (!n || !hRing) return false;
   if (xRingbufferSend(hRing, frame, n, 0) != pdTRUE) { hBump(hDropped); return false; }
