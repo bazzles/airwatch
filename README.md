@@ -426,8 +426,11 @@ How it works underneath:
   source of truth: delete the database and it is rebuilt from them on the next
   start.
 - The raw files are listed at `/files`.
-- To protect the page with a password, set `AIRWATCH_UI_PASSWORD` in the compose
-  file (any user name works).
+- The page needs a password: set `AIRWATCH_UI_PASSWORD` in the compose file
+  (any user name works). Without one, the page and its data are not served (a
+  page says how to set it), since they show where you drive and park; the
+  boards' uploads and updates use the token and work either way. On a network
+  you trust completely, `AIRWATCH_UI_OPEN: "1"` leaves it open instead.
 - The board's own Marks tab links here, since after each upload it only holds
   what's new.
 
@@ -496,7 +499,7 @@ the command is usually `python`):
     "airwatch": {
       "command": "python3",
       "args": ["/path/to/airwatch/mcp/airwatch_mcp.py"],
-      "env": { "AIRWATCH_URL": "http://192.168.1.50:8077" }
+      "env": { "AIRWATCH_URL": "http://192.168.1.50:8077", "AIRWATCH_UI_PASSWORD": "the review page password" }
     }
   }
 }
@@ -505,10 +508,11 @@ the command is usually `python`):
 **Claude Code** (on a computer on your network):
 
 ```bash
-claude mcp add airwatch -e AIRWATCH_URL=http://192.168.1.50:8077 -- python3 /path/to/airwatch/mcp/airwatch_mcp.py
+claude mcp add airwatch -e AIRWATCH_URL=http://192.168.1.50:8077 -e AIRWATCH_UI_PASSWORD=yourpassword -- python3 /path/to/airwatch/mcp/airwatch_mcp.py
 ```
 
-Settings: `AIRWATCH_UI_PASSWORD` if the review page has one;
+Settings: `AIRWATCH_UI_PASSWORD`, the review page's password (needed unless the
+page is left open with `AIRWATCH_UI_OPEN`);
 `AIRWATCH_HIDE_NEAR="lat,lon,feet"` replaces every position within that
 distance (default 1,500 ft) with "near-home" before Claude sees it - set it to
 your home if you'd rather not share it; `AIRWATCH_MAX_CHARS` caps each answer

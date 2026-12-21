@@ -136,6 +136,9 @@ import base64, hashlib, json, threading, urllib.error, urllib.request
 with tempfile.TemporaryDirectory() as d:
     os.environ.update(AIRWATCH_DATA=d, AIRWATCH_TOKEN="t0ken")
     import receiver
+    # no password and not left open: the page and its data are refused (the board's endpoints are not)
+    assert receiver.UI_PASSWORD == "" and not receiver.UI_OPEN
+    receiver.UI_OPEN = True                         # the rest of these tests use the open page
     receiver.STORE = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
     srv = receiver.ThreadingHTTPServer(("127.0.0.1", 0), receiver.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -306,6 +309,15 @@ with tempfile.TemporaryDirectory() as d:
         hc.putheader("X-AirWatch", "1"); hc.putheader("Content-Length", length); hc.endheaders()
         assert hc.getresponse().status == want, length
         hc.close()
+    # without a password the page is not served unless AIRWATCH_UI_OPEN; the board's endpoints still are
+    receiver.UI_OPEN = False
+    try:
+        code, body, _h = get("/api/summary")
+        assert code == 503 and b"AIRWATCH_UI_PASSWORD" in body, code
+        assert get("/")[0] == 503
+        assert get("/healthz")[0] == 200 and get("/firmware?have=abc1234.beef")[0] == 204
+    finally:
+        receiver.UI_OPEN = True
     # the review page's password (AIRWATCH_UI_PASSWORD): asked for, and accepted
     receiver.UI_PASSWORD = "pw"
     try:

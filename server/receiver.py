@@ -17,7 +17,11 @@ Standard library only. Settings come from environment variables:
   AIRWATCH_TOKEN        shared secret; must match UPLOAD_TOKEN in secrets.h
   AIRWATCH_DATA         where files go (default /data)
   AIRWATCH_PORT         port to listen on (default 8077)
-  AIRWATCH_UI_PASSWORD  optional: password for the review page (user name: any)
+  AIRWATCH_UI_PASSWORD  password for the review page (user name: any). Without it the page
+                        and its data refuse every request and say how to set one: the logs
+                        hold where you drive and park. The boards' uploads, updates and quiet
+                        list use the token and work either way.
+  AIRWATCH_UI_OPEN      1: leave the review page open without a password (a trusted network)
   AIRWATCH_TZ           time zone for everything shown (default America/New_York)
 """
 import base64
@@ -52,6 +56,14 @@ TOKEN = os.environ.get("AIRWATCH_TOKEN", "")
 DATA = os.environ.get("AIRWATCH_DATA", "/data")
 PORT = int(os.environ.get("AIRWATCH_PORT", "8077"))
 UI_PASSWORD = os.environ.get("AIRWATCH_UI_PASSWORD", "")
+UI_OPEN = os.environ.get("AIRWATCH_UI_OPEN", "").strip().lower() in ("1", "yes", "true", "on")
+NO_PASSWORD_PAGE = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+                    "<title>AirWatch: set a password</title><body style='font:16px system-ui;max-width:40em;margin:2em auto;padding:0 16px'>"
+                    "<h2>The review page needs a password</h2><p>It shows where you drive and park, so it is not served "
+                    "without one. Set <code>AIRWATCH_UI_PASSWORD</code> in the receiver's compose file (Arcane: the "
+                    "receiver's environment) and restart it; then log in with any user name and that password.</p>"
+                    "<p>On a network you trust completely you can leave it open instead: <code>AIRWATCH_UI_OPEN: \"1\"</code>.</p>"
+                    "<p>The board's uploads and updates are not affected.</p>")
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 STORE = None
 UPLOAD_LOCK = threading.Lock()   # one upload at a time: file names and all-*.log appends
@@ -559,7 +571,10 @@ class Handler(BaseHTTPRequestHandler):
     # ---- review page ----
     def authorised(self):
         if not UI_PASSWORD:
-            return True
+            if UI_OPEN:
+                return True
+            self.reply(503, NO_PASSWORD_PAGE, "text/html; charset=utf-8")   # not open by default
+            return False
         h = self.headers.get("Authorization", "")
         if h.startswith("Basic "):
             try:
@@ -710,6 +725,6 @@ if __name__ == "__main__":
     STORE.ingest_all()
     # vendor lists: refresh in the background (monthly), never blocks uploads
     threading.Thread(target=vendors.refresh_forever, daemon=True).start()
-    log(f"listening on port {PORT}, saving to {DATA} (token: {len(TOKEN)} characters"
-        f"{', review page password set' if UI_PASSWORD else ''})")
+    log(f"listening on port {PORT}, saving to {DATA} (token: {len(TOKEN)} characters, review page: "
+        f"{'password set' if UI_PASSWORD else 'OPEN (AIRWATCH_UI_OPEN)' if UI_OPEN else 'OFF until AIRWATCH_UI_PASSWORD is set'})")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

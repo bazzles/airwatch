@@ -8,7 +8,7 @@ Standard library only (Python 3.8+), speaks MCP over stdin / stdout.
 
 Settings (environment variables):
   AIRWATCH_URL          the review page, e.g. http://192.168.1.50:8077 (required)
-  AIRWATCH_UI_PASSWORD  the review page password, if you set one
+  AIRWATCH_UI_PASSWORD  the review page password (needed unless the receiver leaves the page open)
   AIRWATCH_HIDE_NEAR    optional "lat,lon" or "lat,lon,feet" (default 1500 ft): any
                         position within that distance is replaced with "near-home"
                         before Claude sees it
@@ -114,7 +114,14 @@ def get(path, raw=False, **query):
         with urllib.request.urlopen(req, timeout=60) as r:
             body = r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"review server said {e.code}: {e.read().decode('utf-8', 'replace')[:300]}")
+        text = e.read().decode("utf-8", "replace")
+        if e.code == 401:
+            raise RuntimeError("the review page password is wrong or missing: set AIRWATCH_UI_PASSWORD for this "
+                               "MCP server to the receiver's AIRWATCH_UI_PASSWORD")
+        if e.code == 503 and "AIRWATCH_UI_PASSWORD" in text:
+            raise RuntimeError("the receiver has no review page password yet: set AIRWATCH_UI_PASSWORD on the "
+                               "receiver (compose file) and the same here, then restart both")
+        raise RuntimeError(f"review server said {e.code}: {text[:300]}")
     except urllib.error.URLError as e:
         raise RuntimeError(f"can't reach the review server at {URL}: {e.reason}")
     return body if raw else json.loads(body)

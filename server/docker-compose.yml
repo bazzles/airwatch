@@ -21,8 +21,13 @@ services:
       # are safest (openssl rand -hex 24). Compose treats "$" as a variable even
       # inside quotes: write each $ as $$ here (only here, not in secrets.h).
       AIRWATCH_TOKEN: "change-me-to-a-long-random-string"
-      # Optional: password for the review page (any user name works).
-      # AIRWATCH_UI_PASSWORD: "another password"
+      # Password for the review page (any user name works). Required: without it
+      # the page and its data are not served (the logs show where you drive and
+      # park). The boards' uploads and updates use the token above either way.
+      # Write $ as $$ here too.
+      AIRWATCH_UI_PASSWORD: "change-me-too"
+      # Or leave the page open on a network you trust completely:
+      # AIRWATCH_UI_OPEN: "1"
       # If ./data is on NFS or SMB: keep the database on local disk instead
       # (uncomment this and the airwatch-db lines below).
       # AIRWATCH_DB: "/db/airwatch.db"
