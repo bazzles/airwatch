@@ -49,10 +49,15 @@ pcb_rows     = 26;
 pitch        = 2.54;
 pcb_margin_x = (pcb_w - (pcb_cols - 1) * pitch) / 2;  // board edge to column 1's centre (6.95)
 pcb_margin_y = (pcb_l - (pcb_rows - 1) * pitch) / 2;  // board edge to row 1's centre (3.30)
+// The slot the board slides into is made for a slightly bigger, thicker board, so it slides
+// in and out easily (the holes and everything on the board still come from the real one).
+slot_w       = 90.25;
+slot_l       = 70.25;
+slot_t       = 1.6;
 // screw terminal block size (per way: 5 mm wide), from the kit's spec
 term_w       = 5.08;         // the blocks' pitch: side by side they touch (slide them together)
 term_d       = 7.0;
-term_h       = 10.0;
+term_h       = 9.9;          // measured: 11.25 from the perfboard's underside
 under_clr    = 8.0;   // board sits on ledges this high: the bottom lid-screw bosses (7.5) fit
                       // under its back corners, and the wiring has room underneath
 ledge_w      = 2.5;   // side ledges the board slides on (under its hole-free margin)
@@ -61,9 +66,13 @@ lip_gap      = 0.3;   // above the board's top surface
 
 // XIAO on 2.54 mm female headers (8.5 mm), first pins on row 2 (row 1 stays empty). The black
 // plastic strip on the XIAO's own pins rests on top of the female header, so the XIAO's
-// board sits hdr_h + pin_spacer above the perfboard.
+// board sits hdr_h + pin_spacer above the perfboard. Measured with a XIAO in its headers on
+// the board: 16.85 mm from the perfboard's underside to the top of the USB-C port, 15.75 to
+// the top of the shield, so the stack is 11.3 (8.5 + 2.8) and the shield 2.1 tall.
 hdr_h      = 8.5;
-pin_spacer = 2.5;
+pin_spacer = 2.8;
+xiao_shield_h = 2.1;
+usb_h      = 3.2;           // USB-C port height above the XIAO's board
 xiao_pcb_t = 1.0;
 xiao_cols  = [7, 16, 25];   // centre columns: Bluetooth, main S3, 5 GHz C5 (docs/perfboard.md)
 xiao_row0  = 2;             // their first pins (row 1 stays empty)
@@ -92,8 +101,8 @@ gps_pin_edge = 1.33;        // pin centre line to the module's near edge
 // instead of into the GPS antenna trough; the firmware turns the picture round).
 // false: the 0.91" 128x32 module in the v4.3 C-frame.
 oled_096     = true;
-o96_w        = 27.3;
-o96_h        = 27.8;
+o96_w        = 27.62;       // measured: along the pin header
+o96_h        = 27.15;       // measured: the other way (holes 23.5 apart both ways, measured)
 o96_hole     = 23.5;        // hole spacing, both ways, centred on the board
 o96_pilot    = 1.6;         // M2 self-tapping pilot, blind (nothing shows on the front)
 o96_skin     = 0.8;         // solid front wall left in front of each blind hole
@@ -109,11 +118,15 @@ o96_hdr_edge = 1.6;         // header pin centre line from that edge
 o96_gap      = 0.6;         // module's lower edge above the perfboard
 
 // Inner cavity
-W = pcb_w + 2 * pcb_clr;            // 90.6
+W = slot_w + 2 * pcb_clr;           // 90.85
 lip_h = 1.5;                        // lid alignment lip depth (into the case)
-D = pcb_l + 2 * pcb_clr + lip_h;    // 72.1 (the board stops just short of the lid lip)
-// floor to roof: 40 with the 0.96" screen (outer 94.6 x 77.1 x 44 mm), 36 with the 0.91"
-H = oled_096 ? ceil(under_clr + pcb_t + o96_gap + o96_h + 1.5) : under_clr + 28;
+D = slot_l + 2 * pcb_clr + lip_h;   // 72.35 (the board stops just short of the lid lip)
+// floor to roof: 40 (outer 94.85 x 78.35 x 44 mm) with either screen: the RP-SMA bulkheads (up to 20 mm) set it
+sma_below  = 20.0;          // how far a bulkhead (nut + body + pigtail) hangs below the roof (measured, at most)
+// ... and at least tall enough that the RP-SMA bulkheads (sma_below, the most they hang down)
+// stay 0.5 mm over the screw terminals (the middle one is right behind the screen's J2)
+H = max(oled_096 ? ceil(under_clr + pcb_t + o96_gap + o96_h + 1.5) : under_clr + 28,
+        ceil(under_clr + pcb_t + term_h + 0.5 + sma_below));
 
 // ---------------- built-in exposed GPS ceramic antenna pocket (v4.3, moved to the back) ----------------
 // 20 x 6 x 6.1 mm ceramic antenna; coax exits front-left (+X) notch into bottom pass-through
@@ -155,7 +168,6 @@ btn_pitch  = 5.0;
 btn_leg_d  = 1.4;
 btn_seat_d = 0.6;
 sma_hole   = 6.7;           // RP-SMA bulkhead, 1/4"-36 thread
-sma_below  = 12.0;          // how far a bulkhead (nut + body + pigtail) hangs below the roof
 
 // Vents (side walls), two rows of three per side, both above the board: the board fills
 // the case's width and nearly its depth, so the space under it is all but sealed from the
@@ -182,9 +194,9 @@ lip_w        = 1.2;
 $fn = 48;
 
 // ---------------- layout (inner coords: origin = front-bottom-left) ----------------
-board_x0 = pcb_clr;
-board_y0 = pcb_clr;                          // front edge
-board_y1 = pcb_clr + pcb_l;                  // back edge
+board_x0 = pcb_clr + (slot_w - pcb_w) / 2;   // the board, centred in its slot
+board_y0 = pcb_clr + (slot_l - pcb_l) / 2;   // front edge
+board_y1 = board_y0 + pcb_l;                 // back edge
 board_z0 = under_clr;
 board_top = board_z0 + pcb_t;
 function col_x(c) = board_x0 + pcb_margin_x + (c - 1) * pitch;
@@ -299,11 +311,11 @@ module vent_slot(x0, y0, zc, len) {
 }
 
 module board_rails(left) {
-  len = board_y1 + pcb_clr;
+  len = 2 * pcb_clr + slot_l;
   x_ledge = left ? 0 : W - ledge_w;
   x_lip   = left ? 0 : W - lip_over;
   translate([x_ledge, 0, 0]) cube([ledge_w, len, board_z0]);
-  translate([x_lip, 0, board_top + lip_gap]) cube([lip_over, len, 1.3]);
+  translate([x_lip, 0, board_z0 + slot_t + lip_gap]) cube([lip_over, len, 1.3]);   // over the slot
 }
 
 // ---------------- shell ----------------
@@ -496,8 +508,8 @@ module preview_parts() {
     for (dx = [-3, 3])
       color("Black") translate([x + dx * pitch - 1.27, row_y(xiao_row0 + 6) - 1.27, board_top]) cube([2.54, 7 * pitch, hdr_h + pin_spacer]);
     color("SteelBlue") translate([x - 8.9, y_back - 21, xiao_z]) cube([17.8, 21, xiao_pcb_t]);
-    color("Silver")    translate([x - 4.5, y_back - 7.4 + 2.0, xiao_z + xiao_pcb_t]) cube([9, 7.4, 3.2]);
-    color("Gold")      translate([x - 6, y_back - 18, xiao_z + xiao_pcb_t]) cube([12, 11, 2.6]);
+    color("Silver")    translate([x - 4.5, y_back - 7.4 + 2.0, xiao_z + xiao_pcb_t]) cube([9, 7.4, usb_h]);
+    color("Gold")      translate([x - 6, y_back - 18, xiao_z + xiao_pcb_t]) cube([12, 11, xiao_shield_h]);
   }
   // GPS module upside down on G1: female header + its pins' plastic strip, the board,
   // the RF shield on top, battery and U.FL hanging under it
@@ -528,7 +540,7 @@ module preview_parts() {
     color("RoyalBlue") translate([oled_cx - 19.0, 1.1, oled_cz - 6.0]) cube([38.0, 2.7, 12.0]);
     color("Black")     translate([oled_cx - 18.1, 3.8, oled_cz - 5.1]) cube([2.6, 14.0, 10.2]);
   }
-  color("DimGray")   translate([buz_c[0], 0, buz_c[1]]) rotate([-90, 0, 0]) cylinder(d = buz_d, h = 9.5);
+  color("DimGray")   translate([buz_c[0], 0, buz_c[1]]) rotate([-90, 0, 0]) cylinder(d = buz_d, h = 9.0);   // measured 12 x 9
   color("White")     translate([led_c[0], 0, led_c[1]]) rotate([-90, 0, 0]) cylinder(d = led_d, h = 3.0);
   for (b = btns) color("Black") translate([b[0] - 3.1, b[1] - 3.1, H + wall - btn_seat_d]) cube([6.2, 6.2, 3.5]);
   // GPS ceramic antenna in its roof pocket

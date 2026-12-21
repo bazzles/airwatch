@@ -596,9 +596,10 @@ openscad -o lid.stl -D 'part="lid"' case/airwatch_case.scad
 [docs/perfboard.md](docs/perfboard.md): one 7 × 9 cm perfboard, used whole, with the
 Bluetooth S3, the main S3 and the 5 GHz C5. Same printing as v4.3 (PA6-CF, 0.16 mm, no
 supports; shell front-face down, lid outside down). Outside it measures about
-95 × 78 × 44 mm with the 0.96" screen (40 mm tall with the 0.91": `oled_096 = false`). Ready-made STLs: `case/airwatch3_shell.stl`, `case/airwatch3_lid.stl`.
+95 × 78 × 44 mm with either screen (`oled_096 = false` for the 0.91"; the 20 mm RP-SMA bulkheads set the height). Ready-made STLs: `case/airwatch3_shell.stl`, `case/airwatch3_lid.stl`.
 
-- **Perfboard:** slides in from the back like a drawer, on ledges along both side walls
+- **Perfboard:** slides in from the back like a drawer, in a slot sized 90.25 × 70.25 × 1.6 mm
+  (the board is 90.1 × 70.1 × 1.35, so it slides without forcing), on ledges along both side walls
   (8 mm underneath for the wiring and the two bottom lid-screw bosses), held down by side lips. The lid closes behind it, with one M3 screw in each corner.
 - **USB-C:** the XIAOs' first pins sit in the board's first row, so their ports are at the
   back edge. The lid has three openings, labelled BT / POWER / 5G: the car cable goes in
@@ -636,10 +637,11 @@ large letters, the signal strength, the label, and Wi-Fi channel or Bluetooth wi
 count. Without it, the 0.91" screen shows exactly what it does now.
 
 The perfboard is modelled as measured: 90.1 x 70.1 x 1.35 mm with 31 x 26 holes, used as
-`docs/perfboard.md` shows (columns 1 and 31 and rows 1 and 26 empty). The rest is from
-published sizes: before printing, measure the female header height (`hdr_h`), the plastic
-strip on the XIAO's pins (`pin_spacer`) and how far your RP-SMA bulkheads hang below a 2 mm
-wall (`sma_below`), and adjust them at the top of the file.
+`docs/perfboard.md` shows (columns 1 and 31 and rows 1 and 26 empty). The parts are
+measured too, all from the perfboard's underside: a XIAO in its header reaches 15.75 mm
+(shield) and 16.85 mm (USB-C), a screw terminal 11.25 mm; the RP-SMA bulkheads hang at most
+20 mm below the roof, the buzzer is 12 × 9 mm and the 0.96" screen 27.62 × 27.15 mm
+(holes 23.5 mm apart). Different parts: change them at the top of the file.
 
 ### Three-board firmware
 
