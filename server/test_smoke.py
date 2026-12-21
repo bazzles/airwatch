@@ -39,7 +39,7 @@ from store import equipment, strength, label_info, LABELS, NAME_ONLY_FAMILIES
 _ino = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "airwatch_v2", "airwatch_v2.ino")
 if os.path.exists(_ino):
     import re as _re
-    _src = open(_ino, encoding="utf-8").read()
+    _src = open(_ino, encoding="utf-8").read() + open(os.path.join(os.path.dirname(_ino), "airwatch_match.h"), encoding="utf-8").read()
     _fw = (set(_re.findall(r'"([^"]+)",\s*CAT_[A-Z_]+', _src)) | set(_re.findall(r'_LABEL(?:\[\])?\s*=\s*"([^"]+)"', _src))
            | set(_re.findall(r'suppressDevice\([^,]+,\s*"([^"]+)"', _src)) | {"Govt network"})
     assert len(_fw) > 90 and not (_fw - set(LABELS)), sorted(_fw - set(LABELS))
@@ -674,3 +674,52 @@ _ver = lambda t: (set(re.findall(r"esp32:esp32@([\d.]+)", t)), set(re.findall(r'
 assert _ver(_df) == _ver(_ci), (_ver(_df), _ver(_ci))
 print("builder and CI use the same core and library versions")
 
+
+# Fleet rules: server/fleet.py is the same as the board's airwatch_v2/airwatch_match.h
+# (tables read from that file), gives every name in tools/fleet_cases.txt the
+# answer the board's own code gives (tools/fleet_test.cpp), and the review
+# page's "Silenced as fleet" list finds what the rules catch in the logs.
+import fleet as _fl
+_h = _read("airwatch_v2", "airwatch_match.h").decode()
+def _tab(name):
+    i = _h.index(name)
+    return _h[i:_h.index("};", i)]
+_cat = {"CAT_HIGH_CONF": "police", "CAT_LOW_CONF": "maybe", "CAT_MINOR": "minor"}
+_mode = {"MATCH_EXACT": "exact", "MATCH_PREFIX": "prefix", "MATCH_SUBSTRING": "substring",
+         "MATCH_WORD": "word", "MATCH_TOKEN_END": "token_end"}
+assert [(p, l, _cat[c], _mode[m]) for p, l, c, m in re.findall(
+    r'\{"([^"]*)",\s*"([^"]*)",\s*(CAT_\w+),\s*(MATCH_\w+)\}', _tab("const SSIDTarget ssidTargets[]"))] == \
+    [tuple(t) for t in _fl.SSID_TARGETS], "server/fleet.py SSID_TARGETS differs from airwatch_match.h"
+assert [(p, _mode[m]) for p, m in re.findall(r'\{"([^"]*)",\s*(MATCH_\w+)\}',
+                                               _tab("const IgnoredSSIDTarget ignoredSsidTargets[]"))] == \
+    [tuple(t) for t in _fl.FLEET_RULES], "server/fleet.py FLEET_RULES differs from airwatch_match.h"
+assert re.findall(r'"([^"]*)"', _tab("const char* const ignoredSsidExceptions[]").split("{", 1)[1]) == _fl.FLEET_EXCEPTIONS
+assert re.findall(r'"([^"]*)"', _tab("const char* const fleetProofSsidPatterns[]").split("{", 1)[1]) == _fl.FLEET_PROOF
+_n = 0
+for _line in _read("tools", "fleet_cases.txt").decode().splitlines():
+    if not _line.strip() or _line.lstrip().startswith("#"):
+        continue
+    _name, _now = [x.strip() for x in _line.split("|")[:2]]
+    assert _fl.decide(_name)[0] == _now, (_name, _fl.decide(_name), _now)
+    _n += 1
+assert _n >= 50
+assert _fl.word_continues("TRANSITION HOUSE", "TRANSIT") and not _fl.word_continues("HenricoFire", "FIRE")
+with tempfile.TemporaryDirectory() as d:
+    day = os.path.join(d, "2026-11-27")
+    os.makedirs(day)
+    with open(os.path.join(day, "120000_drive40_marks.log"), "w") as f:
+        f.write("""#MARK drive=40 mark=1 saw=NOTHING type=NO_ALERT uptime=180s heard=4 time=2026-11-27T12:00:00Z lat=40.6 lon=-75.4 mph=21 alerting=NONE
+WIFI 00:30:44:11:22:33 frames=B ch=6 rssi=-60 secs=3 ago=100ms first=900ms ssid="HenricoFire" alerted=IGNORED_FLEET
+WIFI 00:30:44:11:22:44 frames=B ch=6 rssi=-70 secs=3 ago=100ms first=900ms ssid="TRANSITION HOUSE"
+WIFI 00:30:44:11:22:55 frames=B ch=6 rssi=-70 secs=3 ago=100ms first=900ms ssid="Sheriff School Unit"
+WIFI 3C:22:FB:00:00:01 frames=P ch=6 rssi=-50 secs=3 ago=100ms first=900ms ssid="Engine 12"
+""")
+    sf = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    sf.ingest_all()
+    fn = {e["name"]: e for e in sf.fleet_names()}
+    assert fn["HenricoFire"]["silenced"] and fn["HenricoFire"]["rule"] == "FIRE", fn
+    assert fn["TRANSITION HOUSE"]["word_continues"] and not fn["TRANSITION HOUSE"]["silenced"], fn
+    assert "Sheriff School Unit" not in fn      # an agency name wins over the fleet word
+    assert "Engine 12" not in fn                # only searched for (a probe), never broadcast
+    assert list(fn)[0] == "HenricoFire"         # what the board actually silenced comes first
+print("fleet rules: server copy = board code, cases and the silenced list")

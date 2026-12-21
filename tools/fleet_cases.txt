@@ -1,0 +1,75 @@
+# Network names and what the fleet rules do with them (tools/fleet_test.cpp runs the board's own code
+# on every line; server/test_smoke.py runs server/fleet.py on them too).
+#   name | now | want | note
+# now  = what the code does today (the test fails if that changes unnoticed)
+# want = what it should do; where it differs, the test lists it as a change to decide on
+#   police = HIGH police name, maybe = LOW name, fleet = silenced as Fire/EMS/transit/school, none = no name signature
+#
+# --- Fire / EMS / transit / school fleets: should be silenced
+HenricoFire               | fleet  | fleet  | Fire department truck router (run-together name)
+Henrico Fire 12           | fleet  | fleet  |
+FIRE-12                   | fleet  | fleet  |
+FireStation7              | fleet  | fleet  |
+Chesterfield Fire & EMS   | fleet  | fleet  |
+Engine 12                 | fleet  | fleet  |
+ENGINE12                  | fleet  | fleet  |
+Ladder 4                  | fleet  | fleet  |
+LADDER4                   | fleet  | fleet  |
+Medic 7                   | fleet  | fleet  |
+MEDIC07                   | fleet  | fleet  |
+Paramedic 3               | fleet  | fleet  |
+Rescue 1                  | fleet  | fleet  |
+RESCUE-SQUAD-5            | fleet  | fleet  |
+Ambulance 22              | fleet  | fleet  |
+County EMS                | fleet  | fleet  |
+EMS-4                     | fleet  | fleet  |
+EMS12                     | fleet  | fleet  |
+EMT Unit 3                | fleet  | fleet  |
+HenricoEMS                | none   | fleet  | run-together EMS: the WORD rule cannot see it
+GRTC Transit Bus 1203     | fleet  | fleet  | city bus
+GRTC-Transit              | fleet  | fleet  |
+School Bus 45             | fleet  | fleet  |
+HCPS-Bus-12               | fleet  | fleet  |
+BUS 201                   | fleet  | fleet  |
+FIRSTNET-EMS 12           | fleet  | fleet  | FirstNet name on an EMS unit: fleet cancels the FirstNet MAYBE
+# --- police names: must alert, whatever fleet word they also carry
+FIRE-POLICE               | police | police | HIGH police name wins over the fleet word
+Transit Police 12         | police | police |
+School Police Unit 4      | police | police |
+PD-RESCUE-1               | police | police |
+PATROL-ENGINE             | police | police |
+AXON-FIRE-01              | police | police |
+SHERIFF-RESCUE-1          | maybe  | maybe  | Sheriff is a police name (LOW); a fleet word should not silence it
+Sheriff School Unit       | maybe  | maybe  | school resource officer's car
+SHERIFF TRANSIT           | maybe  | maybe  |
+VSP-RESCUE                | maybe  | maybe  | State Police (LOW name)
+STATE_POLICE_BUS          | police | police |
+Sheriff Unit 12           | maybe  | maybe  |
+# --- lookalikes the rules catch today: kept. Silencing only stops alerts a device would give on
+#     weak evidence (a router maker); at a shop or a restaurant those would be false alarms anyway,
+#     and a police name in the same network name still wins.
+FIREWALL-5G               | none   | none   | exception list
+Amazon FireTV             | none   | none   |
+Firestone Complete Auto   | none   | none   |
+FIREHOUSE SUBS            | none   | none   |
+Fireworks Outlet          | fleet  | fleet  | business name (harmless: see above)
+WILDFIRE GRILL            | fleet  | fleet  | business name (harmless: see above)
+Wildfire Wifi             | fleet  | fleet  | business name (harmless: see above)
+TRANSITION HOUSE          | fleet  | fleet  | business name (harmless: see above)
+Transitions Salon         | fleet  | fleet  | business name (harmless: see above)
+Old School BBQ            | fleet  | fleet  | business name (harmless: see above)
+SCHOOLHOUSE CAFE          | fleet  | fleet  | business name (harmless: see above)
+Schools First FCU         | fleet  | fleet  | business name (harmless: see above)
+Pet Rescue Shelter        | fleet  | fleet  | business name (harmless: see above)
+RESCUE ME BAR             | fleet  | fleet  | business name (harmless: see above)
+BUS STOP CAFE             | fleet  | fleet  | business name (harmless: see above)
+Little Engine Toys        | fleet  | fleet  | business name (harmless: see above)
+Search Engine Labs        | fleet  | fleet  | business name (harmless: see above)
+BUSINESS-GUEST            | none   | none   |
+SYSTEMS-5G                | none   | none   |
+MEDICAL CENTER GUEST      | none   | none   |
+ENGINEERING-LAB           | none   | none   |
+LADDERS R US              | none   | none   |
+Ambulance Chasers LLP     | fleet  | fleet  | business name (harmless: see above)
+# --- not caught here, not police either (harmless): a fixed one is quieted by the review page
+BUSINESS CENTER           | none   | none   |

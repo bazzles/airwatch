@@ -239,6 +239,7 @@
 #include <soc/gpio_sig_map.h>
 #include <MD5Builder.h>
 #include "airwatch_link.h"   // the three-board link (Bluetooth and 5 GHz helper boards)
+#include "airwatch_match.h"  // pattern matcher and the fleet rules (also tested on a PC)
 
 // Home Wi-Fi details live in secrets.h, next to this file, so they are never
 // part of this sketch when it is shared. No secrets.h = no maintenance mode.
@@ -469,6 +470,7 @@ constexpr size_t RAW_IE_CAPTURE_MAX           = RAW_IE_MAX + 4;
 constexpr size_t DEVICE_CACHE_SIZE            = 64;
 constexpr size_t MAX_EVENTS_PER_LOOP          = 32;
 constexpr size_t AIRWATCH_MAX_SSID_LEN        = 32;
+static_assert(AIRWATCH_MAX_SSID_LEN == AIRWATCH_FLEET_SSID_MAX, "airwatch_match.h copies names this long");
 constexpr size_t MAX_WPS_LEN                  = 32;
 constexpr size_t MAX_BLE_NAME_LEN             = 31;
 
@@ -602,19 +604,7 @@ constexpr int RSSI_LED_MAX                    = -35;
 // TARGET SIGNATURE DATABASE
 // ============================================================
 
-enum TargetCategory : uint8_t {
-  CAT_HIGH_CONF = 0,   // vendor/pattern that is specific to law enforcement
-  CAT_LOW_CONF  = 1,   // broad vendor, in-vehicle router, or unconfirmed
-  CAT_MINOR     = 2    // worth a single tick only, never more (drones)
-};                     // lower value = stronger
 
-enum MatchMode : uint8_t {
-  MATCH_EXACT,
-  MATCH_PREFIX,
-  MATCH_SUBSTRING,
-  MATCH_WORD,        // pattern with no letter directly before or after it
-  MATCH_TOKEN_END    // pattern with no letter directly after it
-};
 
 // Alert tier of a tracked device. Higher = stronger evidence.
 enum AlertTier : uint8_t {
@@ -672,17 +662,7 @@ struct MacPrefixTarget {
   TargetCategory category;
 };
 
-struct SSIDTarget {
-  const char* pattern;
-  const char* label;
-  TargetCategory category;
-  MatchMode mode;
-};
 
-struct IgnoredSSIDTarget {
-  const char* pattern;
-  MatchMode mode;
-};
 
 struct WPSTarget {
   const char* pattern;
@@ -804,111 +784,7 @@ const MacPrefixTarget prefixTargets[] = {
 };
 constexpr size_t NUM_PREFIX_TARGETS = sizeof(prefixTargets) / sizeof(prefixTargets[0]);
 
-// Patterns are compared against the upper-cased SSID.
-const SSIDTarget ssidTargets[] = {
-  {"AXON",        "Axon Fleet/Body",   CAT_HIGH_CONF, MATCH_PREFIX},
-  {"WATCHGUARD",  "WatchGuard Video",  CAT_HIGH_CONF, MATCH_PREFIX},
-  {"VISTA",       "Motorola Vista",    CAT_LOW_CONF,  MATCH_PREFIX},    // LOW: "Vista..." apartments, hotels
-  {"POLICE",      "Police Network",    CAT_HIGH_CONF, MATCH_SUBSTRING},
-  {"PATROL",      "Patrol Unit",       CAT_HIGH_CONF, MATCH_SUBSTRING},   // POLICE (owner's call: false alarms over misses)
-  {"GETAC",       "Getac Unit",        CAT_HIGH_CONF, MATCH_PREFIX},
-  {"MDT-",        "Mobile Terminal",   CAT_HIGH_CONF, MATCH_PREFIX},
-  {"COBAN",       "Coban Unit",        CAT_HIGH_CONF, MATCH_PREFIX},
-  {"PANCAR",      "Panasonic Fleet",   CAT_HIGH_CONF, MATCH_PREFIX},
-  {"L3-MOBILE",   "L3 MobileVision",   CAT_HIGH_CONF, MATCH_PREFIX},
-  {"FIRSTNET",    "FirstNet Uplink",   CAT_LOW_CONF,  MATCH_PREFIX},
-  {"CRADLEPOINT", "Cradlepoint",       CAT_LOW_CONF,  MATCH_PREFIX},
-  {"CRADLPT",     "Cradlepoint",       CAT_LOW_CONF,  MATCH_PREFIX},
-  {"SIERRA",      "Sierra AirLink",    CAT_LOW_CONF,  MATCH_PREFIX},
-  {"AIRLINK",     "Sierra AirLink",    CAT_LOW_CONF,  MATCH_PREFIX},
-  // Seen on the access points of a Virginia State Police station (marks,
-  // Nov 2026): "COVA-VASP" next to "Virginia_Hotspot" on the same radios.
-  {"COVA-VASP",   "VA State Police",   CAT_HIGH_CONF, MATCH_SUBSTRING},
-  // Any Commonwealth of Virginia network name, e.g. a laptop probing for
-  // "COVA-DSA" at a police sighting (drive 179). MAYBE: state offices too.
-  // COVA-VASP above still wins (strongest match).
-  {"COVA-",       "VA State network",  CAT_LOW_CONF,  MATCH_PREFIX},
-  {"VASP",        "VA State Police?",  CAT_LOW_CONF,  MATCH_WORD},
-  {"VIRGINIA_HOTSPOT", "VA State Hotspot", CAT_LOW_CONF, MATCH_PREFIX},
-  {"VSP",         "State Police",      CAT_LOW_CONF,  MATCH_PREFIX},
-  {"SHERIFF",     "Sheriff Dept",      CAT_LOW_CONF,  MATCH_SUBSTRING},
-  // "PD-R1900" on a Cradlepoint at a confirmed police sighting (drive 191,
-  // Dec 2026). POLICE, prefix only; drop to MAYBE if it ever gets noisy.
-  {"PD-",         "Police Dept",       CAT_HIGH_CONF, MATCH_PREFIX},
-  // "NextDVP-U<serial>" on MikroTik radios: one at a confirmed police sighting
-  // (drive 91) that also sits at a State Police office (drives 168, 204), and
-  // another beside a confirmed cruiser (drive 143). Product unidentified -
-  // possibly in-car video that uploads at the station. MAYBE, to gather more.
-  {"NEXTDVP-",    "NextDVP unit?",     CAT_LOW_CONF,  MATCH_PREFIX},
-  // Laptops probing for "govt" at three police sightings (drives 129, 173,
-  // 220), but also on drives 204, 205, 209, 211, 215 and 219 with no police
-  // confirmed (two of them beside a "govt" building). Whole word, MAYBE.
-  // An access point broadcasting it is labelled "Govt network" (buildings).
-  {"GOVT",        "Govt laptop",       CAT_LOW_CONF,  MATCH_WORD},
-  // A Motorola Solutions radio probing for it, and an access point naming it,
-  // at a Virginia State Police office (drives 91, 168).
-  {"M-RADIOCONFIG", "Motorola RadioCfg", CAT_LOW_CONF,  MATCH_PREFIX},
-  {"STATE_POL",   "State Police",      CAT_LOW_CONF,  MATCH_PREFIX},
-  // Confirmed on a marked Henrico PD truck (drive 73, Nov 2026): its
-  // Cradlepoint broadcast "GRTC-MT Wifi" and "GRTC-Radio", and its Motorola
-  // radio looked for "GRTC-Radio". The names also catch the second network,
-  // whose derived address the Cradlepoint prefix does not. LOW until more
-  // sightings show these are always police.
-  {"GRTC-MT",     "GRTC/Henrico unit", CAT_LOW_CONF,  MATCH_PREFIX},
-  {"GRTC-RADIO",  "GRTC/Henrico unit", CAT_LOW_CONF,  MATCH_EXACT},
-  // [new] Cradlepoint factory SSIDs are "<model>-<3 hex digits>"
-  {"IBR6",        "Cradlepoint IBR",   CAT_LOW_CONF,  MATCH_PREFIX},
-  {"IBR9",        "Cradlepoint IBR",   CAT_LOW_CONF,  MATCH_PREFIX},
-  {"IBR1",        "Cradlepoint IBR",   CAT_LOW_CONF,  MATCH_PREFIX},
-  {"R1900-",      "Cradlepoint R1900", CAT_LOW_CONF,  MATCH_PREFIX},
-  {"R920-",       "Cradlepoint R920",  CAT_LOW_CONF,  MATCH_PREFIX},
-  {"R980-",       "Cradlepoint R980",  CAT_LOW_CONF,  MATCH_PREFIX},
-  {"R2100-",      "Cradlepoint R2100", CAT_LOW_CONF,  MATCH_PREFIX},
-  // Unconfirmed factory / fleet name formats (no capture yet): MAYBE only,
-  // and only with the separator, so ordinary names don't match. If the
-  // Signature finder never sees them at police marks, delete them.
-  {"4RE-",        "WatchGuard 4RE?",   CAT_LOW_CONF,  MATCH_PREFIX},
-  {"4RE_",        "WatchGuard 4RE?",   CAT_LOW_CONF,  MATCH_PREFIX},
-  {"M500-",       "WatchGuard M500?",  CAT_LOW_CONF,  MATCH_PREFIX},
-  {"V300-",       "WatchGuard V300?",  CAT_LOW_CONF,  MATCH_PREFIX},   // restored; Shenzhen Phaten dashcams are quiet (see dashcamV300)
-  {"V700-",       "WatchGuard V700?",  CAT_LOW_CONF,  MATCH_PREFIX},
-  {"MP70-",       "Sierra MP70?",      CAT_LOW_CONF,  MATCH_PREFIX},
-  {"MP70_",       "Sierra MP70?",      CAT_LOW_CONF,  MATCH_PREFIX},
-  {"MG90-",       "Sierra MG90?",      CAT_LOW_CONF,  MATCH_PREFIX},
-  {"MG90_",       "Sierra MG90?",      CAT_LOW_CONF,  MATCH_PREFIX},
-  {"XR60-",       "Sierra XR60?",      CAT_LOW_CONF,  MATCH_PREFIX},
-  {"XR80-",       "Sierra XR80?",      CAT_LOW_CONF,  MATCH_PREFIX},
-  {"XR90-",       "Sierra XR90?",      CAT_LOW_CONF,  MATCH_PREFIX},
-  // [new] educated guesses, unconfirmed in the field
-  {"ARBITRATOR",  "Arbitrator Video",  CAT_LOW_CONF,  MATCH_SUBSTRING},
-  {"BODYWORN",    "BodyWorn Cam",      CAT_LOW_CONF,  MATCH_SUBSTRING}
-};
-constexpr size_t NUM_SSID_TARGETS = sizeof(ssidTargets) / sizeof(ssidTargets[0]);
 
-// Non-law-enforcement fleets (Fire, EMS, transit, schools) that often use
-// Cradlepoint, Sierra AirLink, or Peplink routers. Compared against the
-// upper-cased SSID. A router broadcasting one of these is silenced unless
-// the same frame also carries a HIGH (police-specific) signature.
-//
-// Short patterns use WORD / TOKEN_END so they cannot fire inside ordinary
-// words: "EMS" must stand alone ("EMS-4", "COUNTY EMS", "EMS12") and so no
-// longer matches "SYSTEMS" or "ITEMS"; "MEDIC" matches "MEDIC7" and
-// "PARAMEDIC" but not "MEDICAL". A run-together name such as "HenricoEMS"
-// is NOT caught by the WORD rule: add it here as its own line if you see it.
-const IgnoredSSIDTarget ignoredSsidTargets[] = {
-  {"FIRE",      MATCH_SUBSTRING},   // e.g. "HenricoFire"
-  {"RESCUE",    MATCH_SUBSTRING},
-  {"AMBULANCE", MATCH_SUBSTRING},
-  {"TRANSIT",   MATCH_SUBSTRING},
-  {"SCHOOL",    MATCH_SUBSTRING},
-  {"EMS",       MATCH_WORD},
-  {"EMT",       MATCH_WORD},
-  {"BUS",       MATCH_WORD},
-  {"MEDIC",     MATCH_TOKEN_END},
-  {"ENGINE",    MATCH_TOKEN_END},   // "ENGINE12", not "ENGINEERING"
-  {"LADDER",    MATCH_TOKEN_END}
-};
-constexpr size_t NUM_IGNORED_SSID_TARGETS = sizeof(ignoredSsidTargets) / sizeof(ignoredSsidTargets[0]);
 
 // Factory network names that cap a LOW match at QUIET (silent: logged and
 // journaled only). Upper case. The whole name must be this prefix followed by
@@ -2055,80 +1931,9 @@ static const MacPrefixTarget* matchDerivedApPrefix(const uint8_t mac[6], size_t*
   return t;
 }
 
-// One pattern test, shared by the SSID, ignore-list and WPS matchers.
-// text must already be upper-cased.
-static bool patternMatches(const char* text, const char* pattern, MatchMode mode) {
-  switch (mode) {
-    case MATCH_EXACT:
-      return strcmp(text, pattern) == 0;
-    case MATCH_PREFIX:
-      return strncmp(text, pattern, strlen(pattern)) == 0;
-    case MATCH_SUBSTRING:
-      return strstr(text, pattern) != nullptr;
-    case MATCH_WORD:
-    case MATCH_TOKEN_END: {
-      const size_t n = strlen(pattern);
-      for (const char* p = strstr(text, pattern); p; p = strstr(p + 1, pattern)) {
-        const char after = p[n];
-        const bool letterAfter  = (after >= 'A' && after <= 'Z');
-        const bool letterBefore = (p > text) && (p[-1] >= 'A' && p[-1] <= 'Z');
-        if (!letterAfter && (mode == MATCH_TOKEN_END || !letterBefore)) return true;
-      }
-      return false;
-    }
-  }
-  return false;
-}
 
-// Several entries can match one name ("VISTA-POLICE" is both VISTA and
-// POLICE): the strongest category wins (POLICE over MAYBE over MINOR), then
-// the longer, more specific pattern. Table order no longer matters.
-static inline bool strongerTarget(TargetCategory cat, const char* pattern,
-                                  TargetCategory bestCat, const char* bestPattern) {
-  if (cat != bestCat) return cat < bestCat;            // lower value = stronger
-  return strlen(pattern) > strlen(bestPattern);
-}
 
-static const SSIDTarget* matchSSID(const char* ssid, size_t* matchedIndex = nullptr) {
-  if (!ssid || !*ssid) return nullptr;
 
-  const SSIDTarget* best = nullptr;
-  for (size_t i = 0; i < NUM_SSID_TARGETS; ++i) {
-    const SSIDTarget& t = ssidTargets[i];
-    if (!patternMatches(ssid, t.pattern, t.mode)) continue;
-    if (!best || strongerTarget(t.category, t.pattern, best->category, best->pattern)) {
-      best = &t;
-      if (matchedIndex) *matchedIndex = i;
-    }
-  }
-  return best;
-}
-
-// Words that contain a fleet word but are not a fleet ("FIREWALL" has FIRE in
-// it). They are blanked out before the fleet check, so "HENRICOFIRE" and
-// "FIRE-12" still count while "FIREWALL" or "AMAZON FIRETV" do not. Upper case.
-const char* const ignoredSsidExceptions[] = {
-  "FIREWALL", "FIRESTONE", "FIREFOX", "FIREFLY", "FIRETV", "FIRE TV", "FIRESTICK", "FIRE STICK",
-  "FIREPLACE", "FIRESIDE", "CAMPFIRE", "BONFIRE", "SPITFIRE", "FIREBIRD", "FIREBALL", "FIREHOUSE SUBS",
-};
-
-static bool matchIgnoredSSID(const char* ssidIn) {
-  if (!ssidIn || !*ssidIn) return false;
-  char ssid[AIRWATCH_MAX_SSID_LEN + 1];
-  strncpy(ssid, ssidIn, sizeof(ssid) - 1);
-  ssid[sizeof(ssid) - 1] = '\0';
-  if (strstr(ssid, "FIRE")) {          // every exception contains FIRE: skip the rest otherwise
-    for (const char* x : ignoredSsidExceptions) {
-      const size_t n = strlen(x);
-      for (char* hit = strstr(ssid, x); hit; hit = strstr(hit + n, x)) memset(hit, ' ', n);
-    }
-  }
-
-  for (size_t i = 0; i < NUM_IGNORED_SSID_TARGETS; ++i) {
-    if (patternMatches(ssid, ignoredSsidTargets[i].pattern, ignoredSsidTargets[i].mode)) return true;
-  }
-  return false;
-}
 
 // True for an (upper-cased) factory network name on the quiet list.
 static bool matchQuietSSID(const char* ssid) {
@@ -2144,21 +1949,6 @@ static bool matchQuietSSID(const char* ssid) {
   return false;
 }
 
-// Decides what an (upper-cased) SSID means. Police patterns are checked
-// first: a HIGH police match always wins, so "County Police Systems" or
-// "FIRE-POLICE" can never be swallowed by the ignore list. Otherwise an
-// ignore-list hit marks the network as a non-police fleet and cancels any
-// LOW match (e.g. "FIRSTNET-EMS 12").
-static const SSIDTarget* classifySsid(const char* ssid, bool& ignored, size_t* matchedIndex = nullptr) {
-  ignored = false;
-  const SSIDTarget* match = matchSSID(ssid, matchedIndex);
-  if (match && match->category == CAT_HIGH_CONF) return match;
-  if (matchIgnoredSSID(ssid)) {
-    ignored = true;
-    return nullptr;
-  }
-  return match;
-}
 
 static const WPSTarget* matchWPS(const char* wps, size_t* matchedIndex = nullptr) {
   if (!wps || !*wps) return nullptr;

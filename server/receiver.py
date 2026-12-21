@@ -624,7 +624,7 @@ class Handler(BaseHTTPRequestHandler):
             "api/drops": STORE.drops, "api/firmware": firmware_status, "api/quiet": quiet_read,
             "api/autoquiet": auto_quiet_read,
             "api/resets": resets_read, "api/homelog": homelog_read, "api/scorecard": STORE.scorecard, "api/arrivals": arrivals_read,
-            "api/moves": STORE.moves, "api/channels": STORE.channels,
+            "api/moves": STORE.moves, "api/channels": STORE.channels, "api/fleet": STORE.fleet_names,
         }
         if rel in ("", "index.html"):
             with open(os.path.join(STATIC, "index.html"), "rb") as f:

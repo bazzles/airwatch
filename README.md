@@ -84,7 +84,9 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
   what lets Fire/EMS be silenced.
 - **Fleet filter.** Fire, EMS, transit and school-bus routers are recognised by
   their network names and silenced, along with their sibling radios. A
-  police-specific signature always wins.
+  police-specific signature always wins, and so does a police agency's name
+  (Sheriff, State Police) in the same network name. The Routers tab lists
+  every name the filter silences (**Silenced as fleet**).
 - **Mark button.**
   - Tap means "police are there".
   - Hold for about a second means "nothing is there".
@@ -752,7 +754,9 @@ by USB. A build that failed is skipped until a newer one. The screen shows
 
 ## Tuning the signatures
 
-The signature tables are near the top of `airwatch_v2.ino`:
+The signature tables are near the top of `airwatch_v2.ino`, except the
+network-name ones (`ssidTargets`, the fleet rules), which are in
+`airwatch_v2/airwatch_match.h` so they can be tested on a PC:
 
 | Table | Matches |
 |---|---|
@@ -760,9 +764,18 @@ The signature tables are near the top of `airwatch_v2.ino`:
 | `ssidTargets` | network names |
 | `wpsTargets` | WPS device name, manufacturer and model |
 | `bleCompanyTargets`, `bleServiceTargets`, `bleNameTargets` | Bluetooth |
-| `ignoredSsidTargets` | Fire, EMS, transit and school fleets (silenced) |
+| `ignoredSsidTargets` | Fire, EMS, transit and school fleets (silenced). A police name in the same network name wins: HIGH ones (POLICE, PATROL, `PD-` ...) and the agency names in `fleetProofSsidPatterns` (Sheriff, State Police), so "Sheriff School Unit" alerts. Makers' names (Cradlepoint, FirstNet) are still cancelled by a fleet word |
 | `quietSsidTargets` | factory-named branch or kiosk routers: silent, but saved in marks and the journal |
 | `QUIET_ROUTERS` (in `secrets.h`) | routers you reviewed, each as `MAC@lat,lon;`, in addition to the review page's Quiet list (`data/quiet_routers.txt`, fetched by the board on arrival; 128 in total). Silent (still logged) only within 1,000 ft of that spot with a GPS fix, so one that is really in a vehicle still alerts anywhere else. Kept in `secrets.h` because the spots show where you drive |
+
+**Testing a fleet or name rule change:** `tools/fleet_cases.txt` lists network
+names with what the rules do now and what they should do; `tools/fleet_test.cpp`
+runs the board's own code on them (GitHub runs it on every change) and lists
+every name where the two differ. `server/fleet.py` is the server's copy of the
+same tables (the server tests compare it with the header), behind the Routers
+tab's **Silenced as fleet** list: every network name in your logs the rules
+catch, which word caught it, whether an alert was actually held back, and
+names where the word only runs on into a longer one ("TRANSITION").
 
 Some signatures are built into the code rather than a table:
 - the Axon body-camera tag (`AXON_BWC_TAG`);

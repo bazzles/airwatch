@@ -495,7 +495,7 @@ async repeat(){
 },
 // ---------------- Routers ----------------
 async fixed(){
-  const [f,q,mv,aq]=await Promise.all([get("api/fixed"),get("api/quiet"),get("api/moves"),get("api/autoquiet")]),quiet=new Set(q.map(e=>e.mac));
+  const [f,q,mv,aq,fl]=await Promise.all([get("api/fixed"),get("api/quiet"),get("api/moves"),get("api/autoquiet"),get("api/fleet")]),quiet=new Set(q.map(e=>e.mac));
   const auto=new Map(aq.auto.map(e=>[e.mac,e])),kept=new Set(aq.keep),sites=new Map((aq.sites||[]).map(e=>[e.mac,e]));
   // quiet through another radio of the same router, listed near this spot (what the board does)
   const viaSib=e=>q.find(x=>x.mac!==e.mac&&sib(x.mac,e.mac)&&distM(x.lat,x.lon,e.lat,e.lon)<=300);
@@ -571,7 +571,17 @@ async fixed(){
    <b>With you</b> = on one drive it was heard over two-thirds of a mile or more of your route, i.e. it travelled the same way you did for a while.
    Police-type vendors and anything that alerted come first. Phones with changing addresses are left out. Review only: nothing changes on the board.`)}
    <div class="scroll"><table><thead><tr><th class="s">Device</th><th class="s">Vendor</th><th class="s">Places</th><th class="s">Drives</th><th class="s">With you</th><th class="s">Last heard</th><th></th></tr></thead>
-   <tbody id="mvb"></tbody></table></div></div>`;
+   <tbody id="mvb"></tbody></table></div></div>
+   <div class="card"><b>Silenced as fleet</b>${help(`Every network name in your logs that the board's fleet rules treat as Fire / EMS / transit /
+   school, and the word that caught it. Such a router (and anything riding on it) doesn't alert on weak evidence like its maker; a police name
+   in the same network name (POLICE, PATROL, PD-, Sheriff, State Police ...) always wins, so those never show here.
+   <b>Silenced an alert</b> = the board actually held an alert back for it. <b>Word runs on</b> = the fleet word is part of a longer word
+   ("TRANSITION", "FIREWORKS"): probably a shop or a home, not a fleet - harmless (it would only have been a maker-only alert), but if one
+   of these ever turns out to be police, tell Claude. A <span class="hint">highlighted</span> maker also sells police equipment.`)}
+   ${fl.length?`<div class="scroll"><table><thead><tr><th class="s">Network name</th><th class="s">Caught by</th><th class="s">Devices</th><th class="s">Drives</th><th>Makers</th><th class="s">Last heard</th></tr></thead><tbody>
+   ${fl.map(e=>`<tr><td>"${esc(e.name)}"${e.silenced?' <span class="tag k-false" title="The board held an alert back for this network">silenced an alert</span>':""}${e.word_continues?' <span class="tag" style="background:var(--echo)" title="The fleet word is part of a longer word: maybe not a fleet">word runs on</span>':""}</td>
+    <td>${esc(e.rule)}</td><td>${e.devices}</td><td>${e.drives}</td><td class="${e.police_maker?"hint":""}">${e.vendors.map(esc).join(", ")}</td><td data-v="${esc(e.last||"")}">${when(e.last)}</td></tr>`).join("")}</tbody></table></div>`
+   :'<p class="msg">No fleet names heard yet.</p>'}</div>`;
   const drawMv=()=>{const all=$("#mvall").checked,rows=mv.filter(e=>all||e.alerted||e.hint);
    $("#mvb").innerHTML=rows.map(e=>`<tr><td>${e.alerted?tier(e.alerted):""} ${esc(e.label||"")} ${e.ssid?`"${esc(e.ssid)}"`:""}<div class="mac">${esc(e.radio)} ${esc(e.mac)}</div></td>
     <td class="${e.hint?"hint":""}">${vend(e.vendor)}</td><td>${e.places}</td><td>${e.drives.length} <span class="msg">(${e.drives.slice(-6).join(", ")})</span></td>

@@ -82,6 +82,12 @@ jobs:
           g++ -std=c++17 -O1 -fsanitize=address,undefined -o /tmp/link_test tools/link_test.cpp
           /tmp/link_test
 
+      - name: Fleet rules on a PC (the board's own matching code against tools/fleet_cases.txt)
+        if: matrix.config == 'no-secrets'
+        run: |
+          g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/fleet_test tools/fleet_test.cpp
+          /tmp/fleet_test
+
       - name: Server tests (firmware labels and the shared link files must match the server)
         if: matrix.config == 'no-secrets'
         working-directory: server

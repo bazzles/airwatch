@@ -16,6 +16,7 @@ import sqlite3
 import threading
 import time
 
+import fleet
 import logparse
 
 SCHEMA_VERSION = 12
@@ -759,6 +760,43 @@ class Store:
             out.append(f"{e['ie_over']} Wi-Fi frame{'s' if e['ie_over'] > 1 else ''} on the main board too long to "
                        f"read whole: only the first part was checked")
         return out
+
+    @cached
+    def fleet_names(self):
+        """Every network name in the logs that the board's fleet rules silence (as
+        Fire / EMS / transit / school), with the rule that caught it: the devices
+        that broadcast it, on how many drives, their makers, whether the board
+        actually silenced an alert for it, and whether the fleet word runs on into
+        more letters ("TRANSITION": maybe not a fleet). Police names in the same
+        network name win, so they never appear here."""
+        per = {}
+        with self.db() as c:
+            silenced = {r["mac"] for r in c.execute(
+                "SELECT DISTINCT mac FROM lines WHERE alerted = 'IGNORED_FLEET' OR tier = 'IGNORED_FLEET' "
+                "UNION SELECT DISTINCT mac FROM alerts WHERE ended = 'fleet' OR tier = 'IGNORED_FLEET'")}
+            # names a device broadcast itself (beacon B / probe answer R): what the board checks
+            for r in c.execute("SELECT l.ssid, l.mac, l.frames, m.drive, m.time FROM lines l "
+                               "JOIN marks m ON m.id = l.mark_id WHERE l.kind = 'WIFI' AND l.ssid IS NOT NULL "
+                               "AND l.ssid != '' AND (l.frames LIKE '%B%' OR l.frames LIKE '%R%')"):
+                verdict, rule = fleet.decide(r["ssid"])
+                if verdict != "fleet":
+                    continue
+                e = per.setdefault(r["ssid"], {"name": r["ssid"], "rule": rule, "macs": set(), "drives": set(),
+                                               "last": None})
+                e["macs"].add(r["mac"])
+                e["drives"].add(r["drive"])
+                if r["time"] and (e["last"] is None or r["time"] > e["last"]):
+                    e["last"] = r["time"]
+        out = []
+        for e in per.values():
+            vendors = sorted({self.vendor(m) for m in e["macs"]} - {"", "(random)"})
+            out.append({"name": e["name"], "rule": e["rule"], "devices": len(e["macs"]), "drives": len(e["drives"]),
+                        "last": e["last"], "silenced": bool(e["macs"] & silenced),
+                        "word_continues": fleet.word_continues(e["name"], e["rule"]),
+                        "vendors": vendors[:3],
+                        "police_maker": any(h in v.upper() for v in vendors for h in POLICE_HINTS)})
+        out.sort(key=lambda e: (not e["silenced"], not e["word_continues"], -e["drives"], e["name"]))
+        return out[:300]
 
     def drops(self):
         """Per drive, the highest drop counters any mark or sample header
