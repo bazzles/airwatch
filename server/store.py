@@ -2032,7 +2032,7 @@ class Store:
         if typ == "Bluetooth service":
             return f'{{0x{val}, "<label>", CAT_LOW_CONF}},   // bleServiceTargets'
         if typ == "Bluetooth name":
-            return f'{{"{q(val)}", "<label>", CAT_LOW_CONF}},   // bleNameTargets'
+            return f'{{"{q(val)}", "<label>", CAT_LOW_CONF, MATCH_SUBSTRING}},   // bleNameTargets'
         if typ == "Microsoft device":
             return "(review hint only: the address changes, so the board cannot alert on it)"
         if typ == "Vendor":

@@ -93,7 +93,9 @@ def matches(text, pattern, how):
     n, i = len(pattern), text.find(pattern)
     while i >= 0:
         after = text[i + n] if i + n < len(text) else ""
-        if not _letter(after) and (how == "token_end" or i == 0 or not _letter(text[i - 1])):
+        after_ok = how == "token_start" or not _letter(after)
+        before_ok = how == "token_end" or i == 0 or not _letter(text[i - 1])
+        if after_ok and before_ok:
             return True
         i = text.find(pattern, i + 1)
     return False
