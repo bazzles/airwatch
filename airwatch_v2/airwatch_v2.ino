@@ -2793,14 +2793,18 @@ static void alertTick(uint32_t now) {
   uint8_t freshCount = 0;
   uint8_t clusterRoles = 0;     // GEAR_* roles of MAYBE devices in range right now
 
+#if ENABLE_MARK_LOG
+  // An alert that has ended goes into the journal once. One per pass, and
+  // after this pass's new alerts have been announced (below): a flash write
+  // must never hold up the beep for something that has just appeared.
+  TrackedDevice* toJournal = nullptr;
+#endif
   for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
     TrackedDevice& d = deviceCache[i];
 #if ENABLE_MARK_LOG
-    // An alert that has ended goes into the journal once.
-    if (d.valid && !d.journaled && !d.suppressed && d.announcedTier != TIER_NONE &&
+    if (!toJournal && d.valid && !d.journaled && !d.suppressed && d.announcedTier != TIER_NONE &&
         (now - d.lastSeen) >= PRESENCE_TIMEOUT_MS) {
-      d.journaled = true;
-      journalAlert(d, now);
+      toJournal = &d;
     }
 #endif
     if (!d.valid || d.suppressed || d.tier == TIER_NONE) continue;
@@ -2822,6 +2826,13 @@ static void alertTick(uint32_t now) {
       audioLeadLingering = lingering;
     }
   }
+
+#if ENABLE_MARK_LOG
+  if (toJournal) {
+    toJournal->journaled = true;
+    journalAlert(*toJournal, now);
+  }
+#endif
 
   // Cruiser cluster: two or more roles at once bring the MAYBE heartbeat back.
   if (__builtin_popcount(clusterRoles) >= 2) {
@@ -3453,14 +3464,42 @@ static size_t markLogFreeBytes() {
   return (total > used) ? (total - used) : 0;
 }
 
+// LittleFS.usedBytes() walks the whole file system. The alert journal, which
+// writes a line whenever an alert ends (in the detection loop), uses this
+// estimate instead: the last real figure plus what has been appended since,
+// re-measured at most every MARK_LOG_USAGE_REFRESH_MS.
+constexpr uint32_t MARK_LOG_USAGE_REFRESH_MS = 60000;
+static size_t   markLogUsedAtRefresh = 0;
+static size_t   markLogAppendedSince = 0;
+static uint32_t markLogRefreshedAt   = 0;
+
+static void markLogSetPercent(size_t used) {
+  const size_t total = LittleFS.totalBytes();
+  const size_t usable = (total > MARK_LOG_RESERVE_BYTES) ? (total - MARK_LOG_RESERVE_BYTES) : 0;
+  if (usable == 0 || used >= usable) { markLogPercent = 100; return; }
+  markLogPercent = static_cast<uint8_t>((static_cast<uint64_t>(used) * 100ULL) / usable);
+}
+
 // Refreshes the "LOG:nn%" figure. 100% means no further marks will be saved.
 static void markLogRefreshUsage() {
   if (!markLogReady) { markLogPercent = 0; return; }
+  const size_t used = LittleFS.usedBytes();
+  markLogUsedAtRefresh = used;
+  markLogAppendedSince = 0;
+  markLogRefreshedAt   = millis();
+  markLogSetPercent(used);
+}
+
+static size_t markLogFreeEstimate() {
+  if (!markLogRefreshedAt || (millis() - markLogRefreshedAt) >= MARK_LOG_USAGE_REFRESH_MS) markLogRefreshUsage();
   const size_t total = LittleFS.totalBytes();
-  const size_t usable = (total > MARK_LOG_RESERVE_BYTES) ? (total - MARK_LOG_RESERVE_BYTES) : 0;
-  const size_t used  = LittleFS.usedBytes();
-  if (usable == 0 || used >= usable) { markLogPercent = 100; return; }
-  markLogPercent = static_cast<uint8_t>((static_cast<uint64_t>(used) * 100ULL) / usable);
+  const size_t used  = markLogUsedAtRefresh + markLogAppendedSince;
+  return (total > used) ? (total - used) : 0;
+}
+
+static void markLogNoteAppended(size_t bytes) {
+  markLogAppendedSince += bytes;
+  markLogSetPercent(markLogUsedAtRefresh + markLogAppendedSince);
 }
 
 static void markLogBegin() {
@@ -3518,6 +3557,59 @@ class BufferedFileWriter : public Print {
 };
 uint8_t BufferedFileWriter::buf_[2048];
 
+// A mark or sample is formatted here first, in PSRAM: no flash, so formatting
+// takes a few ms and the tables cannot change under it. Only then is it
+// written to flash, a piece at a time, with the detector running in between.
+class PsramPrint : public Print {
+ public:
+  PsramPrint() = default;
+  PsramPrint(const PsramPrint&) = delete;
+  PsramPrint& operator=(const PsramPrint&) = delete;
+  ~PsramPrint() { if (buf_) heap_caps_free(buf_); }
+  size_t write(uint8_t c) override { return write(&c, 1); }
+  size_t write(const uint8_t* b, size_t n) override {
+    if (failed_ || n == 0) return failed_ ? 0 : n;
+    if (len_ + n > cap_) {
+      size_t want = cap_ ? cap_ : 16384;
+      while (want < len_ + n) want *= 2;
+      void* p = heap_caps_realloc(buf_, want, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      if (!p) { failed_ = true; return 0; }
+      buf_ = static_cast<uint8_t*>(p);
+      cap_ = want;
+    }
+    memcpy(buf_ + len_, b, n);
+    len_ += n;
+    return n;
+  }
+  bool failed() const { return failed_; }
+  const uint8_t* data() const { return buf_; }
+  size_t size() const { return len_; }
+ private:
+  uint8_t* buf_ = nullptr;
+  size_t   len_ = 0;
+  size_t   cap_ = 0;
+  bool     failed_ = false;
+};
+
+// Writes in MARK_WRITE_CHUNK pieces and runs serviceCore() after each, so
+// channel hopping, the queues, alerts and sound keep going (a crowded mark can
+// be 100-200 KB: a second or more of flash time). serviceCore() never saves a
+// mark itself (button and samples run in loop()), so this cannot nest.
+constexpr size_t MARK_WRITE_CHUNK = 4096;
+static bool markWriteCooperatively(File& file, const uint8_t* data, size_t len) {
+  for (size_t off = 0; off < len;) {
+    const size_t n = std::min(MARK_WRITE_CHUNK, len - off);
+    if (file.write(data + off, n) != n) return false;   // storage full mid-write
+    off += n;
+    serviceCore();
+  }
+  return true;
+}
+
+static uint16_t markSampleCount = 0;   // background samples this drive (#SAMPLE n=)
+static void formatMark(Print& f, uint32_t now, bool sawNothing, bool followUp, bool sample,
+                       const uint16_t* order, uint16_t heard, uint16_t& written);
+
 static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
                      uint16_t& heard, uint16_t& written, bool& logFull) {
   heard = 0;
@@ -3525,18 +3617,15 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
   logFull = false;
   if (!markLogReady) return false;
 
-  if (markLogFreeBytes() <= MARK_LOG_RESERVE_BYTES) {
+  if (markLogFreeEstimate() <= MARK_LOG_RESERVE_BYTES && markLogFreeBytes() <= MARK_LOG_RESERVE_BYTES) {
     logFull = true;
     markLogRefreshUsage();     // idle screen switches to LOG:FULL
     return false;
   }
 
-  audioStop();   // the write below blocks loop() (the mark jingle plays after)
-
   File file = LittleFS.open(sample ? SAMPLES_PATH : MARK_LOG_PATH, FILE_APPEND);
   if (!file) return false;
   if (sample && file.size() >= SAMPLES_FILE_MAX) { file.close(); return false; }   // full until uploaded
-  BufferedFileWriter f(file);   // a few big writes instead of ~15 tiny ones per device
 
   // Strongest signal first: whatever you just drove past is near the top.
   // (Collect, then one O(n log n) sort: a full 2048-entry table stays quick.
@@ -3552,12 +3641,41 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
     return ra != rb ? ra > rb : a < b;
   });
 
+  bool ok;
+  {
+    PsramPrint mem;
+    formatMark(mem, now, sawNothing, followUp, sample, order, heard, written);
+    if (!mem.failed()) {
+      ok = markWriteCooperatively(file, mem.data(), mem.size());
+      file.close();
+    } else {
+      // No PSRAM to spare: write straight through, as before. This blocks
+      // loop(), so stop any sound first (the mark jingle plays after).
+      audioStop();
+      BufferedFileWriter f(file);   // a few big writes instead of ~15 tiny ones per device
+      written = 0;
+      if (sample) --markSampleCount; else --markCount;   // the same mark / sample number again
+      formatMark(f, now, sawNothing, followUp, sample, order, heard, written);
+      f.close();
+      ok = !f.failed();
+    }
+  }
+  markLogRefreshUsage();
+  if (!ok) {                      // ran out of room partway: the start of the mark is kept
+    logFull = true;
+    return false;
+  }
+  return true;
+}
+
+// The text of one mark or sample (see saveMark).
+static void formatMark(Print& f, uint32_t now, bool sawNothing, bool followUp, bool sample,
+                       const uint16_t* order, uint16_t heard, uint16_t& written) {
   const bool duringAlert = alertView.active ||
       (lastAlertValid && (now - lastAlertAt) < MARK_ALERT_RECENT_MS);
-  static uint16_t sampleCount = 0;
   if (sample) {
     f.printf("#SAMPLE drive=%lu n=%u type=%s uptime=%lus heard=%u obs_dropped=%lu drops=%lu ble_drops=%lu",
-             static_cast<unsigned long>(bootCount), static_cast<unsigned>(++sampleCount),
+             static_cast<unsigned long>(bootCount), static_cast<unsigned>(++markSampleCount),
              duringAlert ? "DURING_ALERT" : "NO_ALERT",
              static_cast<unsigned long>(now / 1000UL), static_cast<unsigned>(heard),
              static_cast<unsigned long>(obsDrops), static_cast<unsigned long>(totalDrops),
@@ -3733,14 +3851,6 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
     }
     f.print("\n");
   }
-
-  f.close();
-  markLogRefreshUsage();
-  if (f.failed()) {               // ran out of room partway: the start of the mark is kept
-    logFull = true;
-    return false;
-  }
-  return true;
 }
 
 static void printMarkLog() {
@@ -3799,16 +3909,20 @@ static void eraseMarkLog() {
 // time = when it started; at = where its signal was strongest, mph = our
 // speed right there.
 static void journalAlert(const TrackedDevice& d, uint32_t now, bool ongoing, const char* ended) {
-  if (!markLogReady || markLogFreeBytes() <= MARK_LOG_RESERVE_BYTES * 2) return;   // marks come first
+  // Runs in the detection loop: the free-space check is an estimate (see
+  // markLogFreeEstimate), not a walk of the whole file system per line.
+  if (!markLogReady || markLogFreeEstimate() <= MARK_LOG_RESERVE_BYTES * 2) return;   // marks come first
   File f = LittleFS.open(JOURNAL_PATH, FILE_APPEND);
   if (!f) return;
   if (f.size() >= JOURNAL_FILE_MAX) {          // full: the older half goes
     f.close();
     LittleFS.remove(JOURNAL_OLD_PATH);
     LittleFS.rename(JOURNAL_PATH, JOURNAL_OLD_PATH);
+    markLogRefreshUsage();                     // space was freed: a fresh figure to add to
     f = LittleFS.open(JOURNAL_PATH, FILE_APPEND);
     if (!f) return;
   }
+  const size_t sizeBefore = f.size();
   BufferedFileWriter w(f);                      // one write instead of ~10 small ones
   char tag[100];
   gpsTag(tag, sizeof(tag), now, now - d.firstSeen, false);
@@ -3834,8 +3948,10 @@ static void journalAlert(const TrackedDevice& d, uint32_t now, bool ongoing, con
   if (ended)      w.printf(" ended=%s", ended); // e.g. fleet: silenced as Fire/EMS mid-alert
   printTimeline(w, d);
   w.printf(" why=%s\n", why);
+  w.flush();
+  const size_t sizeAfter = f.size();
   w.close();
-  markLogRefreshUsage();
+  markLogNoteAppended(sizeAfter > sizeBefore ? sizeAfter - sizeBefore : 0);
 }
 
 // Before a deliberate reboot: alerts still in range would otherwise never
@@ -3891,26 +4007,39 @@ static void takeMark(uint32_t now, bool sawNothing) {
              sawNothing ? "NOTHING" : "POLICE");
     if (followUp) snprintf(line2, sizeof(line2), "saved again: %u", static_cast<unsigned>(written));
     else          snprintf(line2, sizeof(line2), "saved: %u devices", static_cast<unsigned>(written));
-    if (sawNothing) {
-      audioPlay(JINGLE_MARK_NOTHING, sizeof(JINGLE_MARK_NOTHING) / sizeof(Note), AUDIO_PRIO_BOOT, now);
+    // The save keeps the detector running, so it takes real time (a crowded
+    // mark: a second or more): time the beep from now, not from the press. A
+    // new-alert jingle that started meanwhile is not cut off; the notice shows the mark.
+    const uint32_t after = millis();
+    const bool alertJingle = audio.active && audio.priority >= AUDIO_PRIO_LOW && audio.priority < AUDIO_PRIO_BOOT;
+    if (alertJingle) {
+      // leave it playing
+    } else if (sawNothing) {
+      audioPlay(JINGLE_MARK_NOTHING, sizeof(JINGLE_MARK_NOTHING) / sizeof(Note), AUDIO_PRIO_BOOT, after);
     } else {
-      audioPlay(JINGLE_MARK, sizeof(JINGLE_MARK) / sizeof(Note), AUDIO_PRIO_BOOT, now);
+      audioPlay(JINGLE_MARK, sizeof(JINGLE_MARK) / sizeof(Note), AUDIO_PRIO_BOOT, after);
     }
   } else {
     snprintf(line1, sizeof(line1), "NOT SAVED");
     snprintf(line2, sizeof(line2), logFull ? "LOG FULL: then ERASE" : "flash storage failed");
   }
-  showNotice(line1, line2, now);
+  showNotice(line1, line2, millis());
 }
 
 // Background sample every SAMPLE_INTERVAL_MS: not in the first 2 minutes
 // (still in the driveway), not in web mode, and with a GPS fix only while
 // moving. Silent: nothing on screen, no sound.
+// = the window that types a sample DURING_ALERT, which the review server's
+// signature finder leaves out of its baseline anyway.
+constexpr uint32_t SAMPLE_ALERT_GAP_MS = MARK_ALERT_RECENT_MS;
 static void sampleTick(uint32_t now) {
   static uint32_t lastSample = 0;
   if (maintActive || now < 120000UL) return;
   if (lastSample && !timeReached(now, lastSample + SAMPLE_INTERVAL_MS)) return;
   if (gpsFixFresh(now) && gps.speedMph < SAMPLE_MIN_MPH) return;   // stopped: wait until moving
+  // Not while something is alerting, nor in the SAMPLE_ALERT_GAP_MS after:
+  // a target being passed gets the board's full attention (marks still save).
+  if (alertView.active || (lastAlertValid && (now - lastAlertAt) < SAMPLE_ALERT_GAP_MS)) return;
   lastSample = now;
   uint16_t heard = 0, written = 0;
   bool full = false;
