@@ -5066,11 +5066,14 @@ static void linkHealthTick(LinkPeer& p, bool up, uint32_t now) {
     if (st.setup && !p.setupFail) p.setupFail = st.setup;
   }
   if (up) p.everUp = true;
-  if (p.everUp && p.lastTickAt) {
+  // Gaps count only while this board is listening too: not at home (web mode,
+  // where a helper being updated is not listening on purpose) and not while
+  // one is being updated.
+  if (p.everUp && p.lastTickAt && !maintActive && !linkUpdating) {
     const bool listening = up && (st.flags & 2);
     if (!listening) p.downMs += now - p.lastTickAt;
   }
-  if (p.up && !up) ++p.gone;
+  if (p.up && !up && !maintActive && !linkUpdating) ++p.gone;
   p.lastTickAt = now;
 }
 

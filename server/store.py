@@ -1149,9 +1149,9 @@ class Store:
         return {"mac": mac, "vendor": self.vendor(mac), "alerts": alerts, "heard_in": heard,
                 "fixed": fixed, "moves": moving}
 
+    @cached
     def repeat(self):
         with self.db() as c:
-            saw = self._saw(c)
             marks = {m["id"]: m for m in self._marks(c)}
             # Devices that beeped on two or more DRIVES (several taps on one drive
             # count once), and what you said on each drive: confirmed (a police
@@ -1526,7 +1526,7 @@ class Store:
                 if vendor == "(random)" and mac not in alerted:
                     continue
                 places = []
-                for d, t, la, lo in p:
+                for _d, _t, la, lo in p:
                     if all(dist_m(la, lo, q[0], q[1]) > place_m for q in places):
                         places.append((la, lo))
                 if len(places) >= min_places:
@@ -1571,6 +1571,7 @@ class Store:
         out.sort(key=lambda e: (not (e["alerted"] or e["hint"]), not e["with_you"], -e["places"]))
         return out[:300]
 
+    @cached
     def police(self):
         """For each police sighting: what was heard there that is rarely heard anywhere else."""
         with self.db() as c:

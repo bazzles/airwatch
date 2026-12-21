@@ -251,7 +251,8 @@ with tempfile.TemporaryDirectory() as d:
     req = urllib.request.Request(base + "/upload?kind=samples&drive=8", data=b"not zlib", method="POST",
                                  headers={"X-AirWatch-Token": "t0ken", "X-AirWatch-Encoding": "zlib"})
     try:
-        urllib.request.urlopen(req); assert False
+        urllib.request.urlopen(req)
+        raise AssertionError("a bad compressed upload was accepted")
     except urllib.error.HTTPError as e:
         assert e.code == 400
 
