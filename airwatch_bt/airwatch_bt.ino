@@ -51,8 +51,8 @@
   #error "BLE 5 is off: build_opt.h (next to this file) is missing - it switches BLE 5 on"
 #endif
 
-// Full time: the window is the whole interval. With long range on (the
-// default with the main board's "bt coded on") the two radio modes get half
+// Full time: the window is the whole interval. With long range on (only
+// with the main board's "bt coded on") the two radio modes get half
 // each, 100 % in all: the same window on both, as NimBLE sets them, and never
 // more than the radio has (asking for 100 % in both may be refused).
 constexpr uint16_t SCAN_INTERVAL_MS     = 100;

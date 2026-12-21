@@ -69,6 +69,19 @@ int main(int argc, char** argv) {
                      (f.size() > 3 ? "  " + f[3] : ""));
     }
   }
+  // MATCH_TOKEN_START (BLE and WPS brand names): a brand inside a longer word is not that brand.
+  struct { const char* text; const char* pat; bool want; } modeCases[] = {
+    {"AXON BODY 3", "AXON", true},   {"AXON3-X1234", "AXON", true}, {"AXONCAM", "AXON", true},
+    {"MY-AXON", "AXON", true},       {"JAXONS-LAPTOP", "AXON", false}, {"JAXON'S BUDS", "AXON", false},
+    {"MAXON", "AXON", false},        {"SAXONY", "AXON", false},     {"TASER 7", "TASER", true},
+    {"TASER7", "TASER", true},       {"STASER", "TASER", false},
+  };
+  for (const auto& c : modeCases) {
+    if (patternMatches(c.text, c.pat, MATCH_TOKEN_START) != c.want) {
+      ++wrong;
+      std::cerr << "TOKEN_START: \"" << c.text << "\" vs " << c.pat << " should be " << (c.want ? "a match" : "no match") << "\n";
+    }
+  }
   std::cout << n << " names checked against the board's code";
   if (!todo.empty()) {
     std::cout << "; " << proposals << " where today's rules and what they should do differ:\n";

@@ -689,7 +689,7 @@ def _tab(name):
     return _h[i:_h.index("};", i)]
 _cat = {"CAT_HIGH_CONF": "police", "CAT_LOW_CONF": "maybe", "CAT_MINOR": "minor"}
 _mode = {"MATCH_EXACT": "exact", "MATCH_PREFIX": "prefix", "MATCH_SUBSTRING": "substring",
-         "MATCH_WORD": "word", "MATCH_TOKEN_END": "token_end"}
+         "MATCH_WORD": "word", "MATCH_TOKEN_END": "token_end", "MATCH_TOKEN_START": "token_start"}
 assert [(p, l, _cat[c], _mode[m]) for p, l, c, m in re.findall(
     r'\{"([^"]*)",\s*"([^"]*)",\s*(CAT_\w+),\s*(MATCH_\w+)\}', _tab("const SSIDTarget ssidTargets[]"))] == \
     [tuple(t) for t in _fl.SSID_TARGETS], "server/fleet.py SSID_TARGETS differs from airwatch_match.h"
@@ -706,6 +706,7 @@ for _line in _read("tools", "fleet_cases.txt").decode().splitlines():
     assert _fl.decide(_name)[0] == _now, (_name, _fl.decide(_name), _now)
     _n += 1
 assert _n >= 50
+assert _fl.matches("AXON3-X1234", "AXON", "token_start") and not _fl.matches("JAXONS-LAPTOP", "AXON", "token_start")
 assert _fl.word_continues("TRANSITION HOUSE", "TRANSIT") and not _fl.word_continues("HenricoFire", "FIRE")
 with tempfile.TemporaryDirectory() as d:
     day = os.path.join(d, "2026-11-27")
