@@ -10,7 +10,7 @@
 //   oled_096 = false), 12 mm buzzer ring, WS2812B LED ring
 // - Roof: the v4.3 exposed GPS ceramic antenna pocket, at the back (between the middle
 //   antenna and the lid), the 6x6 button seat at the front left, and three RP-SMA bulkhead
-//   holes across the width
+//   holes across the width, labelled BT / 5G / MAIN
 // - GPS module: plugs into its own 5-pin female header (G1) on the perfboard, upside down
 //   (shield up), like the XIAOs, under the middle antenna and close to the antenna pocket,
 //   so it slides in with the board
@@ -168,6 +168,8 @@ btn_pitch  = 5.0;
 btn_leg_d  = 1.4;
 btn_seat_d = 0.6;
 sma_hole   = 6.7;           // RP-SMA bulkhead, 1/4"-36 thread
+sma_labels = ["BT", "5G", "MAIN"];   // debossed in the roof in front of each bulkhead (left to right)
+sma_label_dy = 10.5;        // label centre this far in front of the bulkhead (clear of its nut / antenna base)
 
 // Vents (side walls), two rows of three per side, both above the board: the board fills
 // the case's width and nearly its depth, so the space under it is all but sealed from the
@@ -425,6 +427,13 @@ module shell() {
 
       // Three RP-SMA bulkhead holes (teardrop)
       for (s = smas) translate([s[0], s[1], H - 1]) tear_z(sma_hole, wall + 2);
+
+      // Antenna labels, readable from the front (debossed into the roof's outside)
+      for (i = [0 : len(smas) - 1])
+        translate([smas[i][0], smas[i][1] - sma_label_dy, H + wall - label_deep])
+          linear_extrude(label_deep + 1)
+            text(sma_labels[i], size = label_size, halign = "center", valign = "center",
+                 font = "Liberation Sans:style=Bold");
 
       // 6x6 tact button leg holes + shallow glue seat
       for (b = btns) {

@@ -613,8 +613,9 @@ supports; shell front-face down, lid outside down). Outside it measures about
 - **Roof:** the v4.3 GPS ceramic antenna pocket, at the back (between the middle antenna
   and the lid, right above the GPS module), the button seat at the front left
   (`button2 = true` adds a second seat in the mirror spot), and three RP-SMA bulkhead
-  holes spread across the width. The two 2.4 GHz radios
-  (Bluetooth and main) go on the outer two, the C5 in the middle.
+  holes spread across the width, labelled BT / 5G / MAIN in front of each (debossed, read from
+  the front). The two 2.4 GHz radios (Bluetooth left, main right) go on the outer two, as far
+  apart as the roof allows; the C5's dual-band antenna in the middle.
 - **GPS module:** plugs into its own 5-pin female header (G1) on the perfboard, upside
   down with its shield up, under the middle antenna, so it slides in with the board.
 - **Lid:** 4 mm thick, 4 × M3 × 8 socket-head screws into heat-set inserts (Ruthex M3 × 5.7), one in

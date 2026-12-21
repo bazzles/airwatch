@@ -162,18 +162,29 @@ empty space at the front corners as the board goes in. In order:
 1. Screen first, with the case empty: four M2 x 4 mm self-tapping screws from behind,
    through its corner holes into the posts on the inside of the front wall (a long
    screwdriver, at least 80 mm, through the back opening). Jumper wires onto its pins.
-2. Antennas' bulkheads in the roof, LED and buzzer into their rings, button into its seat,
-   GPS antenna into its pocket at the back of the roof.
-3. With the board just behind the case: screw in the screen, LED, buzzer and button
-   wires, plug the GPS lead into the module and the three pigtails into the XIAOs.
+2. Antennas' bulkheads in the roof, LED and buzzer into their rings, button into its seat.
+   GPS antenna into its pocket at the back of the roof, from outside, its lead fed down
+   through the hole in the pocket's floor into the case.
+3. With the board fully behind the case, **without the GPS module on G1**: screw in the
+   screen, LED, buzzer and button wires.
    Dress the screen's four wires sideways or up right behind their jumper sockets
    (or solder them straight to the screen's pins, with heat-shrink, instead of using
    sockets), and the LED's wires down and toward the front-left corner: both pass
    close to other parts as the board goes in.
-4. Slide the board in, folding the spare wire forward; then the lid.
+4. Slide the board in until about 5 cm still sticks out of the back: the three XIAOs and
+   G1 are then outside the case. Plug the GPS antenna's lead into the module (its socket
+   is underneath once the module is upside down, so it can't be reached later), push the
+   module onto G1, then plug the three pigtails into the XIAOs: left bulkhead to the
+   Bluetooth board, middle bulkhead (the dual-band antenna) to the C5 on the right, right
+   bulkhead to the main board in the middle (the two 2.4 GHz antennas sit as far apart as
+   the roof allows, so those two pigtails cross).
+5. Slide the board home, folding the pigtails' spare length over the XIAOs (there is
+   15 mm of room above them); then the lid.
 
-Each board's antenna connector gets a short pigtail to an SMA socket in the case. The
-**dual-band** antenna (5.15-5.85 GHz) goes to the C5.
+Each board's antenna connector gets a pigtail to an RP-SMA bulkhead in the roof:
+**10 to 15 cm** long, so it reaches the XIAO while the board is still 5 cm out (step 4);
+thin coax (RG1.13 or RG178) folds away most easily. The GPS antenna's lead needs about
+6 cm for the same step. The **dual-band** antenna (5.15-5.85 GHz) goes to the C5.
 
 ## Wire list
 
