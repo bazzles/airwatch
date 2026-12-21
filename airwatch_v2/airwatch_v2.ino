@@ -458,9 +458,25 @@ constexpr uint32_t WIFI_STALL_REARM_MS        = 60000;
 constexpr uint32_t BLE_STALL_RESTART_MS       = 120000;
 
 // Static Allocation Limits
-// Only frames that already matched a signature are queued, so this stays
-// nearly empty; 10 x 556 bytes is plenty and frees RAM for the mark table.
+// Only frames that already matched a signature are queued (~1.1 KB each).
+// With PSRAM the management queue gets MGMT_IE_QUEUE_SIZE_PSRAM slots, enough
+// to ride out a loop() stall in a busy area; without it, 10 in internal RAM.
 constexpr size_t MGMT_IE_QUEUE_SIZE           = 10;
+constexpr size_t MGMT_IE_QUEUE_SIZE_PSRAM     = 48;
+// Per-device coalescing in the capture callback, before the queues: the first
+// frame of an address always goes through; after that header / data frames
+// (no new name evidence) at most once per HDR_COALESCE_MS for the same
+// transmitter and receiver, which still feeds the heartbeat 5x a second.
+// Fire/EMS/transit-named beacons that match nothing else: once per
+// FLEET_COALESCE_MS per BSSID, far inside the 30 s encounter gap that keeps
+// them (and their sibling radios) silenced.
+constexpr uint32_t HDR_COALESCE_MS            = 200;
+constexpr uint32_t FLEET_COALESCE_MS          = 1000;
+// Watch list: addresses the capture filter lets through although no static
+// signature matches them - the server's known police units (with their
+// sibling radios) and devices alerting right now (on a name or WPS match).
+constexpr size_t   WATCH_MAX                  = 32;
+constexpr uint32_t WATCH_REFRESH_MS           = 250;
 constexpr size_t HEADER_QUEUE_SIZE            = 64;
 constexpr size_t BLE_QUEUE_SIZE               = 24;
 constexpr size_t RAW_IE_MAX                   = 1024;   // was 512: drives showed 2-21 longer frames cut off each
@@ -948,8 +964,8 @@ struct MgmtIeEvent {
   uint16_t    ieLen;
   uint8_t     ieData[RAW_IE_CAPTURE_MAX];
 };
-// Copied into the queue (MGMT_IE_QUEUE_SIZE slots, ~10.7 KB at 1024 bytes of
-// elements) from a static buffer in the Wi-Fi callback - never the stack.
+// Copied into the queue (mgmtIeQueueCap slots: 48 x ~1.1 KB in PSRAM, or 10 in
+// internal RAM) from a static buffer in the Wi-Fi callback - never the stack.
 static_assert(sizeof(MgmtIeEvent) <= 1100, "MgmtIeEvent exceeds safe boundary limit");
 
 struct BleEvent {
@@ -1245,7 +1261,8 @@ QueueHandle_t bleQueue    = nullptr;
 StaticQueue_t mgmtIeQueueControl;
 StaticQueue_t headerQueueControl;
 StaticQueue_t bleQueueControl;
-alignas(4) uint8_t mgmtIeQueueStorage[MGMT_IE_QUEUE_SIZE * sizeof(MgmtIeEvent)];
+uint8_t*     mgmtIeQueueStorage = nullptr;   // PSRAM when there is some (tasks only touch it)
+size_t       mgmtIeQueueCap     = MGMT_IE_QUEUE_SIZE;
 alignas(4) uint8_t headerQueueStorage[HEADER_QUEUE_SIZE * sizeof(HeaderEvent)];
 alignas(4) uint8_t bleQueueStorage[BLE_QUEUE_SIZE * sizeof(BleEvent)];
 
@@ -1266,6 +1283,19 @@ size_t       recentCap   = 0;
 bool         recentInPsram = false;
 bool         dumpInProgress = false;    // mark log is printing: hold other serial output
 ObsThrottle wifiObsThrottle;     // touched only by the Wi-Fi task
+ObsThrottle wifiCapThrottle;     // Wi-Fi task: per-device coalescing before the queues
+volatile uint32_t capCoalesced = 0;   // frames not queued because the same device was queued just before
+
+// Watch list (see WATCH_MAX): loop() rebuilds the inactive copy, then flips
+// watchActive; the capture callbacks only read the active one, never lock.
+struct WatchList {
+  uint8_t n;
+  uint8_t mac[WATCH_MAX][6];
+  bool    unit[WATCH_MAX];       // a known police unit: its sibling radios count too
+};
+WatchList        watchLists[2];
+volatile uint8_t watchActive = 0;
+volatile uint32_t watchHits  = 0;   // frames let through by the watch list alone
 ObsThrottle bleObsThrottle;      // touched only by the BLE host task
 
 #if ENABLE_LINK
@@ -1305,6 +1335,7 @@ portMUX_TYPE linkMux = portMUX_INITIALIZER_UNLOCKED;
 LinkParser   linkParseBt, linkParseC5;          // 1.2 KB each: static, never on a stack
 static void linkHealthPrint(Print& f, const LinkPeer& p, const char* tag, uint32_t badFrames);
 ObsThrottle  linkWifiObsThrottle;             // touched only by the link task
+ObsThrottle  linkWifiCapThrottle;             // link task: per-device coalescing before the queues
 ObsThrottle  linkBleObsThrottle;
 volatile uint32_t linkWifiFrames = 0, linkBleAdverts = 0;
 volatile bool     linkUpdating   = false;       // a helper is being updated: its data is ignored
@@ -2524,6 +2555,58 @@ static bool isKnownUnit(const uint8_t mac[6]) {
   return false;
 }
 
+// loop(): rebuilds the capture callbacks' watch list (see WATCH_MAX). Known
+// police units first, then Wi-Fi devices alerting now that no static address
+// signature covers (those already pass the filter).
+static void watchListTick(uint32_t now) {
+  static uint32_t lastAt = 0;
+  if (lastAt && !timeReached(now, lastAt + WATCH_REFRESH_MS)) return;
+  lastAt = now;
+  const uint8_t next = static_cast<uint8_t>((__atomic_load_n(&watchActive, __ATOMIC_ACQUIRE) & 1) ^ 1);
+  WatchList& w = watchLists[next];
+  uint8_t n = 0;
+  for (size_t i = 0; i < numQuietRouters && n < WATCH_MAX; ++i) {
+    if (!quietRouters[i].unit) continue;
+    memcpy(w.mac[n], quietRouters[i].mac, 6);
+    w.unit[n++] = true;
+  }
+  for (size_t i = 0; i < DEVICE_CACHE_SIZE && n < WATCH_MAX; ++i) {
+    const TrackedDevice& d = deviceCache[i];
+    if (!d.valid || d.suppressed || d.quietCap || d.src != SRC_WIFI || d.echoOnly || d.tier < TIER_LOW) continue;
+    if ((now - d.lastSeen) >= PRESENCE_TIMEOUT_MS || isGroupMac(d.mac)) continue;
+    if (matchEligiblePrefixMac(d.mac)) continue;     // its address passes the filter already
+    memcpy(w.mac[n], d.mac, 6);
+    w.unit[n++] = false;
+  }
+  w.n = n;
+  __atomic_store_n(&watchActive, next, __ATOMIC_RELEASE);
+}
+
+// A known police unit by its exact address, or a router's derived address
+// (first byte changed, the rest the same or a small step). Not same-maker
+// neighbours by serial: for a frame with no signature at all, those would make
+// another agency's or a consumer's adjacent card alert as POLICE.
+static bool isKnownUnitStrict(const uint8_t mac[6]) {
+  for (size_t i = 0; i < numQuietRouters; ++i) {
+    const QuietRouter& q = quietRouters[i];
+    if (!q.unit) continue;
+    if (memcmp(q.mac, mac, 6) == 0) return true;
+    if (q.mac[0] != mac[0] && macsAreSiblings(q.mac, mac)) return true;
+  }
+  return false;
+}
+
+// A live, not silenced, alerting Wi-Fi device (for frames let through by the watch list).
+static bool isLiveAlerting(const uint8_t mac[6], uint32_t now) {
+  for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
+    const TrackedDevice& d = deviceCache[i];
+    if (d.valid && memcmp(d.mac, mac, 6) == 0)     // the same rules as watchListTick
+      return !d.suppressed && !d.quietCap && d.src == SRC_WIFI && !d.echoOnly && d.tier >= TIER_LOW &&
+             (now - d.lastSeen) < PRESENCE_TIMEOUT_MS;
+  }
+  return false;
+}
+
 // "MAC@lat,lon" entries separated by ';' (or new lines), added to the list.
 // Returns how many entries could not be read.
 static size_t parseQuietRouters(const char* list) {
@@ -2907,7 +2990,14 @@ static void sanitizeText(char* dst, size_t cap, const uint8_t* src, size_t len) 
 // True if this address has not been reported within OBS_THROTTLE_MS.
 // salt separates kinds of frame from one address, so a router's beacons
 // (which carry its name and vendor details) are not starved by its data.
+static bool throttlePass(ObsThrottle& t, const uint8_t mac[6], uint32_t now, uint32_t salt, uint32_t windowMs);
 static bool obsThrottlePass(ObsThrottle& t, const uint8_t mac[6], uint32_t now, uint32_t salt = 0) {
+  return throttlePass(t, mac, now, salt, OBS_THROTTLE_MS);
+}
+
+// One pass per key (address + salt) per windowMs. A slot shared by two keys
+// lets both through: it never holds back an address it has not seen.
+static bool throttlePass(ObsThrottle& t, const uint8_t mac[6], uint32_t now, uint32_t salt, uint32_t windowMs) {
   uint32_t key = (static_cast<uint32_t>(mac[2]) << 24) | (static_cast<uint32_t>(mac[3]) << 16) |
                  (static_cast<uint32_t>(mac[4]) << 8)  |  static_cast<uint32_t>(mac[5]);
   key ^= ((static_cast<uint32_t>(mac[0]) << 8) | mac[1]) * 2654435761UL;
@@ -2916,10 +3006,38 @@ static bool obsThrottlePass(ObsThrottle& t, const uint8_t mac[6], uint32_t now, 
   uint32_t* const keys = t.key ? t.key : t.smallKey;
   uint32_t* const ats  = t.key ? t.at  : t.smallAt;
   const size_t slot = (key ^ (key >> 7) ^ (key >> 15)) % (t.slots ? t.slots : OBS_THROTTLE_SLOTS);
-  if (keys[slot] == key && (now - ats[slot]) < OBS_THROTTLE_MS) return false;
+  if (keys[slot] == key && (now - ats[slot]) < windowMs) return false;
   keys[slot] = key;
   ats[slot]  = now;
   return true;
+}
+
+// Capture callbacks: is this transmitter on the watch list?
+static bool watchListHas(const uint8_t mac[6]) {
+  const WatchList& w = watchLists[__atomic_load_n(&watchActive, __ATOMIC_ACQUIRE) & 1];
+  const uint8_t n = w.n < WATCH_MAX ? w.n : WATCH_MAX;
+  for (uint8_t i = 0; i < n; ++i) {
+    const uint8_t* m = w.mac[i];
+    if (m[1] != mac[1] || m[2] != mac[2]) continue;   // quick reject (siblings share these too)
+    if (memcmp(m, mac, 6) == 0) return true;
+    if (w.unit[i] && macsAreSiblings(m, mac)) return true;
+  }
+  return false;
+}
+
+// A short hash of an address, to key the coalescing.
+static inline uint32_t macSalt(const uint8_t mac[6]) {
+  return ((static_cast<uint32_t>(mac[3]) << 16) | (static_cast<uint32_t>(mac[4]) << 8) | mac[5]) * 0x9E3779B1UL ^ mac[0];
+}
+
+// Coalescing key salt for a frame: its receiver AND the addresses behind the
+// AP (addr3, WDS addr4), so a police laptop that shows up only as the sender
+// or destination behind a busy router never shares a slot with its other traffic.
+static inline uint32_t frameSalt(const HeaderEvent& h) {
+  const uint32_t s3 = macSalt(h.addr3);
+  uint32_t salt = macSalt(h.addr1) ^ ((s3 << 13) | (s3 >> 19));
+  if (h.hasAddr4) salt ^= macSalt(h.addr4) * 0x85EBCA6BUL;
+  return salt;
 }
 
 // Wi-Fi task: note the transmitter of any frame, matched or not.
@@ -3580,7 +3698,7 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
   // (used / size) and tracked devices pushed out of a full cache.
   f.printf(" ie_over=%lu q_ie=%u/%u q_hdr=%u/%u q_ble=%u/%u evicted=%lu",
            static_cast<unsigned long>(ieFramesOverCaptureLimit),
-           static_cast<unsigned>(mgmtQueueWatermarkBoot), static_cast<unsigned>(MGMT_IE_QUEUE_SIZE),
+           static_cast<unsigned>(mgmtQueueWatermarkBoot), static_cast<unsigned>(mgmtIeQueueCap),
            static_cast<unsigned>(headerQueueWatermarkBoot), static_cast<unsigned>(HEADER_QUEUE_SIZE),
            static_cast<unsigned>(bleQueueWatermarkBoot), static_cast<unsigned>(BLE_QUEUE_SIZE),
            static_cast<unsigned long>(cacheEvictions));
@@ -4075,10 +4193,12 @@ static void wifiCapture(const uint8_t* payload, uint16_t sigLen, wifi_promiscuou
 
 #if ENABLE_LINK
   ObsThrottle* const throttle = fromLink ? &linkWifiObsThrottle : &wifiObsThrottle;
+  ObsThrottle& capThrottle    = fromLink ? linkWifiCapThrottle : wifiCapThrottle;
   if (fromLink) bump(linkWifiFrames);
   else
 #else
   ObsThrottle* const throttle = &wifiObsThrottle;
+  ObsThrottle& capThrottle    = wifiCapThrottle;
 #endif
   bump(wifiFramesSeen);     // proof of life for the sniffer watchdog
 
@@ -4090,6 +4210,10 @@ static void wifiCapture(const uint8_t* payload, uint16_t sigLen, wifi_promiscuou
   const bool prefixHit = headerHasTargetPrefix(header) ||
       (type == WIFI_PKT_MGMT && (header.subtype == 0x08 || header.subtype == 0x05) &&
        matchDerivedApPrefix(header.addr2));
+  // Not a static signature, but a known police unit or a device alerting now:
+  // its data and other frames are wanted too (presence, signal strength).
+  const bool watched = !prefixHit && !isGroupMac(header.addr2) && watchListHas(header.addr2);
+  const uint32_t nowMs = millis();
 
   if (type == WIFI_PKT_MGMT) {
     // Association (0x00) / reassociation (0x02) requests: a device joining a
@@ -4163,9 +4287,27 @@ static void wifiCapture(const uint8_t* payload, uint16_t sigLen, wifi_promiscuou
       // from an address we do not track: multi-SSID routers send them from a
       // derived BSSID (02:30:44:... next to the Cradlepoint 00:30:44:...), and
       // silencing that one silences its sibling radios too.
-      if (!prefixHit && !ssidHit && !ignoredSsid && !parsed.remoteId && parsed.wpsMatch == nullptr) {
+      const bool fleetOnly = ignoredSsid && !prefixHit && !ssidHit && !watched &&
+                             !parsed.remoteId && parsed.wpsMatch == nullptr;
+      if (!prefixHit && !ssidHit && !ignoredSsid && !watched && !parsed.remoteId && parsed.wpsMatch == nullptr) {
         bump(mgmtFramesFiltered);
         return;
+      }
+      if (fleetOnly) {
+        // A Fire/EMS/transit name and nothing else: loop() uses it only from a
+        // beacon / probe response (to silence that router), and once a second is plenty.
+        if (header.subtype != 0x08 && header.subtype != 0x05) { bump(mgmtFramesFiltered); return; }
+        if (!throttlePass(capThrottle, header.addr2, nowMs, 0xF1EE7000UL, FLEET_COALESCE_MS)) {
+          bump(capCoalesced);
+          return;
+        }
+      } else if (watched && !prefixHit && !ssidHit && !ignoredSsid && !parsed.remoteId && parsed.wpsMatch == nullptr) {
+        // On the watch list only: no name evidence in it, so the same coalescing as header frames.
+        if (!throttlePass(capThrottle, header.addr2, nowMs, frameSalt(header), HDR_COALESCE_MS)) {
+          bump(capCoalesced);
+          return;
+        }
+        bump(watchHits);
       }
 
       // Static: each caller (the Wi-Fi task, the link task) handles one frame
@@ -4181,7 +4323,7 @@ static void wifiCapture(const uint8_t* payload, uint16_t sigLen, wifi_promiscuou
 
       bump(selectedFrames);
       bump(selectedMgmtIeFrames);
-      if (xQueueSend(mgmtIeQueue, &event, 0) != pdTRUE) {
+      if (!mgmtIeQueue || xQueueSend(mgmtIeQueue, &event, 0) != pdTRUE) {
         bump(totalDrops);
         bump(mgmtIeDrops);
       }
@@ -4191,7 +4333,14 @@ static void wifiCapture(const uint8_t* payload, uint16_t sigLen, wifi_promiscuou
 
   observeWifiFrame(header, nullptr, 0, nullptr, 0, throttle);
 
-  if (!prefixHit) return;
+  if (!prefixHit && !watched) return;
+  // Header / data frames carry no names: once per HDR_COALESCE_MS for the
+  // same transmitter and receiver (the first one always goes through).
+  if (!throttlePass(capThrottle, header.addr2, nowMs, frameSalt(header), HDR_COALESCE_MS)) {
+    bump(capCoalesced);
+    return;
+  }
+  if (watched) bump(watchHits);
 
   bump(selectedFrames);
   bump(selectedHeaderFrames);
@@ -4346,7 +4495,14 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
   if (wpsMatch)     { ++wpsHitsTotal;    wpsTargetHits[matchedWpsIdx]++; }
 
   // --- The transmitter itself: one frame is enough. ---
-  if ((prefixMatch2 || ssidMatch || wpsMatch || isRemoteId) && !isGroupMac(event.addr2)) {
+  // With no signature in this frame, a known police unit still counts (POLICE,
+  // below), and a device alerting now still gets this sighting for its
+  // presence and signal strength - nothing more (presenceOnly).
+  const bool anyMatch2   = prefixMatch2 || ssidMatch || wpsMatch || isRemoteId;
+  const bool groupAddr2  = isGroupMac(event.addr2);
+  const bool knownUnit2  = !groupAddr2 && (anyMatch2 ? isKnownUnit(event.addr2) : isKnownUnitStrict(event.addr2));
+  const bool presenceOnly = !anyMatch2 && !knownUnit2 && !groupAddr2 && isLiveAlerting(event.addr2, now);
+  if ((anyMatch2 || knownUnit2 || presenceOnly) && !groupAddr2) {
     Sighting s{};
     memcpy(s.mac, event.addr2, 6);
     s.src     = SRC_WIFI;
@@ -4424,12 +4580,19 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
     if (isWildcardProbe && prefixMatch2)  s.reasons |= REASON_WILDCARD_PROBE;
     if (event.frameType == WIFI_PKT_DATA) s.reasons |= REASON_DATA_FRAME;
 
-    if (isKnownUnit(event.addr2)) {          // confirmed before: POLICE, whatever matched
+    if (knownUnit2) {                        // confirmed before: POLICE, whatever matched
       high = true;
       s.quiet = false;
       considerLabel(s, KNOWN_UNIT_LABEL, LABEL_RANK_KNOWN);
     }
     s.tier = high ? TIER_HIGH : low ? TIER_LOW : TIER_ECHO;
+    if (presenceOnly) {                     // keeps it present; its tier, reasons and names stay what earned it
+      s.tier    = TIER_NONE;
+      s.reasons = 0;
+      s.asked   = nullptr;
+      s.wps     = nullptr;
+      s.label   = nullptr;
+    }
     noteSighting(s, now);
   }
 
@@ -5849,7 +6012,7 @@ static void outputDiagnostics(uint32_t now) {
                 static_cast<unsigned long>(mgmtFramesSeen));
   Console.printf("MgmtQ: %u/%u P:%u/%u D:%lu | HeaderQ: %u/%u P:%u/%u D:%lu\n",
                 static_cast<unsigned>(uxQueueMessagesWaiting(mgmtIeQueue)),
-                static_cast<unsigned>(MGMT_IE_QUEUE_SIZE),
+                static_cast<unsigned>(mgmtIeQueueCap),
                 mgmtMark, mgmtQueueWatermarkBoot,
                 static_cast<unsigned long>(mgmtIeDrops),
                 static_cast<unsigned>(uxQueueMessagesWaiting(headerQueue)),
@@ -5863,6 +6026,10 @@ static void outputDiagnostics(uint32_t now) {
                 static_cast<unsigned long>(bleCodedAdvertsSeen),
                 static_cast<unsigned long>(bleMatches),
                 static_cast<unsigned long>(bleDrops));
+  Console.printf("Coalesced (same device just queued): %lu | Watch list: %u addresses, %lu frames let through\n",
+                static_cast<unsigned long>(capCoalesced),
+                static_cast<unsigned>(watchLists[watchActive & 1].n),
+                static_cast<unsigned long>(watchHits));
   Console.printf("Selected MgmtIE/Header: %lu/%lu | Cache: %u/%u (evictions %lu)\n",
                 static_cast<unsigned long>(selectedMgmtIeFrames),
                 static_cast<unsigned long>(selectedHeaderFrames),
@@ -8181,11 +8348,23 @@ void setup() {
   parseHomeBssids(HOME_WIFI_BSSID);   // read by the capture callback: fill it before promiscuous mode
 #endif
 
-  mgmtIeQueue = xQueueCreateStatic(
-      MGMT_IE_QUEUE_SIZE,
-      sizeof(MgmtIeEvent),
-      mgmtIeQueueStorage,
-      &mgmtIeQueueControl);
+  // Tasks only (Wi-Fi, link) send to it, never an interrupt: PSRAM is fine.
+  if (psramFound()) {
+    mgmtIeQueueStorage = static_cast<uint8_t*>(heap_caps_malloc(MGMT_IE_QUEUE_SIZE_PSRAM * sizeof(MgmtIeEvent),
+                                                                MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (mgmtIeQueueStorage) mgmtIeQueueCap = MGMT_IE_QUEUE_SIZE_PSRAM;
+  }
+  if (!mgmtIeQueueStorage) {
+    mgmtIeQueueStorage = static_cast<uint8_t*>(heap_caps_malloc(MGMT_IE_QUEUE_SIZE * sizeof(MgmtIeEvent),
+                                                                MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    mgmtIeQueueCap = MGMT_IE_QUEUE_SIZE;
+  }
+  if (mgmtIeQueueStorage)
+    mgmtIeQueue = xQueueCreateStatic(
+        mgmtIeQueueCap,
+        sizeof(MgmtIeEvent),
+        mgmtIeQueueStorage,
+        &mgmtIeQueueControl);
 
   headerQueue = xQueueCreateStatic(
       HEADER_QUEUE_SIZE,
@@ -8214,9 +8393,9 @@ void setup() {
   }
   // The "reported this second" throttles: 8x bigger in PSRAM (tasks only touch them).
   if (psramFound()) {
-    ObsThrottle* all[] = {&wifiObsThrottle, &bleObsThrottle
+    ObsThrottle* all[] = {&wifiObsThrottle, &bleObsThrottle, &wifiCapThrottle
 #if ENABLE_LINK
-                          , &linkWifiObsThrottle, &linkBleObsThrottle
+                          , &linkWifiObsThrottle, &linkBleObsThrottle, &linkWifiCapThrottle
 #endif
                          };
     for (ObsThrottle* t : all) {
@@ -8365,7 +8544,7 @@ void setup() {
                 static_cast<unsigned>(sizeof(HeaderEvent)),
                 static_cast<unsigned>(sizeof(BleEvent)));
   Console.printf("[INIT] Queues: mgmt %u, header %u, ble %u entries\n",
-                static_cast<unsigned>(MGMT_IE_QUEUE_SIZE),
+                static_cast<unsigned>(mgmtIeQueueCap),
                 static_cast<unsigned>(HEADER_QUEUE_SIZE),
                 static_cast<unsigned>(BLE_QUEUE_SIZE));
   Console.printf("[INIT] Target cache: %u slots (%u bytes)\n",
@@ -8505,6 +8684,7 @@ static void serviceCore() {
   }
 
   if (!maintActive) wifiWatchdog(now);
+  watchListTick(now);
 #if ENABLE_BLE_SCAN
   bleWatchdog(now);
 #endif
