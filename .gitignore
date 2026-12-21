@@ -1,5 +1,7 @@
 # Your Wi-Fi and web passwords: never commit
 secrets.h
+# The receiver's token and page password (server/.env.example is the template)
+.env
 
 # Build output
 build/

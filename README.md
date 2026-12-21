@@ -368,10 +368,16 @@ home Wi-Fi.
 **1. Start the receiver** on any always-on machine (Docker host, LXC, NAS, Pi).
 GitHub builds it as `ghcr.io/nullexxx/airwatch-receiver:latest`, for both PCs
 and Raspberry Pis.
-- **Docker Compose:** set your own token in `server/docker-compose.yml`, then
-  run `docker compose up -d` in that folder.
+- **Docker Compose:** copy `server/.env.example` to `server/.env` and fill in
+  both values (make each with `openssl rand -hex 24`; the token is also
+  `UPLOAD_TOKEN` in `secrets.h`), then run `docker compose up -d` in that
+  folder. The stack won't start without them, and the receiver refuses the old
+  example values.
 - **Arcane, Portainer or similar:** create a new stack or project, paste the
-  contents of `server/docker-compose.yml`, change the token, and deploy.
+  contents of `server/docker-compose.yml`, put `AIRWATCH_TOKEN` and
+  `AIRWATCH_UI_PASSWORD` in the stack's environment (.env) and deploy.
+- **Only on your network:** to publish the port on the server's LAN address
+  only, write it as `"192.168.1.50:8077:8077"` (that machine's address).
 
 Without Docker, it runs on any machine with Python 3, and needs nothing else:
 
@@ -674,9 +680,14 @@ Three boards, one job each, managed as one device:
   counts time gone or not listening once a helper had been heard. The Board
   tab's Capture health shows them, and a drive whose coverage was not full
   (gone or not listening 10 s or more, 0.5 % or more lost on the way, a setup
-  step that failed, or a helper that was there on the drives before and never
-  connected) is marked **incomplete** there, on the drive's page and under
-  Needs you.
+  step that failed, a 5 GHz channel the radio would not tune to while cycling
+  (`c5_chfail=` / `c5_chfail_ch=`), a helper that was there on the drives
+  before and never connected, or the main board's own Wi-Fi listening going
+  silent and not fully restarting: `wifi_rearms= wifi_rearm_fail=
+  wifi_rearm_step=`) is marked **incomplete** there, on the drive's page and
+  under Needs you. Items checked only in part (long adverts or frames, below)
+  are listed separately as **partial**: they were checked, just not all of
+  them, so they are not a gap in coverage.
 - **Setup is checked step by step.** The 5 GHz board checks the country,
   band, frame filter, frame callback, listening mode and first channel, and
   reports the first one that failed; it counts as listening only when the

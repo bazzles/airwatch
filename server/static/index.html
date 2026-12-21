@@ -207,7 +207,7 @@ function summaryLine(a){const s=a.summary;if(!s)return"";
     "unknown":"no position"}[s.where]||esc(s.where);
   return `<div class="msg sum"><b>${esc(s.equipment)}</b>${s.uncertain?' <span title="The identification itself is uncertain">(unconfirmed)</span>':""}
    · <span style="color:${STRENGTH[s.strength]||"inherit"}" title="${esc(STRENGTH_HELP[s.strength]||"")}">${esc(s.strength)}</span>
-   <span class="msg">(${esc(s.evidence)})</span> · ${where} · <span title="Tied to a vehicle? From what this equipment usually is and where it was">${esc(s.vehicle||"")}</span>${s.with&&s.with.length?` · <span title="Other kinds of police gear alerting within a minute AND within 1,000 ft on this drive (fixed spots, agency or police-named networks and indirect clues left out)">with ${s.with.map(esc).join(", ")}</span>`:""}</div>`}
+   <span class="msg">(${esc(s.evidence)})</span> · ${where} · <span title="Tied to a vehicle? Only the kind of equipment says so (an in-car camera, a laptop dock). Being heard in several places shows it is mobile: in a vehicle or carried on foot">${esc(s.vehicle||"")}</span>${s.with&&s.with.length?` · <span title="Other kinds of police gear alerting within a minute AND within 1,000 ft on this drive (fixed spots, agency or police-named networks and indirect clues left out)">with ${s.with.map(esc).join(", ")}</span>`:""}</div>`}
 // A drive in three lines: police-type equipment by how strong the evidence was
 // (fixed spots counted apart), and agency sites passed.
 function driveSummary(alerts){
@@ -344,8 +344,10 @@ async board(){
    (<span class="t-HIGH">OFF</span> = it failed to start: tell Claude), "+coded" when long range is switched on; then how many BLE 5 extended and long-range adverts it heard.
    <b>Helper boards</b> (three-board build) = the Bluetooth and 5 GHz boards over the drive: what they sent, lost on the way, time gone or not
    listening once they had been heard, and a setup step that failed. <span class="t-HIGH">Incomplete</span> = not full coverage: that drive's
-   Bluetooth / 5 GHz results are missing whatever passed by then. "cut" = Bluetooth adverts over 255 bytes (only their first 255 go over) or
-   5 GHz frames over the limit; nothing is lost from what matching reads first, and the count shows whether longer ones happen at all.
+   Bluetooth / 5 GHz results are missing whatever passed by then (a 5 GHz channel the radio would not tune to counts too). "Partial" =
+   Bluetooth adverts over 255 bytes or 5 GHz frames over the link's limit: they were checked, but only their first part; that is not a gap
+   in coverage, and the count shows whether long ones happen at all. <b>Wi-Fi</b> (main board) = listening restarted after a minute of
+   silence; a restart where a step failed makes the drive incomplete.
    If red shows up regularly, tell Claude: buffer sizes can be raised.`)}
    ${dr.length?`<div class="scroll"><table><thead><tr><th>Drive</th><th>Target Wi-Fi</th><th>Target Bluetooth</th><th>Background</th><th>Cut off</th><th>Fullest queue</th><th>Pushed out</th><th title="Devices pushed out of the recent table while still recent (three-board firmware on): the table is too small for the crowd">Table full</th><th>Bluetooth</th><th>BLE 5 ext / long range</th><th>Helper boards</th></tr></thead><tbody>
    ${dr.map(d=>`<tr><td>${d.drive}</td><td class="${d.drops?"t-HIGH":""}">${d.drops}</td><td class="${d.ble_drops?"t-HIGH":""}">${d.ble_drops}</td><td>${d.obs_dropped}${d.phone_shed?` <span class="msg">(+${d.phone_shed} phone adverts held back)</span>`:""}</td>
@@ -632,7 +634,7 @@ async function driveDetail(n,ds,j,ms,dr){
    <div class="card"><b>Drive ${n}</b> <span class="msg">${d.first?`${day(d.first)}, ${hm(d.first)}–${hm(d.last)}${len!=null?" · "+dur(len):""}`:"no GPS time"}</span>
    <div class="msg" style="margin:6px 0 0">${cnt("HIGH")?`<span class="t-HIGH">${cnt("HIGH")} POLICE</span> · `:""}${cnt("LOW")} MAYBE${cnt("ECHO")?` · ${cnt("ECHO")} MINOR`:""}${cnt("QUIET")?` · ${cnt("QUIET")} quiet`:""}${cnt("IGNORED_FLEET")?` · ${cnt("IGNORED_FLEET")} silenced`:""}
     · ${marks.length} mark${marks.length===1?"":"s"} ${marks.map(m=>kindTag(m.kind)).join(" ")}
-    ${health?` · board: ${health.drops||health.ble_drops?`<span class="t-HIGH">${health.drops+health.ble_drops} target frames lost</span>`:"no frames lost"}${health.ble==="off"?' · <span class="t-HIGH">Bluetooth OFF</span>':""}${incompleteNote(health)?" · "+incompleteNote(health):""}`:""}</div>${driveSummary(alerts)}</div>
+    ${health?` · board: ${health.drops||health.ble_drops?`<span class="t-HIGH">${health.drops+health.ble_drops} target frames lost</span>`:"no frames lost"}${health.ble==="off"?' · <span class="t-HIGH">Bluetooth OFF</span>':""}${incompleteNote(health)?" · "+incompleteNote(health):""}${partialNote(health)?" · "+partialNote(health):""}`:""}</div>${driveSummary(alerts)}</div>
    <div class="card" style="padding:8px"><div class="legend msg" style="margin:0 0 6px">${legend()}<span><i class="dot" style="background:#5aa9ff"></i>route (from background samples, marks and alerts)</span></div><div id="dmap"></div></div>
    <div class="card"><b>What happened, in order</b><p class="msg">Alerts (tap one for its signal over time) and your marks (tap one for everything heard, or to fix it).</p>
    <div class="scroll"><table><thead><tr>${JHEAD.replace(/ class="s"/g,"")}</tr></thead><tbody id="dt">
@@ -663,12 +665,15 @@ async function driveDetail(n,ds,j,ms,dr){
 const fwCurrent=fw=>!!(fw.current&&fw.board&&fw.board.have===fw.current.build);
 // ---------------- board problems (Home and Board) ----------------
 // Helper boards over one drive (Capture health): sent / lost / gone, and whether coverage was complete.
-function helperCell(d){const out=[];
+function helperCell(d){const out=[],w=d.wifi;
+  if(w&&(w.rearms||w.ch_err))out.push(`<span class="${w.rearm_fail?"t-HIGH":""}" title="Main board: Wi-Fi listening restarted after a minute of silence${w.rearm_fail?` (${w.rearm_fail} restarts had a step fail: ${esc(w.rearm_step)})`:""}; channel changes refused: ${w.ch_err}">Wi-Fi: ${w.rearms} restart${w.rearms===1?"":"s"}${w.rearm_fail?`, ${w.rearm_fail} failed`:""}${w.ch_err?`, ${w.ch_err} channel errors`:""}</span>`);
   for(const [k,n] of [["bt","BT"],["c5","5G"]]){const h=d[k];if(!h)continue;
    if(h.missing){out.push(`<span class="t-HIGH">${n}: not connected</span>`);continue}
    const lost=h.lost+h.bad,tot=h.sent+lost,pct=tot?100*lost/tot:0;
-   out.push(`<span class="${h.incomplete.length?"t-HIGH":""}" title="${esc(h.incomplete.join("; ")||"complete")}">${n}: ${h.sent} sent${lost?`, ${lost} lost (${pct.toFixed(1)}%)`:""}${h.down_s?`, off ${h.down_s} s`:""}${h.setup!=="ok"?`, setup ${esc(h.setup)} failed`:""}${h.cut?`, ${h.cut} cut`:""}</span>`)}
+   out.push(`<span class="${h.incomplete.length?"t-HIGH":""}" title="${esc(h.incomplete.join("; ")||"complete")}">${n}: ${h.sent} sent${lost?`, ${lost} lost (${pct.toFixed(1)}%)`:""}${h.down_s?`, off ${h.down_s} s`:""}${h.setup!=="ok"?`, setup ${esc(h.setup)} failed`:""}${h.chfail?`, channel${(h.chfail_ch||"").includes(",")?"s":""} ${esc(h.chfail_ch||"?")} refused`:""}</span>${h.cut?` <span class="msg" title="partial: only the first part of these was checked">(${h.cut} partial)</span>`:""}`)}
   return out.join("<br>")}
+// Items that reached matching only in part (not a gap in coverage), for a drive page.
+const partialNote=h=>h&&h.partial&&h.partial.length?`<span class="msg" title="${esc(h.partial.join("; "))}">partial: ${esc(h.partial.join("; "))}</span>`:"";
 // For a drive page and Needs you: why a drive's helper coverage was incomplete.
 const incompleteNote=h=>h&&h.incomplete&&h.incomplete.length?`<span class="t-HIGH">incomplete capture: ${esc(h.incomplete.join("; "))}</span>`:"";
 // The Bluetooth board can be a XIAO S3, C3 or C6: a build made for another chip than the

@@ -19,7 +19,7 @@
 #include <string.h>
 
 constexpr uint32_t LINK_BAUD        = 2000000;   // short wires on one board: plenty of margin
-constexpr uint8_t  LINK_PROTO       = 3;         // bump when a message layout changes
+constexpr uint8_t  LINK_PROTO       = 4;         // bump when a message layout changes
 constexpr size_t   LINK_MAX_PAYLOAD = 1200;      // a whole beacon (36 + 1028 bytes), an update chunk
 constexpr size_t   LINK_OVERHEAD    = 8;         // sync 2 + type + role + len 2 + crc 2
 constexpr size_t   LINK_UPD_CHUNK   = 1024;      // firmware bytes per update frame
@@ -79,7 +79,20 @@ struct __attribute__((packed)) LinkStatus {
   // version 3 on (a version-2 STATUS ends here; the main board reads these as 0):
   uint8_t  setup;            // 0 = every setup step worked; else the step that failed (LINK_SETUP_...)
   uint32_t cut;              // items sent cut short: Bluetooth adverts over 255 bytes, 5 GHz frames over the limit
+  // version 4 on:
+  uint32_t chFail;           // 5 GHz: channel changes the radio refused while cycling (it stayed where it was)
+  uint32_t chFailMask;       // ... which channels: bit i = LINK_5G_CHANNELS[i]
 };
+
+// The 5 GHz board's channels, for LinkStatus.chFailMask (the board cycles these).
+constexpr uint8_t LINK_5G_CHANNELS[] = {36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128,
+                                        132, 136, 140, 144, 149, 153, 157, 161, 165};
+static_assert(sizeof(LINK_5G_CHANNELS) <= 32, "chFailMask has 32 bits");
+inline int link5gIndex(uint8_t ch) {
+  for (size_t i = 0; i < sizeof(LINK_5G_CHANNELS); ++i)
+    if (LINK_5G_CHANNELS[i] == ch) return static_cast<int>(i);
+  return -1;
+}
 
 // Setup steps a helper reports when one failed (LinkStatus.setup).
 enum : uint8_t {

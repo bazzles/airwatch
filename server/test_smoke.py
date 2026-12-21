@@ -97,6 +97,13 @@ with tempfile.TemporaryDirectory() as d:
     assert "GRTC-MT Wifi" in s.export([7])
     sc = {r["label"]: r for r in s.scorecard()}
     assert sc["Cradlepoint GW"]["alerts"] == 1 and sc["Cradlepoint GW"]["confirmed"] == 1
+    # movement shows a device is mobile, not that it is in a vehicle; only its kind says "vehicle"
+    import store
+    assert store.vehicle_association("Cradlepoint GW", "moves").startswith("mobile: in a vehicle or carried"), \
+        store.vehicle_association("Cradlepoint GW", "moves")
+    assert store.vehicle_association("Coban Unit", "travelled with you") == \
+        "travelled the same way as you, and this kind of equipment is usually mounted in a vehicle"
+    assert "vehicle-associated" not in store.vehicle_association("Sierra Wireless", "moves")
     assert sc["Cradlepoint GW"]["hit_rate"] == 100 and sc["Cradlepoint GW"]["moved_median"] == 640
     assert any(c["secs"] == 9 for c in s.police()["sightings"][0]["candidates"])
     j = s.journal()["alerts"][0]
@@ -136,6 +143,11 @@ import base64, hashlib, json, threading, urllib.error, urllib.request
 with tempfile.TemporaryDirectory() as d:
     os.environ.update(AIRWATCH_DATA=d, AIRWATCH_TOKEN="t0ken")
     import receiver
+    # the example values once in docker-compose.yml are never taken as a token or a password
+    assert receiver.is_placeholder("change-me-to-a-long-random-string") and receiver.is_placeholder("'change-me-too'")
+    assert receiver.is_placeholder("Change-Me-Please") and not receiver.is_placeholder("t0ken")
+    _compose = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "docker-compose.yml")).read()
+    assert "change-me" not in _compose and "${AIRWATCH_TOKEN:?" in _compose and "${AIRWATCH_UI_PASSWORD:?" in _compose
     # no password and not left open: the page and its data are refused (the board's endpoints are not)
     assert receiver.UI_PASSWORD == "" and not receiver.UI_OPEN
     receiver.UI_OPEN = True                         # the rest of these tests use the open page
@@ -584,10 +596,27 @@ WIFI 11:22:33:44:55:66 frames=B ch=40 rssi=-70 secs=2 ago=100ms first=900ms ssid
     s5b.ingest_all()
     hd = {e["drive"]: e for e in s5b.drops()}
     assert hd[21]["incomplete"] == [] and hd[21]["bt"]["cut"] == 1, hd[21]
-    assert any("gone or not listening 95 s" in w for w in hd[22]["incomplete"]), hd[22]
+    assert any("gone or not listening 95 s (gone 2 times)" in w for w in hd[22]["incomplete"]), hd[22]
     assert any("lost 2.4%" in w for w in hd[22]["incomplete"]), hd[22]
     assert hd[23]["incomplete"] == ["Bluetooth board never connected (it did on the drives before)"], hd[23]
     assert hd[23]["c5"]["incomplete"] == []
+    assert hd[21]["partial"] and "first 255 bytes" in hd[21]["partial"][0], hd[21]     # cut: partial, not incomplete
+    # 5 GHz channels it could not tune to, and the main board's Wi-Fi restart that had a step fail
+    with open(os.path.join(day2, "103000_drive30_samples.log"), "w") as f:
+        f.write("#SAMPLE drive=30 n=1 type=NO_ALERT uptime=600s heard=0 time=2026-11-26T11:00:00Z ble=on "
+                "wifi_rearms=2 wifi_rearm_fail=1 wifi_rearm_step=callback wifi_ch_err=1 bt_board=off c5_board=c1.0001 "
+                "c5_heard=900 c5_sent=800 c5_lost=0 c5_cut=0 c5_down_s=0 c5_gone=0 c5_bad=0 c5_setup=ok "
+                "c5_chfail=4 c5_chfail_ch=52,100\n"
+                "#SAMPLE drive=30 n=2 type=NO_ALERT uptime=900s heard=0 time=2026-11-26T11:05:00Z ble=on "
+                "wifi_rearms=2 wifi_rearm_fail=1 wifi_rearm_step=callback wifi_ch_err=1 bt_board=off c5_board=c1.0001 "
+                "c5_heard=990 c5_sent=880 c5_lost=0 c5_cut=0 c5_down_s=0 c5_gone=0 c5_bad=0 c5_setup=ok "
+                "c5_chfail=6 c5_chfail_ch=52,64,100\n")
+    s5c = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    s5c.ingest_all()
+    h30 = {e["drive"]: e for e in s5c.drops()}[30]
+    assert h30["c5"]["chfail"] == 6 and h30["c5"]["chfail_ch"] == "52,64,100", h30["c5"]
+    assert any("could not tune to channels 52,64,100" in w for w in h30["incomplete"]), h30["incomplete"]
+    assert any("could not be fully restarted" in w and "callback" in w for w in h30["incomplete"]), h30["incomplete"]
     mv = {m["mac"]: m for m in s5.moves(min_places=1)}
     assert all(m["radio"] == "BLE" for k, m in mv.items() if k.startswith("AA:BB:CC")), mv
     assert mv["00:1B:66:00:00:09"]["radio"] == "BLE", mv     # unnamed (no label / name): still Bluetooth

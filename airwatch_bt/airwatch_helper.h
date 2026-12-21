@@ -40,6 +40,7 @@ static void helperConfig(const LinkConfig& c); // settings from the main board
 static volatile uint32_t hHeard = 0, hSent = 0, hShed = 0, hDropped = 0;
 static volatile uint32_t hCut = 0;             // sent cut short (the sketch counts them)
 static uint8_t           hSetup = LINK_SETUP_OK;   // the setup step that failed (the sketch sets it)
+static uint32_t          hChFail = 0, hChFailMask = 0;   // 5 GHz: refused channel changes (loop() only)
 static volatile bool     hListening = false;
 static uint8_t           hChannel = 0;         // the sketch sets it (5 GHz board)
 static uint8_t           hFlags = 0;           // LinkStatus.flags bit 0 (long range), set by the sketch
@@ -102,6 +103,8 @@ static void helperStatus() {
   s.flags = hFlags | (hListening ? 2 : 0);
   s.setup = hSetup;
   s.cut = hCut;
+  s.chFail = hChFail;
+  s.chFailMask = hChFailMask;
   helperSendNow(LINK_STATUS, &s, sizeof(s));
 }
 

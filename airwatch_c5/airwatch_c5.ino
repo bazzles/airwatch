@@ -172,7 +172,11 @@ static void hop(uint32_t now) {
   if (baseIdx < NUM_BASE) ch = BASE_CH[baseIdx++];
   else { ch = DFS_CH[dfsIdx]; dfsIdx = (dfsIdx + 1) % NUM_DFS; baseIdx = 0; }
   if (baseIdx >= NUM_BASE && !dfsOn) baseIdx = 0;
-  setChannel(ch);
+  if (!setChannel(ch)) {               // stayed on the last one: that channel was not covered this time
+    ++hChFail;
+    const int i = link5gIndex(ch);
+    if (i >= 0) hChFailMask |= 1UL << i;
+  }
 }
 
 // Promiscuous mode on but nothing at all for this long: switch it off and on.
@@ -195,10 +199,10 @@ static void summary(uint32_t now) {
   const float secs = (now - lastAt) / 1000.0f;
   const uint32_t heard = hHeard, sent = hSent;
   Serial.printf("[5G] %.0f frames/s heard, %.0f/s sent, repeats left out %lu, lost %lu, cut short %lu, setup %s, "
-                "%s on %u, main board %s, build %s, free %u KB\n",
+                "channel changes refused %lu, %s on %u, main board %s, build %s, free %u KB\n",
                 lastAt ? (heard - lastHeard) / secs : 0.0f, lastAt ? (sent - lastSent) / secs : 0.0f,
                 static_cast<unsigned long>(hShed), static_cast<unsigned long>(hDropped),
-                static_cast<unsigned long>(hCut), linkSetupName(hSetup),
+                static_cast<unsigned long>(hCut), linkSetupName(hSetup), static_cast<unsigned long>(hChFail),
                 hListening ? (lockedCh ? "staying" : "cycling") : "NOT listening", static_cast<unsigned>(curCh),
                 hConfigAt && now - hConfigAt < 12000 ? "connected" : "not heard",
                 AIRWATCH_BUILD, static_cast<unsigned>(ESP.getFreeHeap() / 1024));

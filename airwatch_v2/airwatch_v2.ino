@@ -1409,7 +1409,8 @@ struct LinkPeer {
   // Its capture over this drive (since this board started), loop() only, for
   // every mark and sample header: its own counters restart when it does, so
   // these add up the changes between its STATUS messages.
-  struct { uint32_t heard, sent, lost, cut; } tot{};
+  struct { uint32_t heard, sent, lost, cut, chFail; } tot{};
+  uint32_t    chFailMask = 0;        // 5 GHz: channels refused this drive (bit i = LINK_5G_CHANNELS[i])
   LinkStatus  prev{};
   bool        havePrev = false;
   bool        everUp = false;        // heard at least once this drive: from then on, gaps count
@@ -1443,6 +1444,8 @@ uint8_t  markLogPercent            = 0;     // how full the mark storage is
 bool     telemetryOn               = false; // 2-second serial stats ('t' toggles)
 volatile uint32_t wifiFramesSeen   = 0;     // every frame the sniffer delivers
 uint32_t wifiRearms                = 0;
+uint32_t wifiRearmFails            = 0;     // re-arms where a step failed (this drive)
+const char* wifiRearmFailStep      = nullptr;   // the first step that failed (this drive)
 uint32_t bleRestarts               = 0;
 uint32_t bootCount                 = 0;
 uint16_t markCount                 = 0;     // marks saved since power-on
@@ -3811,6 +3814,10 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
 #endif
   // Bluetooth running at all (a failed start is otherwise silent), and BLE 5
   // extended / long-range adverts heard since power-on.
+  // the main board's own Wi-Fi listening: re-arms after silence, failed ones, refused hops
+  f.printf(" wifi_rearms=%lu wifi_rearm_fail=%lu wifi_rearm_step=%s wifi_ch_err=%lu",
+           static_cast<unsigned long>(wifiRearms), static_cast<unsigned long>(wifiRearmFails),
+           wifiRearmFailStep ? wifiRearmFailStep : "ok", static_cast<unsigned long>(channelErrors));
   f.printf(" ble=%s ble_ext=%lu ble_coded=%lu", bleReady ? (bleCodedOn ? "on+coded" : "on") : "off",
            static_cast<unsigned long>(bleExtAdvertsSeen), static_cast<unsigned long>(bleCodedAdvertsSeen));
   {
@@ -5228,11 +5235,11 @@ static void linkPrintPeer(const LinkPeer& peer, uint32_t now) {
                  h.proto != LINK_PROTO ? ", link version differs: update it" : "",
                  peer.bad[0] ? (String(", skipping build ") + peer.bad).c_str() : "");
   Console.printf("[LINK]   this drive: heard %lu, sent %lu, lost %lu, cut short %lu, gone or not listening %lu s "
-                 "(%u times), setup %s (now %s)\n",
+                 "(%u times), setup %s (now %s), channel changes refused %lu\n",
                  static_cast<unsigned long>(peer.tot.heard), static_cast<unsigned long>(peer.tot.sent),
                  static_cast<unsigned long>(peer.tot.lost), static_cast<unsigned long>(peer.tot.cut),
                  static_cast<unsigned long>(peer.downMs / 1000UL), static_cast<unsigned>(peer.gone),
-                 linkSetupName(peer.setupFail), linkSetupName(st.setup));
+                 linkSetupName(peer.setupFail), linkSetupName(st.setup), static_cast<unsigned long>(peer.tot.chFail));
   (void)now;
 }
 
@@ -5261,7 +5268,9 @@ static void linkHealthTick(LinkPeer& p, bool up, uint32_t now) {
       add(p.tot.sent, st.sent, p.prev.sent);
       add(p.tot.lost, st.dropped, p.prev.dropped);
       add(p.tot.cut, st.cut, p.prev.cut);
+      add(p.tot.chFail, st.chFail, p.prev.chFail);
     }
+    p.chFailMask |= st.chFailMask;
     p.prev = st;
     p.havePrev = true;
     if (st.setup && !p.setupFail) p.setupFail = st.setup;
@@ -5283,6 +5292,13 @@ static void linkHealthPrint(Print& f, const LinkPeer& p, const char* tag, uint32
            tag, static_cast<unsigned long>(p.tot.lost), tag, static_cast<unsigned long>(p.tot.cut),
            tag, static_cast<unsigned long>(p.downMs / 1000UL), tag, static_cast<unsigned>(p.gone),
            tag, static_cast<unsigned long>(badFrames), tag, linkSetupName(p.setupFail));
+  if (p.role == LINK_ROLE_C5) {        // channels it could not tune to while cycling
+    f.printf(" %s_chfail=%lu %s_chfail_ch=", tag, static_cast<unsigned long>(p.tot.chFail), tag);
+    bool any = false;
+    for (size_t i = 0; i < sizeof(LINK_5G_CHANNELS); ++i)
+      if (p.chFailMask & (1UL << i)) { f.printf("%s%u", any ? "," : "", static_cast<unsigned>(LINK_5G_CHANNELS[i])); any = true; }
+    if (!any) f.print('-');
+  }
 }
 
 static void linkTick(uint32_t now) {
@@ -5357,11 +5373,24 @@ static void wifiWatchdog(uint32_t now) {
   }
   if ((now - lastProgress) < WIFI_STALL_REARM_MS) return;
 
+  // Every step checked: a re-arm only counts as working when the callback,
+  // the channel and listening mode all took. A failed one is counted, named
+  // (kept for this drive's record) and tried again at the next stall check.
   esp_wifi_set_promiscuous(false);
-  esp_wifi_set_promiscuous_rx_cb(&wifi_promiscuous_handler);
-  esp_wifi_set_channel(currentChannel, WIFI_SECOND_CHAN_NONE);
-  if (esp_wifi_set_promiscuous(true) != ESP_OK) ++channelErrors;
+  const char* failed = nullptr;
+  if (esp_wifi_set_promiscuous_rx_cb(&wifi_promiscuous_handler) != ESP_OK) failed = "callback";
+  if (esp_wifi_set_channel(currentChannel, WIFI_SECOND_CHAN_NONE) != ESP_OK) {
+    ++channelErrors;
+    if (!failed) failed = "channel";
+  }
+  if (esp_wifi_set_promiscuous(true) != ESP_OK && !failed) failed = "promiscuous";
   ++wifiRearms;
+  if (failed) {
+    ++wifiRearmFails;
+    if (!wifiRearmFailStep) wifiRearmFailStep = failed;
+    Console.printf("[WIFI] listening re-armed after %lu s of silence, but %s FAILED (tried again later)\n",
+                   static_cast<unsigned long>(WIFI_STALL_REARM_MS / 1000UL), failed);
+  }
   lastProgress = now;
 }
 

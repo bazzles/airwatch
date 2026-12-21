@@ -17,16 +17,16 @@ services:
     ports:
       - "8077:8077"
     environment:
-      # Same value as UPLOAD_TOKEN in airwatch_v2/secrets.h. Letters and digits
-      # are safest (openssl rand -hex 24). Compose treats "$" as a variable even
-      # inside quotes: write each $ as $$ here (only here, not in secrets.h).
-      AIRWATCH_TOKEN: "change-me-to-a-long-random-string"
-      # Password for the review page (any user name works). Required: without it
-      # the page and its data are not served (the logs show where you drive and
-      # park). The boards' uploads and updates use the token above either way.
-      # Write $ as $$ here too.
-      AIRWATCH_UI_PASSWORD: "change-me-too"
-      # Or leave the page open on a network you trust completely:
+      # Both come from .env next to this file (copy .env.example and fill it in):
+      # the stack will not start without them, and the receiver refuses the old
+      # example values. AIRWATCH_TOKEN = UPLOAD_TOKEN in airwatch_v2/secrets.h.
+      AIRWATCH_TOKEN: ${AIRWATCH_TOKEN:?set AIRWATCH_TOKEN in .env (openssl rand -hex 24)}
+      # Password for the review page (any user name works): without it the page
+      # and its data are not served (the logs show where you drive and park).
+      # The boards' uploads and updates use the token either way.
+      AIRWATCH_UI_PASSWORD: ${AIRWATCH_UI_PASSWORD:?set AIRWATCH_UI_PASSWORD in .env}
+      # Or, on a network you trust completely, leave the page open: remove the
+      # line above and uncomment this one.
       # AIRWATCH_UI_OPEN: "1"
       # If ./data is on NFS or SMB: keep the database on local disk instead
       # (uncomment this and the airwatch-db lines below).

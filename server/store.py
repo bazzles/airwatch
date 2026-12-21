@@ -464,8 +464,12 @@ def strength(tier, ev, label=None):
 
 def vehicle_association(label, where):
     """Is it tied to a vehicle? From what the equipment usually is plus where it
-    was. A worn device (body camera, TASER) counts as an officer possibly nearby
-    whether or not it moves."""
+    was. Movement is evidence that it is mobile, not that it is in a vehicle:
+    the board only knows where along its own route it heard it, and a router,
+    radio or laptop can be carried on foot. Only the kind of equipment (an
+    in-car camera, a lights controller, a laptop dock) says "vehicle". A worn
+    device (body camera, TASER) counts as an officer possibly nearby whether or
+    not it moves."""
     _, carried, _ = label_info(label)
     if where == "fixed spot":
         return ("kept at a fixed spot (a station, a charging dock or a home)" if carried == "worn"
@@ -473,8 +477,12 @@ def vehicle_association(label, where):
     if carried == "building":
         return "a building's network"
     if where in ("moves", "travelled with you"):
-        return "moving: an officer on foot or in a car" if carried == "worn" else "vehicle-associated (it moves)"
-    return {"worn": "worn by an officer: on foot or in a car", "vehicle": "usually mounted in a vehicle",
+        how = "travelled the same way as you" if where == "travelled with you" else "mobile"
+        return {"worn": f"{how}: an officer on foot or in a car",
+                "vehicle": f"{how}, and this kind of equipment is usually mounted in a vehicle"}.get(
+            carried, f"{how}: in a vehicle or carried (movement alone doesn't show which)")
+    return {"worn": "worn by an officer: on foot or in a car",
+            "vehicle": "usually mounted in a vehicle (by its kind; not seen moving)",
             "either": "in a vehicle or carried", "unknown": "unknown"}[carried]
 
 
@@ -715,6 +723,10 @@ class Store:
     HELPER_LOSS = 0.005         # share of its items lost on the way (link busy, damaged frames)
 
     @staticmethod
+    def _times(n):
+        return "once" if n == 1 else f"{n} times"
+
+    @staticmethod
     def _helper_verdict(h, name):
         """Reasons a helper's capture over a drive was incomplete (empty: complete)."""
         why = []
@@ -723,11 +735,30 @@ class Store:
         if h["setup"] != "ok":
             why.append(f"{name} setup failed ({h['setup']})")
         if h["down_s"] >= Store.HELPER_DOWN_S:
-            why.append(f"{name} gone or not listening {h['down_s']} s ({h['gone']} times gone)")
+            why.append(f"{name} gone or not listening {h['down_s']} s (gone {Store._times(h['gone'])})")
         total = h["sent"] + h["lost"] + h["bad"]
         if total and (h["lost"] + h["bad"]) / total >= Store.HELPER_LOSS:
             why.append(f"{name} lost {100 * (h['lost'] + h['bad']) / total:.1f}% of what it heard on the way")
+        if h.get("chfail"):
+            why.append(f"{name} could not tune to channel{'s' if ',' in h.get('chfail_ch', '') else ''} "
+                       f"{h.get('chfail_ch') or '?'} ({Store._times(h['chfail'])}): those were not covered then")
         return why
+
+    @staticmethod
+    def _partial(e):
+        """Items that reached matching only in part (not missing coverage): what was cut and how much was read."""
+        out = []
+        bt, c5 = e.get("bt") or {}, e.get("c5") or {}
+        if bt.get("cut"):
+            out.append(f"{bt['cut']} Bluetooth advert{'s' if bt['cut'] > 1 else ''} longer than 255 bytes: only the "
+                       f"first 255 bytes were checked (the rest never reached the main board)")
+        if c5.get("cut"):
+            out.append(f"{c5['cut']} 5 GHz frame{'s' if c5['cut'] > 1 else ''} over the link's limit: only the part "
+                       f"that fits (header and the first 1,028 bytes of details) was checked")
+        if e.get("ie_over"):
+            out.append(f"{e['ie_over']} Wi-Fi frame{'s' if e['ie_over'] > 1 else ''} on the main board too long to "
+                       f"read whole: only the first part was checked")
+        return out
 
     def drops(self):
         """Per drive, the highest drop counters any mark or sample header
@@ -759,14 +790,29 @@ class Store:
                         continue
                     e["health"] = True
                     h = e.setdefault(tag, {"heard": 0, "sent": 0, "lost": 0, "cut": 0, "down_s": 0, "gone": 0,
-                                           "bad": 0, "setup": "ok"})
-                    for k in ("heard", "sent", "lost", "cut", "down_s", "gone", "bad"):
+                                           "bad": 0, "setup": "ok", "chfail": 0, "chfail_ch": ""})
+                    for k in ("heard", "sent", "lost", "cut", "down_s", "gone", "bad", "chfail"):
                         try:
                             h[k] = max(h[k], int(d.get(f"{tag}_{k}", 0)))
                         except ValueError:
                             pass
                     if d.get(f"{tag}_setup", "ok") != "ok":
                         h["setup"] = d[f"{tag}_setup"]
+                    chs = d.get(f"{tag}_chfail_ch", "-")
+                    if chs not in ("", "-"):           # the channels it could not tune to, over the drive
+                        h["chfail_ch"] = ",".join(sorted(set(filter(None, (h["chfail_ch"] + "," + chs).split(","))),
+                                                         key=lambda x: int(x) if x.isdigit() else 999))
+                # the main board's own Wi-Fi listening: re-arms after silence, and any that failed
+                if "wifi_rearms" in d:
+                    e["health"] = True
+                    w = e.setdefault("wifi", {"rearms": 0, "rearm_fail": 0, "rearm_step": "ok", "ch_err": 0})
+                    for k in ("rearms", "rearm_fail", "ch_err"):
+                        try:
+                            w[k] = max(w[k], int(d.get(f"wifi_{k}", 0)))
+                        except ValueError:
+                            pass
+                    if d.get("wifi_rearm_step", "ok") != "ok":
+                        w["rearm_step"] = d["wifi_rearm_step"]
                 # queue peaks "used/size" (capture health, newer firmware)
                 for q in ("q_ie", "q_hdr", "q_ble"):
                     m = re.fullmatch(r"(\d+)/(\d+)", d.get(q, ""))
@@ -788,11 +834,16 @@ class Store:
             if not (e["drops"] or e["ble_drops"] or e["obs_dropped"] or e["health"] or "bt" in e or "c5" in e):
                 continue
             why = []
+            w = e.get("wifi")
+            if w and w["rearm_fail"]:
+                why.append(f"main board's Wi-Fi listening went silent and could not be fully restarted "
+                           f"({self._times(w['rearm_fail'])}; {w['rearm_step']} failed)")
             for tag, name in (("bt", "Bluetooth board"), ("c5", "5 GHz board")):
                 if tag in e:
                     e[tag]["incomplete"] = self._helper_verdict(e[tag], name)
                     why += e[tag]["incomplete"]
             e["incomplete"] = why
+            e["partial"] = self._partial(e)
             # the fullest queue, as a share of its size: near 100% = frames were about to be lost
             worst = max(e["queues"].items(), key=lambda kv: kv[1][0] / max(kv[1][1], 1), default=None)
             e["queue_peak"] = (f"{ {'q_ie': 'details', 'q_hdr': 'headers', 'q_ble': 'Bluetooth'}[worst[0]]} "

@@ -55,7 +55,20 @@ def now_local():
 TOKEN = os.environ.get("AIRWATCH_TOKEN", "")
 DATA = os.environ.get("AIRWATCH_DATA", "/data")
 PORT = int(os.environ.get("AIRWATCH_PORT", "8077"))
+# Example values once shipped in docker-compose.yml (public): never accepted.
+PLACEHOLDERS = {"change-me-to-a-long-random-string", "change-me-too", "another password", "optional page password",
+                "your-token", "yourpassword", "pick-a-password", "the review page password"}
+
+
+def is_placeholder(v):
+    v = (v or "").strip().strip("'\"").lower()
+    return v in PLACEHOLDERS or v.startswith("change-me")
+
+
 UI_PASSWORD = os.environ.get("AIRWATCH_UI_PASSWORD", "")
+UI_PASSWORD_PLACEHOLDER = is_placeholder(UI_PASSWORD)
+if UI_PASSWORD_PLACEHOLDER:
+    UI_PASSWORD = ""                    # an example value is no password: the page stays refused
 UI_OPEN = os.environ.get("AIRWATCH_UI_OPEN", "").strip().lower() in ("1", "yes", "true", "on")
 NO_PASSWORD_PAGE = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
                     "<title>AirWatch: set a password</title><body style='font:16px system-ui;max-width:40em;margin:2em auto;padding:0 16px'>"
@@ -718,6 +731,12 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if not TOKEN:
         raise SystemExit("Set AIRWATCH_TOKEN (the same value as UPLOAD_TOKEN in secrets.h).")
+    if is_placeholder(TOKEN):
+        raise SystemExit("AIRWATCH_TOKEN is still an example value from the repository (anyone can read it): "
+                         "make your own (openssl rand -hex 24) and put the same in secrets.h as UPLOAD_TOKEN.")
+    if UI_PASSWORD_PLACEHOLDER:
+        log("AIRWATCH_UI_PASSWORD is still an example value from the repository: the review page stays OFF "
+            "until it is your own (the boards' uploads and updates are not affected)")
     os.makedirs(DATA, exist_ok=True)
     vendors = Vendors(DATA, log)
     vendors.load()
