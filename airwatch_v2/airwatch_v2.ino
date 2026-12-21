@@ -3196,6 +3196,9 @@ static void printResetLog();
 // newly installed build; a build that crashed here is never installed again.
 static void markUpdatePending();
 char updateBadBuild[40] = "";
+char updateBadWhy[12]   = "";      // why it was refused: "crashed" or "no_home"
+static void homeGuardArrival();     // a new build must also reach home (see homeGuardBoot)
+static void homeContactOk();
 
 // ============================================================
 // FREEZE WATCHDOG
@@ -6828,6 +6831,7 @@ static void maintEnter(uint32_t now, const char* why) {
   }
 #endif
   loopWatchdog(LOOP_WDT_WEB_MS);         // uploads / updates can legitimately take a while
+  homeGuardArrival();                    // an unproven new build: one more arrival (may go back)
 #if HOME_SYNC
   {
     const HomeArea area = homeArea(now);
@@ -7095,6 +7099,7 @@ static bool uploadFile(const char* path, const char* kind) {
                   sscanf(reply.c_str(), "OK %lu %lx", &gotBytes, &gotCrc) == 2 &&
                   gotBytes == size && static_cast<uint32_t>(gotCrc) == crc;
   if (ok) {
+    homeContactOk();                   // the receiver answered this build
     if (z) Console.printf("[UPLOAD] %s: %u bytes confirmed (sent %u compressed, %u%%)\n", kind,
                           static_cast<unsigned>(size), static_cast<unsigned>(zLen),
                           static_cast<unsigned>(zLen * 100 / size));
@@ -7231,7 +7236,10 @@ static void sendArrivalReport(uint32_t uploadMs) {
 static void checkForUpdate(uint32_t now) {
   String url = serverUrl("/firmware?have=");
   url += AIRWATCH_BUILD;
-  if (updateBadBuild[0]) { url += "&bad="; url += updateBadBuild; }   // shown on the review page
+  if (updateBadBuild[0]) {           // shown on the review page, with why
+    url += "&bad="; url += updateBadBuild;
+    url += "&bad_why="; url += updateBadWhy[0] ? updateBadWhy : "crashed";
+  }
   HTTPClient http;
   http.setTimeout(20000);
   if (!http.begin(url)) return;
@@ -7239,6 +7247,7 @@ static void checkForUpdate(uint32_t now) {
   const char* keys[] = {"X-Build", "X-MD5"};
   http.collectHeaders(keys, 2);
   const int code = http.GET();
+  if (code == 200 || code == 204 || code == 404) homeContactOk();   // the receiver answered this build
   if (code == 204) {
     Console.printf("[UPDATE] firmware %s is the newest\n", AIRWATCH_BUILD);
     http.end();
@@ -7786,7 +7795,151 @@ static bool updateProbation = false;
   if (!p.begin("upd", false)) return;
   p.putBool("pending", true);
   p.putUChar("crashes", 0);
+#if AUTO_UPLOAD
+  // ... and it must reach the receiver at home (see homeGuardBoot)
+  p.putBool("unproven", true);
+  p.putUChar("arrivals", 0);
+  p.putUShort("boots", 0);
+#endif
   p.end();
+}
+
+// ============================================================
+// A NEW BUILD MUST ALSO REACH HOME
+// ============================================================
+// A build that runs without crashing but can no longer join home Wi-Fi or
+// reach the receiver would stay installed, and only USB could fix it: it is
+// the one thing an update cannot repair. So a new build is "unproven" until
+// the receiver answers it once (an update check or an upload). If it starts
+// HOME_PROOF_ARRIVALS separate arrivals home (retries within one arrival count
+// once), or HOME_PROOF_BOOTS starts, without getting through, it goes back to
+// the previous build (still in the other slot). When that build gets through
+// on its first arrival, the network was fine and the new build was at fault:
+// a strike against it. One strike: it is offered again (an outage that ended
+// just then looks the same). Two strikes (two installs that never got home):
+// it is marked bad and skipped until a newer build. If the previous build
+// does not get through either, the network was the problem: no strike.
+constexpr uint8_t  HOME_PROOF_ARRIVALS = 3;
+constexpr uint16_t HOME_PROOF_BOOTS    = 30;
+static bool homeUnproven = false;
+
+// blame: it tried to reach home and failed (so the previous build may mark it bad
+// if IT gets through on its first arrival); not after a trip that never came home.
+[[maybe_unused]] static void homeRollback(const char* why, bool blame) {
+  const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
+  esp_app_desc_t desc;
+  Preferences p;
+  if (!p.begin("upd", false)) return;
+  p.putBool("unproven", false);       // either way: never try this twice
+  homeUnproven = false;
+  if (!other || esp_ota_get_partition_description(other, &desc) != ESP_OK) {
+    p.end();
+    Console.printf("[UPDATE] build %s %s, but there is no previous firmware to go back to\n", AIRWATCH_BUILD, why);
+    return;
+  }
+  if (blame) {
+    p.putString("rb_from", AIRWATCH_BUILD);   // the previous build confirms (or not) on its first arrival
+    p.putUChar("rb_arr", 0);
+  }
+  p.end();
+  Console.printf("[UPDATE] build %s %s: going back to the previous firmware (%s)\n", AIRWATCH_BUILD, why, desc.version);
+  if (esp_ota_set_boot_partition(other) == ESP_OK) {
+    delay(300);
+    esp_restart();
+  }
+  Console.println(F("[UPDATE] could not switch back - staying on this build"));
+}
+
+// setup(), after updateGuardBoot: count this start of an unproven build.
+static void homeGuardBoot() {
+#if AUTO_UPLOAD
+  Preferences p;
+  if (!p.begin("upd", false)) return;
+  homeUnproven = p.getBool("unproven", false);
+  if (!homeUnproven) { p.end(); return; }
+  const uint16_t boots = p.getUShort("boots", 0) + 1;
+  p.putUShort("boots", boots);
+  const uint8_t arrivals = p.getUChar("arrivals", 0);
+  p.end();
+  Console.printf("[UPDATE] new build %s: kept once it reaches the receiver at home (start %u, arrivals %u)\n",
+                 AIRWATCH_BUILD, static_cast<unsigned>(boots), static_cast<unsigned>(arrivals));
+  if (boots > HOME_PROOF_BOOTS)
+    homeRollback("never reached the receiver in 30 starts", /*blame=*/arrivals > 0);
+#endif
+}
+
+// maintEnter() (home Wi-Fi): one more arrival for an unproven build. On the
+// previous build after going back: only its FIRST arrival decides; if that
+// fails too, the network was the problem, so nothing is marked bad and the
+// new build is offered again later.
+[[maybe_unused]] static void homeGuardArrival() {
+#if AUTO_UPLOAD
+  const bool retry = maintRetryMagic == MAINT_RETRY_MAGIC && maintRetryCount > 0;
+  if (retry) return;                  // retries of one arrival count once
+  Preferences p;
+  if (!p.begin("upd", false)) return;
+  if (p.getString("rb_from", "").length()) {
+    if (p.getUChar("rb_arr", 0) >= 1) {
+      Console.printf("[UPDATE] this build did not reach home on its first arrival either: the network was the "
+                     "problem, so build %s is not marked bad\n", p.getString("rb_from", "").c_str());
+      p.remove("rb_from");
+      p.remove("rb_arr");
+    } else {
+      p.putUChar("rb_arr", 1);
+    }
+  }
+  if (!homeUnproven) { p.end(); return; }
+  const uint8_t arrivals = p.getUChar("arrivals", 0);
+  if (arrivals >= HOME_PROOF_ARRIVALS) {
+    p.end();
+    homeRollback("did not reach the receiver on 3 arrivals home", /*blame=*/true);
+    return;
+  }
+  p.putUChar("arrivals", arrivals + 1);
+  p.end();
+#endif
+}
+
+// The receiver answered (update check or upload): this build reaches home.
+[[maybe_unused]] static void homeContactOk() {
+#if AUTO_UPLOAD
+  static bool done = false;
+  if (done) return;
+  done = true;
+  Preferences p;
+  if (!p.begin("upd", false)) return;
+  if (homeUnproven) {
+    p.putBool("unproven", false);
+    homeUnproven = false;
+    p.remove("strike_b");             // it got home: any strike was an outage
+    p.remove("strikes");
+    Console.printf("[UPDATE] build %s reached the receiver: kept\n", AIRWATCH_BUILD);
+    if (!updateProbation) {            // and it has run its crash check: the server moved past any bad one
+      p.remove("bad");
+      p.remove("bad_why");
+      updateBadBuild[0] = '\0';
+    }
+  }
+  const String from = p.getString("rb_from", "");
+  if (from.length() && from != AIRWATCH_BUILD) {
+    // this (previous) build gets through where the new one did not: a strike against it
+    const uint8_t strikes = (p.getString("strike_b", "") == from) ? p.getUChar("strikes", 0) + 1 : 1;
+    p.putString("strike_b", from);
+    p.putUChar("strikes", strikes);
+    if (strikes >= 2) {
+      p.putString("bad", from);
+      p.putString("bad_why", "no_home");
+      strlcpy(updateBadBuild, from.c_str(), sizeof(updateBadBuild));
+      strlcpy(updateBadWhy, "no_home", sizeof(updateBadWhy));
+      Console.printf("[UPDATE] build %s never reached home here, twice; it will not be installed again "
+                     "(a newer one will be)\n", from.c_str());
+    } else {
+      Console.printf("[UPDATE] build %s did not reach home here; it is tried once more\n", from.c_str());
+    }
+  }
+  if (from.length()) { p.remove("rb_from"); p.remove("rb_arr"); }
+  p.end();
+#endif
 }
 
 static bool resetWasCrash(esp_reset_reason_t r) {
@@ -7798,6 +7951,7 @@ static void updateGuardBoot() {
   Preferences p;
   if (!p.begin("upd", false)) return;
   strncpy(updateBadBuild, p.getString("bad", "").c_str(), sizeof(updateBadBuild) - 1);
+  strncpy(updateBadWhy, p.getString("bad_why", "crashed").c_str(), sizeof(updateBadWhy) - 1);
   if (p.getBool("pending", false)) {
     uint8_t crashes = p.getUChar("crashes", 0);
     if (resetWasCrash(esp_reset_reason())) p.putUChar("crashes", ++crashes);
@@ -7807,8 +7961,10 @@ static void updateGuardBoot() {
       Console.printf("[UPDATE] build %s crashed %u times since it was installed: going back to the "
                      "previous firmware (%s)\n", AIRWATCH_BUILD, static_cast<unsigned>(crashes), desc.version);
       p.putString("bad", AIRWATCH_BUILD);
+      p.putString("bad_why", "crashed");
       p.putBool("pending", false);
       p.putUChar("crashes", 0);
+      p.putBool("unproven", false);       // the crash guard decided: nothing left to prove
       p.end();
       if (esp_ota_set_boot_partition(other) == ESP_OK) {
         delay(300);
@@ -7827,7 +7983,9 @@ static void updateGuardBoot() {
     }
   }
   p.end();
-  if (updateBadBuild[0]) Console.printf("[UPDATE] will not install build %s again (it crashed here)\n", updateBadBuild);
+  if (updateBadBuild[0])
+    Console.printf("[UPDATE] will not install build %s again (%s)\n", updateBadBuild,
+                   strcmp(updateBadWhy, "no_home") == 0 ? "it never reached home here" : "it crashed here");
 }
 
 static void updateGuardTick(uint32_t now) {
@@ -7837,10 +7995,13 @@ static void updateGuardTick(uint32_t now) {
   if (p.begin("upd", false)) {
     p.putBool("pending", false);
     p.putUChar("crashes", 0);
-    p.remove("bad");                     // a newer build works: the server has moved past the bad one
+    if (!homeUnproven) {                 // a newer build works: the server has moved past the bad one
+      p.remove("bad");
+      p.remove("bad_why");
+    }
     p.end();
   }
-  updateBadBuild[0] = '\0';
+  if (!homeUnproven) updateBadBuild[0] = '\0';
   Console.printf("[UPDATE] build %s ran %lu min without a crash: kept\n", AIRWATCH_BUILD,
                  static_cast<unsigned long>(UPDATE_PROVEN_MS / 60000UL));
 }
@@ -7977,6 +8138,7 @@ void setup() {
 #endif
   delay(100);
   updateGuardBoot();   // may switch back to the previous firmware and restart
+  homeGuardBoot();     // ... as may a new build that keeps not reaching home
 
   pinMode(BUZZER_PIN, OUTPUT);
   digitalWrite(BUZZER_PIN, LOW);

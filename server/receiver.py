@@ -342,6 +342,7 @@ class Handler(BaseHTTPRequestHandler):
             os.makedirs(FIRMWARE, exist_ok=True)
             with open(os.path.join(FIRMWARE, seen + ".tmp"), "w", encoding="utf-8") as f:
                 json.dump({"have": have, "bad": q.get("bad", [""])[0][:40], "chip": chip,
+                           "bad_why": q.get("bad_why", [""])[0][:12],
                            "at": now_local().isoformat(timespec="seconds")}, f)
             os.replace(os.path.join(FIRMWARE, seen + ".tmp"), os.path.join(FIRMWARE, seen))
         except OSError:

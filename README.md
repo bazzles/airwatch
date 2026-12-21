@@ -840,6 +840,18 @@ Add the `airwatch-builder` service (it is already in
    review page Board tab says when this happened. Brownouts (the car supply
    dipping) don't count as crashes. A freeze does: if the main loop stops for
    60 s while listening (5 min in home mode), the board restarts itself.
+5. **If a new build can't reach home,** it goes back too. A build that runs
+   fine but can no longer join home Wi-Fi or reach the receiver would
+   otherwise stay until a USB flash. So a new build is kept only once the
+   receiver has answered it (an update check or an upload). If it starts 3
+   separate arrivals home (retries within one count once), or 30 starts,
+   without getting through, the board goes back to the previous build. When
+   the previous build then gets through on its first arrival, that's a strike
+   against the new one: after one strike it is offered again (an outage that
+   ended just then looks the same); after two it is skipped until a newer
+   build. If the previous build can't get through either, the network was the
+   problem and nothing counts against the new build. The Board tab says why a
+   build was skipped ("crashed" or "never reached home").
 
 The build name is the commit of the last firmware change plus 4 characters
 from `secrets.h`, e.g. `2ae04f6.9c1d`. The Status tab on the board, the boot
