@@ -1,0 +1,78 @@
+# Address, WPS and Bluetooth-name signatures on a PC: tools/sig_test.cpp runs
+# the board's own matchers (airwatch_v2/airwatch_sigs.h) on each line and
+# fails when the answer differs. One case per line:
+#   mac      ADDRESS        -> LABEL TIER   the address itself (the prefix table)
+#   derived  ADDRESS        -> LABEL TIER   a router's extra network (beacon / probe response only)
+#   wps      "TEXT"         -> LABEL TIER   a WPS field (upper-cased by the board)
+#   ble      "NAME"         -> LABEL TIER   an advertised Bluetooth name (upper-cased by the board)
+#   siblings ADDRESS ADDRESS -> yes|no      two radios of the same router?
+# "-" = no match. TIER is HIGH, LOW or MINOR.
+
+# --- the prefix table: police-only makers HIGH, generic routers LOW ---
+mac 00:25:DF:12:34:56 -> Axon HIGH
+mac 00:1D:96:00:00:01 -> WatchGuard Video HIGH
+mac 00:30:44:AB:CD:EF -> Cradlepoint GW LOW
+mac 00:A0:D5:00:00:01 -> Sierra AirLink LOW
+mac 38:1D:14:00:00:01 -> Skydio Drone MINOR
+# MA-S (36-bit) blocks: only that block of the shared IEEE prefix, nothing beside it
+mac 70:B3:D5:1C:50:01 -> ELSAG ALPR LOW
+mac 70:B3:D5:1C:60:01 -> -
+mac 70:B3:D5:98:30:00 -> Havis Dock LOW
+# group (multicast) addresses never match, whatever the prefix
+mac 01:25:DF:12:34:56 -> -
+# an unrelated maker
+mac 3C:22:FB:00:00:01 -> -
+
+# --- derived BSSIDs (match-1) ---
+# the maker's own prefix with the "locally administered" bit set
+derived 02:A0:D5:00:00:01 -> Sierra AirLink LOW
+# Cradlepoint also counts above the LA bit: 02, 06, 0A ... 1E
+derived 02:30:44:AB:CD:EF -> Cradlepoint GW LOW
+derived 06:30:44:AB:CD:EF -> Cradlepoint GW LOW
+derived 1E:30:44:AB:CD:EF -> Cradlepoint GW LOW
+derived 06:E0:1C:00:00:01 -> Cradlepoint GW LOW
+# ... but not from 0x20 up (random addresses: about 1 in 3,100 matched before)
+derived 22:30:44:AB:CD:EF -> -
+derived 7A:30:44:AB:CD:EF -> -
+derived F2:E0:1C:00:00:01 -> -
+# the counter rule is Cradlepoint's alone, not every 00: maker
+derived 06:A0:D5:00:00:01 -> -
+# HIGH makers are never matched from a derived address (phones' random addresses)
+derived 02:25:DF:12:34:56 -> -
+# only 24-bit LOW makers: a shared IEEE block's MA-S entry is not derived
+derived 72:B3:D5:1C:50:01 -> -
+# a globally administered address is not derived
+derived 00:30:44:AB:CD:EF -> -
+
+# --- WPS (match-2: AXON must start a word) ---
+wps "AXON BODY 3" -> Axon System HW HIGH
+wps "AXON-FLEET" -> Axon System HW HIGH
+wps "JAXONS-LAPTOP" -> -
+wps "MAXON-NAS" -> -
+wps "CRADLEPOINT IBR900" -> Cradlepoint HW LOW
+wps "PANASONIC TOUGHBOOK CF-33" -> Panasonic Toughbook HIGH
+wps "HP OFFICEJET" -> -
+
+# --- Bluetooth names (match-2) ---
+ble "AXON BODY 4" -> Axon BLE HIGH
+ble "TASER 10" -> TASER BLE HIGH
+ble "JAXON'S BUDS" -> -
+ble "SAXON SPEAKER" -> -
+ble "WATCHGUARD V300" -> WatchGuard BLE LOW
+# two signatures: the strongest is shown
+ble "WATCHGUARD AXON" -> Axon BLE HIGH
+ble "" -> -
+
+# --- sibling radios (quiet routers, known units, fleet suppression) ---
+siblings 00:30:44:12:34:56 00:30:44:12:34:57 -> yes
+siblings 00:30:44:12:34:56 00:30:44:12:34:5D -> yes
+siblings 00:30:44:12:34:56 00:30:44:12:34:5E -> no
+siblings 00:30:44:12:34:56 00:30:44:12:34:56 -> no
+# a step across a byte boundary
+siblings 00:30:44:12:34:FE 00:30:44:12:35:01 -> yes
+# derived (locally administered) first byte, rest the same or a small step
+siblings 00:30:44:12:34:56 02:30:44:12:34:56 -> yes
+siblings 00:30:44:12:34:56 06:30:44:12:34:58 -> yes
+# first byte differs but neither is locally administered: different makers
+siblings 00:30:44:12:34:56 04:30:44:12:34:56 -> no
+siblings 00:30:44:12:34:56 00:30:45:12:34:56 -> no

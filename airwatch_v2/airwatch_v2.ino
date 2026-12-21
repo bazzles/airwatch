@@ -655,135 +655,7 @@ enum SourceRadio : uint8_t {
   SRC_BLE  = 1
 };
 
-struct MacPrefixTarget {
-  uint64_t prefix;
-  uint8_t  prefixBits;     // 24 (MA-L), 28 (MA-M) or 36 (MA-S)
-  const char* label;
-  TargetCategory category;
-};
-
-
-
-struct WPSTarget {
-  const char* pattern;
-  const char* label;
-  TargetCategory category;
-  MatchMode mode;
-};
-
-struct BleCompanyTarget {
-  uint16_t companyId;      // Bluetooth SIG company identifier
-  const char* label;
-  TargetCategory category;
-};
-
-struct BleServiceTarget {
-  uint16_t uuid16;         // 16-bit service UUID
-  const char* label;
-  TargetCategory category;
-};
-
-struct BleNameTarget {
-  const char* pattern;     // upper-case, matched against the upper-cased advertised name
-  const char* label;
-  TargetCategory category;
-  MatchMode mode;          // see patternMatches(): a short brand inside a longer word is not that brand
-};
-
-// Every prefix below was checked against nmap's copy of the IEEE registry
-// (Nov 2026); the trailing comment is the registered owner. The 25 entries
-// from v1 that are registered to unrelated companies (Intel, HP,
-// Apple, Nintendo, Huawei, Cisco, Microsoft, Lenovo, the shared IEEE blocks
-// 70:B3:D5 and 00:50:C2, ...) are gone: they could not match police gear.
-const MacPrefixTarget prefixTargets[] = {
-  // --- HIGH: vendors that sell essentially only to law enforcement ---
-  {0x0025DFULL,    24, "Axon",             CAT_HIGH_CONF},  // Axon Enterprise
-  {0x001D96ULL,    24, "WatchGuard Video", CAT_HIGH_CONF},  // WatchGuard Video
-  {0xFC019EULL,    24, "Vievu Cam",        CAT_HIGH_CONF},  // Vievu
-  {0x0023BDULL,    24, "Digital Ally",     CAT_HIGH_CONF},  // Digital Ally
-  {0x001BBEULL,    24, "ICOP Digital",     CAT_HIGH_CONF},  // Icop Digital
-  {0x0022AFULL,    24, "Safety Vision",    CAT_HIGH_CONF},  // Safety Vision
-  {0xE41E0ABULL,   28, "Safety Vision",    CAT_HIGH_CONF},  // Safety Vision (MA-M)   [new]
-  {0x0009BCULL,    24, "Utility BodyWorn", CAT_HIGH_CONF},  // Utility
-  {0x0016EDULL,    24, "Utility Inc",      CAT_HIGH_CONF},  // Utility
-  {0x3873EA0ULL,   28, "L3 Mobile-Vision", CAT_HIGH_CONF},  // L-3 Mobile-Vision (MA-M) [new]
-  {0x58E876CULL,   28, "Kustom Signals",   CAT_HIGH_CONF},  // Kustom Signals (MA-M)  [new]
-  {0x1C8259DULL,   28, "Stalker Radar",    CAT_HIGH_CONF},  // Applied Concepts (MA-M) [new]
-  {0x6C1811ULL,    24, "Decatur Radar",    CAT_HIGH_CONF},  // Decatur Electronics
-
-  // --- LOW: right vendor, but they also sell far beyond policing ---
-  // Motorola Solutions (radios, body cams, also business radios / cameras)
-  {0x00047DULL,    24, "Motorola Solutions", CAT_LOW_CONF},
-  {0x001885ULL,    24, "Motorola Solutions", CAT_LOW_CONF},
-  {0x001F92ULL,    24, "Motorola Solutions", CAT_LOW_CONF},
-  {0x4CCC34ULL,    24, "Motorola Solutions", CAT_LOW_CONF},
-  {0x10746FULL,    24, "Motorola Solutions", CAT_LOW_CONF},
-  {0xB8E28CULL,    24, "Motorola Solutions", CAT_LOW_CONF},
-  {0x002075ULL,    24, "Motorola Comms",     CAT_LOW_CONF},  // Motorola Communication Israel
-  {0x9C862BULL,    24, "Motorola Solutions", CAT_LOW_CONF},  // Motorola Solutions Malaysia  [registry]
-
-  // Unconfirmed Axon addresses listed by SquachWatch-CYD. E4:05:40 is not in
-  // the IEEE registry at all; 28:24:FF belongs to WNC, a contract maker that
-  // builds for many brands. LOW so the logs can show whether they earn it.
-  {0xE40540ULL,    24, "Axon? (unreg.)",     CAT_LOW_CONF},
-  {0x2824FFULL,    24, "Axon? (WNC)",        CAT_LOW_CONF},
-
-  // Rugged terminals / in-car video
-  {0x001987ULL,    24, "Panasonic Mobile",   CAT_LOW_CONF},  // Panasonic Mobile Communications
-  {0x008045ULL,    24, "Panasonic",          CAT_LOW_CONF},  // Matsushita Electric
-  {0x54CD10ULL,    24, "Panasonic Mobile",   CAT_LOW_CONF},  // Panasonic Mobile Comms   [registry]
-  {0xD8B12AULL,    24, "Panasonic Mobile",   CAT_LOW_CONF},  // Panasonic Mobile Comms   [registry]
-  {0xB8208EULL,    24, "Panasonic Connect",  CAT_LOW_CONF},  // Toughbook maker          [registry]
-  {0x4C364EULL,    24, "Panasonic Connect",  CAT_LOW_CONF},  // Toughbook maker          [registry]
-  {0xBC3E0BULL,    24, "Panasonic Connect",  CAT_LOW_CONF},  // Toughbook maker          [registry]
-  {0xD42DC5ULL,    24, "i-PRO Camera",       CAT_LOW_CONF},  // i-PRO                  [new]
-  {0x9C83BFULL,    24, "PRO-Vision Video",   CAT_LOW_CONF},  // PRO-Vision             [new]
-  {0x001570ULL,    24, "Zebra Device",       CAT_LOW_CONF},  // Zebra Technologies
-  {0xD0E40BULL,    24, "Vievu? (unverif)",   CAT_LOW_CONF},  // registered to "Wearable"; unconfirmed
-
-  // Radios, tactical comms, ALPR, sirens, docks
-  {0x0017F3ULL,    24, "Harris Comms",       CAT_LOW_CONF},
-  {0x0006ECULL,    24, "Harris Comms",       CAT_LOW_CONF},
-  {0x0000C3ULL,    24, "Harris Comms",       CAT_LOW_CONF},
-  {0x000268ULL,    24, "Harris Govt",        CAT_LOW_CONF},
-  {0x001027ULL,    24, "L-3 Comms",          CAT_LOW_CONF},  // L-3 Communications East
-  {0xA47C1FULL,    24, "Cobham Tactical",    CAT_LOW_CONF},
-  {0x0CBF15ULL,    24, "Genetec ALPR",       CAT_LOW_CONF},
-  {0x00BF15ULL,    24, "Genetec ALPR",       CAT_LOW_CONF},
-  {0x0040DEULL,    24, "ELSAG ALPR",         CAT_LOW_CONF},  // Elsag Datamat          [new]
-  {0x70B3D51C5ULL, 36, "ELSAG ALPR",         CAT_LOW_CONF},  // Elsag (MA-S)           [new]
-  {0x00173DULL,    24, "Neology ALPR",       CAT_LOW_CONF},  // Neology                [new]
-  {0x083C030ULL,   28, "Federal Signal",     CAT_LOW_CONF},  // Federal Signal SSG (MA-M) [new]
-  {0x001F9CULL,    24, "Havis Dock",         CAT_LOW_CONF},  // Havis                  [new]
-  {0x70B3D5983ULL, 36, "Havis Dock",         CAT_LOW_CONF},  // Havis (MA-S)           [new]
-  {0x68DA73BULL,   28, "Gamber-Johnson",     CAT_LOW_CONF},  // Gamber-Johnson (MA-M)  [new]
-  {0x8C1F6442BULL, 36, "Gamber-Johnson",     CAT_LOW_CONF},  // MA-S blocks           [registry]
-  {0x8C1F64CB5ULL, 36, "Gamber-Johnson",     CAT_LOW_CONF},
-  {0x8C1F6404CULL, 36, "Gamber-Johnson",     CAT_LOW_CONF},
-  {0x70B3D5178ULL, 36, "Gamber-Johnson",     CAT_LOW_CONF},
-  {0x70B3D5DBCULL, 36, "Gamber-Johnson",     CAT_LOW_CONF},
-  {0x70B3D5E34ULL, 36, "Gamber-Johnson",     CAT_LOW_CONF},
-
-  // In-vehicle cellular routers (also buses, utility trucks, kiosks)
-  {0x003044ULL,    24, "Cradlepoint GW",     CAT_LOW_CONF},
-  {0x00E01CULL,    24, "Cradlepoint GW",     CAT_LOW_CONF},
-  {0x00A0D5ULL,    24, "Sierra AirLink",     CAT_LOW_CONF},
-  {0x28A331ULL,    24, "Sierra AirLink",     CAT_LOW_CONF},
-  {0x50139DULL,    24, "Sierra AirLink",     CAT_LOW_CONF},
-  {0x64CE6EULL,    24, "Sierra AirLink",     CAT_LOW_CONF},
-  {0xCC934AULL,    24, "Sierra AirLink",     CAT_LOW_CONF},
-  {0x84DB2FULL,    24, "Sierra AirLink",     CAT_LOW_CONF},
-  {0x00116EULL,    24, "Peplink Router",     CAT_LOW_CONF},
-  {0x6CA3D3ULL,    24, "Peplink Router",     CAT_LOW_CONF},  // Peplink International   [registry]
-  {0xD413F8ULL,    24, "Peplink Router",     CAT_LOW_CONF},
-  {0x1056CAULL,    24, "Peplink Router",     CAT_LOW_CONF},
-  {0x001ADDULL,    24, "Pepwave Router",     CAT_LOW_CONF},  // PePWave                [new]
-  {0xA8C0EAULL,    24, "Pepwave Router",     CAT_LOW_CONF},  // Pepwave Limited        [new]
-
-  // --- MINOR: one tick only ---
-  {0x381D14ULL,    24, "Skydio Drone",       CAT_MINOR}      // Skydio: police drone programs
-};
-constexpr size_t NUM_PREFIX_TARGETS = sizeof(prefixTargets) / sizeof(prefixTargets[0]);
+#include "airwatch_sigs.h"   // address / WPS / Bluetooth signatures and their matchers (also tested on a PC)
 
 
 
@@ -873,58 +745,6 @@ const char* const  DRONE_LABEL           = "Drone (Remote ID)";
 const char* const  AXON_BWC_TAG          = "BWCDEVICE";
 const char* const  AXON_BWC_LABEL        = "Axon Body Cam";
 
-const WPSTarget wpsTargets[] = {
-  {"CRADLEPOINT", "Cradlepoint HW",    CAT_LOW_CONF,  MATCH_SUBSTRING},
-  {"SIERRA",      "Sierra AirLink HW", CAT_LOW_CONF,  MATCH_SUBSTRING},
-  {"AIRLINK",     "Sierra AirLink HW", CAT_LOW_CONF,  MATCH_SUBSTRING},
-  {"PEPWAVE",     "Pepwave HW",        CAT_LOW_CONF,  MATCH_SUBSTRING},
-  {"PEPLINK",     "Peplink HW",        CAT_LOW_CONF,  MATCH_SUBSTRING},
-  {"GETAC",       "Getac System HW",   CAT_HIGH_CONF, MATCH_SUBSTRING},
-  {"TOUGHBOOK",   "Panasonic Toughbook",CAT_HIGH_CONF, MATCH_SUBSTRING},
-  {"TOUGHPAD",    "Panasonic Toughpad",CAT_HIGH_CONF, MATCH_SUBSTRING},
-  {"PANASONIC",   "Panasonic HW",      CAT_LOW_CONF,  MATCH_SUBSTRING},   // LOW: TVs, cameras, printers
-  {"MOTOROLA",    "Motorola Device HW",CAT_LOW_CONF,  MATCH_SUBSTRING},   // LOW: Motorola-brand home gateways
-  {"AXON",        "Axon System HW",    CAT_HIGH_CONF, MATCH_TOKEN_START},  // not "JAXONS-LAPTOP", "MAXON"
-  {"WATCHGUARD",  "WatchGuard HW",     CAT_HIGH_CONF, MATCH_SUBSTRING}
-};
-constexpr size_t NUM_WPS_TARGETS = sizeof(wpsTargets) / sizeof(wpsTargets[0]);
-
-// --- Bluetooth LE signatures ---
-// 0x034D is registered to TASER International (Axon) in the Bluetooth SIG
-// company list. The three service UUIDs are the ones the AXEOFF / OUI-SPY
-// projects attribute to Axon/TASER. Motorola Solutions is a guess that its
-// body cams and radios use their own company ID; confirm with captures.
-const BleCompanyTarget bleCompanyTargets[] = {
-  {0x034D, "Axon/TASER BLE",   CAT_HIGH_CONF},
-  {0x04EC, "Motorola Sol BLE", CAT_LOW_CONF}
-};
-constexpr size_t NUM_BLE_COMPANY_TARGETS = sizeof(bleCompanyTargets) / sizeof(bleCompanyTargets[0]);
-
-const BleServiceTarget bleServiceTargets[] = {
-  {0xFC81, "Axon BLE",       CAT_HIGH_CONF},
-  {0xFE6B, "Axon/TASER BLE", CAT_HIGH_CONF},
-  {0xFE6C, "Axon/TASER BLE", CAT_HIGH_CONF}
-};
-constexpr size_t NUM_BLE_SERVICE_TARGETS = sizeof(bleServiceTargets) / sizeof(bleServiceTargets[0]);
-
-const BleNameTarget bleNameTargets[] = {
-  // HIGH names must start a word: "Jaxon's Buds", "MAXON", "Saxon" are not Axon
-  {"AXON",  "Axon BLE",  CAT_HIGH_CONF, MATCH_TOKEN_START},
-  {"TASER", "TASER BLE", CAT_HIGH_CONF, MATCH_TOKEN_START},
-  // LOW: these names are not unique to police gear
-  {"WATCHGUARD", "WatchGuard BLE", CAT_LOW_CONF, MATCH_SUBSTRING},
-  {"GETAC",      "Getac BLE",      CAT_LOW_CONF, MATCH_SUBSTRING},
-  {"COBAN",      "Coban BLE",      CAT_LOW_CONF, MATCH_SUBSTRING},
-  {"STALKER",    "Stalker BLE",    CAT_LOW_CONF, MATCH_SUBSTRING},
-  {"BODYWORN",   "BodyWorn BLE",   CAT_LOW_CONF, MATCH_SUBSTRING}
-};
-constexpr size_t NUM_BLE_NAME_TARGETS = sizeof(bleNameTargets) / sizeof(bleNameTargets[0]);
-
-// BleEvent carries matches as a one-byte prefix index and 8-bit masks.
-static_assert(NUM_PREFIX_TARGETS < 255,       "prefix table too large for BleEvent.prefixIdx");
-static_assert(NUM_BLE_COMPANY_TARGETS <= 8,   "BLE company table too large for BleEvent.companyMask");
-static_assert(NUM_BLE_SERVICE_TARGETS <= 8,   "BLE service table too large for BleEvent.serviceMask");
-static_assert(NUM_BLE_NAME_TARGETS <= 8,      "BLE name table too large for BleEvent.nameMask");
 
 // ============================================================
 // DATA STRUCTURES
@@ -1350,9 +1170,6 @@ bool     audioMuted = false;
 RTC_NOINIT_ATTR uint32_t muteMagic;
 constexpr uint32_t MUTE_MAGIC = 0x5EE0FF00UL;
 
-// First-octet bitmap of the prefix table: lets the capture callback reject
-// almost every address with one lookup instead of walking the whole table.
-uint8_t prefixFirstOctetMap[32] = {0};
 
 // Signature counters (modified exclusively on the loop() task for thread safety)
 uint32_t prefixTargetHits[NUM_PREFIX_TARGETS]          = {0};
@@ -1740,22 +1557,11 @@ static inline void bump(volatile uint32_t& counter) {
   __atomic_fetch_add(&counter, 1U, __ATOMIC_RELAXED);
 }
 
-static inline uint64_t macToUint64(const uint8_t mac[6]) {
-  return (static_cast<uint64_t>(mac[0]) << 40) |
-         (static_cast<uint64_t>(mac[1]) << 32) |
-         (static_cast<uint64_t>(mac[2]) << 24) |
-         (static_cast<uint64_t>(mac[3]) << 16) |
-         (static_cast<uint64_t>(mac[4]) << 8)  |
-          static_cast<uint64_t>(mac[5]);
-}
 
 static inline bool macMatches(const uint8_t a[6], const uint8_t b[6]) {
   return memcmp(a, b, 6) == 0;
 }
 
-static inline bool isGroupMac(const uint8_t mac[6]) {
-  return (mac[0] & 0x01) != 0;
-}
 
 static inline int16_t rssiToFp8(int8_t rssi) {
   return static_cast<int16_t>(static_cast<int32_t>(rssi) * 256);
@@ -1814,13 +1620,10 @@ static const char* tierName(uint8_t tier) {
 // SIGNATURE DATABASE VALIDATOR & MATCHERS
 // ============================================================
 
-static inline uint8_t prefixFirstOctet(const MacPrefixTarget& t) {
-  return static_cast<uint8_t>((t.prefix >> (t.prefixBits - 8)) & 0xFF);
-}
 
 static bool validateSignatureDatabases() {
   bool valid = true;
-  memset(prefixFirstOctetMap, 0, sizeof(prefixFirstOctetMap));
+  buildPrefixFirstOctetMap();     // the same code the PC test runs (tools/sig_test.cpp)
 
   for (size_t i = 0; i < NUM_PREFIX_TARGETS; ++i) {
     const MacPrefixTarget& t = prefixTargets[i];
@@ -1851,7 +1654,6 @@ static bool validateSignatureDatabases() {
                     static_cast<unsigned>(i), t.label ? t.label : "<null>");
       valid = false;
     }
-    prefixFirstOctetMap[first >> 3] |= static_cast<uint8_t>(1U << (first & 7));
   }
 
   for (size_t i = 0; i < NUM_SSID_TARGETS; ++i) {
@@ -1885,63 +1687,6 @@ static bool validateSignatureDatabases() {
   return valid;
 }
 
-static const MacPrefixTarget* matchPrefix(uint64_t mac48, size_t* matchedIndex = nullptr) {
-  const MacPrefixTarget* best = nullptr;
-  size_t bestIndex = 0;
-  uint8_t bestBits = 0;
-
-  for (size_t i = 0; i < NUM_PREFIX_TARGETS; ++i) {
-    const auto& target = prefixTargets[i];
-    const uint64_t extracted = mac48 >> (48 - target.prefixBits);
-
-    if (extracted == target.prefix && target.prefixBits > bestBits) {
-      best = &target;
-      bestIndex = i;
-      bestBits = target.prefixBits;
-    }
-  }
-
-  if (best && matchedIndex) *matchedIndex = bestIndex;
-  return best;
-}
-
-// Prefix lookup for a unicast address, with the one-lookup fast reject.
-static inline const MacPrefixTarget* matchEligiblePrefixMac(const uint8_t mac[6],
-                                                             size_t* matchedIndex = nullptr) {
-  if (!mac || isGroupMac(mac)) return nullptr;
-  if (!(prefixFirstOctetMap[mac[0] >> 3] & (1U << (mac[0] & 7)))) return nullptr;
-  return matchPrefix(macToUint64(mac), matchedIndex);
-}
-
-// A router's extra networks (VAPs) are often sent from a derived address:
-// its own with the locally-administered bit set in the first byte (and
-// sometimes a counter), e.g. Cradlepoint 00:30:44:.. -> 02:/06:30:44:..
-// For beacons / probe responses from such an address, try the LOW router
-// vendors with the bit cleared; Cradlepoint's own 02:/06:/../1E: pattern
-// (a counter above the LA bit) only for Cradlepoint (with any 00: vendor, about 1 random address in
-// 3,100 matched). Never for probe requests: phones use random addresses for those.
-static bool isCradlepointPrefix(uint64_t prefix) { return prefix == 0x003044ULL || prefix == 0x00E01CULL; }
-
-static const MacPrefixTarget* matchDerivedApPrefix(const uint8_t mac[6], size_t* matchedIndex = nullptr) {
-  if (!mac || isGroupMac(mac) || (mac[0] & 0x03) != 0x02) return nullptr;
-  uint8_t base[6];
-  memcpy(base, mac, 6);
-  size_t idx = 0;
-  // Most makers just set the "locally administered" bit on their own prefix
-  // (Peplink D4:13:F8 -> D6:13:F8, Sierra, Motorola Solutions...): clear it.
-  base[0] = static_cast<uint8_t>(mac[0] & ~0x02);
-  const MacPrefixTarget* t = matchEligiblePrefixMac(base, &idx);
-  if (!t || t->category != CAT_LOW_CONF || t->prefixBits != 24) {
-    // Cradlepoint (00:30:44) also sets other bits of the first byte
-    // (02:/06:30:44:..): try its first byte as 00, for Cradlepoint only.
-    if (mac[0] >= 0x20) return nullptr;            // 02, 06, 0A ... 1E: up to 8 extra networks
-    base[0] = 0x00;
-    t = matchEligiblePrefixMac(base, &idx);
-    if (!t || t->category != CAT_LOW_CONF || t->prefixBits != 24 || !isCradlepointPrefix(t->prefix)) return nullptr;
-  }
-  if (matchedIndex) *matchedIndex = idx;
-  return t;
-}
 
 
 
@@ -1962,20 +1707,6 @@ static bool matchQuietSSID(const char* ssid) {
 }
 
 
-static const WPSTarget* matchWPS(const char* wps, size_t* matchedIndex = nullptr) {
-  if (!wps || !*wps) return nullptr;
-
-  const WPSTarget* best = nullptr;                     // strongest, as matchSSID()
-  for (size_t i = 0; i < NUM_WPS_TARGETS; ++i) {
-    const WPSTarget& t = wpsTargets[i];
-    if (!patternMatches(wps, t.pattern, t.mode)) continue;
-    if (!best || strongerTarget(t.category, t.pattern, best->category, best->pattern)) {
-      best = &t;
-      if (matchedIndex) *matchedIndex = i;
-    }
-  }
-  return best;
-}
 
 // ============================================================
 // IE DESERIALIZER (used by both the capture callback and loop())
@@ -2489,21 +2220,6 @@ static void suppressDevice(const uint8_t mac[6], const char* reasonLabel, const 
   }
 }
 
-// True when two addresses look like radios of the same physical router:
-// same address apart from a small step in the last byte, or apart from the
-// first byte (how multi-SSID access points derive their extra BSSIDs).
-static bool macsAreSiblings(const uint8_t a[6], const uint8_t b[6]) {
-  // The last three bytes as one number, so ..:01:FE and ..:02:01 are 3 apart.
-  const int32_t na = (static_cast<int32_t>(a[3]) << 16) | (a[4] << 8) | a[5];
-  const int32_t nb = (static_cast<int32_t>(b[3]) << 16) | (b[4] << 8) | b[5];
-  const int32_t diff = na - nb;
-  const bool near = diff >= -7 && diff <= 7;
-  if (memcmp(a, b, 3) == 0) return diff != 0 && near;
-  if (memcmp(a + 1, b + 1, 2) != 0) return false;
-  // Derived (locally administered) BSSID: first byte differs, the rest the
-  // same or a small step away (some drivers change both).
-  return (a[0] != b[0]) && ((a[0] | b[0]) & 0x02) && near;
-}
 
 // Quiet only at its own spot: needs a fresh GPS fix within QUIET_RADIUS_M.
 // sitesOnly: only LE sites (the server's "=site" entries).
@@ -4745,8 +4461,9 @@ static void bleEvaluateRaw(const uint8_t* le, bool isPublic, int8_t rssiIn,
         memcpy(name, data, copyLen);
         name[copyLen] = '\0';
         normalizeStringUpper(name);
+        const uint8_t nameMask = matchBleNameMask(name);
         for (size_t i = 0; i < NUM_BLE_NAME_TARGETS; ++i) {
-          if (patternMatches(name, bleNameTargets[i].pattern, bleNameTargets[i].mode)) {
+          if (nameMask & (1U << i)) {
             ev.nameMask |= static_cast<uint8_t>(1U << i);
             bleConsider(ev, matched, bleNameTargets[i].label,
                         bleNameTargets[i].category, REASON_BLE_NAME);
