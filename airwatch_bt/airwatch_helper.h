@@ -38,6 +38,8 @@ static void helperConfig(const LinkConfig& c); // settings from the main board
 
 // ---- counters (radio callbacks bump them; loop reads them) ----
 static volatile uint32_t hHeard = 0, hSent = 0, hShed = 0, hDropped = 0;
+static volatile uint32_t hCut = 0;             // sent cut short (the sketch counts them)
+static uint8_t           hSetup = LINK_SETUP_OK;   // the setup step that failed (the sketch sets it)
 static volatile bool     hListening = false;
 static uint8_t           hChannel = 0;         // the sketch sets it (5 GHz board)
 static uint8_t           hFlags = 0;           // LinkStatus.flags bit 0 (long range), set by the sketch
@@ -98,6 +100,8 @@ static void helperStatus() {
   s.freeHeapKb = static_cast<uint16_t>(ESP.getFreeHeap() / 1024);
   s.channel = hChannel;
   s.flags = hFlags | (hListening ? 2 : 0);
+  s.setup = hSetup;
+  s.cut = hCut;
   helperSendNow(LINK_STATUS, &s, sizeof(s));
 }
 

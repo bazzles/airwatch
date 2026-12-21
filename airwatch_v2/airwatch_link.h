@@ -19,7 +19,7 @@
 #include <string.h>
 
 constexpr uint32_t LINK_BAUD        = 2000000;   // short wires on one board: plenty of margin
-constexpr uint8_t  LINK_PROTO       = 2;         // bump when a message layout changes
+constexpr uint8_t  LINK_PROTO       = 3;         // bump when a message layout changes
 constexpr size_t   LINK_MAX_PAYLOAD = 1200;      // a whole beacon (36 + 1028 bytes), an update chunk
 constexpr size_t   LINK_OVERHEAD    = 8;         // sync 2 + type + role + len 2 + crc 2
 constexpr size_t   LINK_UPD_CHUNK   = 1024;      // firmware bytes per update frame
@@ -76,7 +76,35 @@ struct __attribute__((packed)) LinkStatus {
   uint16_t freeHeapKb;
   uint8_t  channel;          // 5 GHz board: the channel it is on now (0 for Bluetooth)
   uint8_t  flags;            // bit 0: Bluetooth long range on; bit 1: listening is running
+  // version 3 on (a version-2 STATUS ends here; the main board reads these as 0):
+  uint8_t  setup;            // 0 = every setup step worked; else the step that failed (LINK_SETUP_...)
+  uint32_t cut;              // items sent cut short: Bluetooth adverts over 255 bytes, 5 GHz frames over the limit
 };
+
+// Setup steps a helper reports when one failed (LinkStatus.setup).
+enum : uint8_t {
+  LINK_SETUP_OK = 0,
+  LINK_SETUP_BT_SCAN    = 1,   // Bluetooth: the scan would not start
+  LINK_SETUP_5G_COUNTRY = 10,  // 5 GHz: country (US channels) refused
+  LINK_SETUP_5G_BAND    = 11,  // 5 GHz: 5 GHz-only band refused
+  LINK_SETUP_5G_FILTER  = 12,  // 5 GHz: frame filter refused
+  LINK_SETUP_5G_CALLBACK= 13,  // 5 GHz: frame callback refused
+  LINK_SETUP_5G_PROMISC = 14,  // 5 GHz: listening mode refused
+  LINK_SETUP_5G_CHANNEL = 15,  // 5 GHz: the first channel refused
+};
+inline const char* linkSetupName(uint8_t s) {
+  switch (s) {
+    case LINK_SETUP_OK:          return "ok";
+    case LINK_SETUP_BT_SCAN:     return "scan";
+    case LINK_SETUP_5G_COUNTRY:  return "country";
+    case LINK_SETUP_5G_BAND:     return "band";
+    case LINK_SETUP_5G_FILTER:   return "filter";
+    case LINK_SETUP_5G_CALLBACK: return "callback";
+    case LINK_SETUP_5G_PROMISC:  return "promiscuous";
+    case LINK_SETUP_5G_CHANNEL:  return "channel";
+    default:                     return "other";
+  }
+}
 
 struct __attribute__((packed)) LinkBleAdv {
   uint8_t addr[6];           // least-significant byte first, as NimBLE gives it

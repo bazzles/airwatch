@@ -557,6 +557,25 @@ WIFI 11:22:33:44:55:66 frames=B ch=40 rssi=-70 secs=2 ago=100ms first=900ms ssid
     with s5.db() as c:
         rows = {(m["saw"], m["saw_effective"]) for m in s5._marks(c, samples=True)}
     assert rows == {("NOTHING", "POLICE"), ("AUTO", "AUTO")}, rows     # same number and uptime: both kept, only the mark corrected
+    # helper boards' capture per drive (three-board build): complete, a gap, never connected
+    day2 = os.path.join(d, "2026-11-26")
+    os.makedirs(day2)
+    H = ("bt_heard={h} bt_sent={s} bt_lost={l} bt_cut={c} bt_down_s={dn} bt_gone={g} bt_bad=0 bt_setup={st} "
+         "c5_heard=900 c5_sent=800 c5_lost=0 c5_cut=0 c5_down_s=0 c5_gone=0 c5_bad=0 c5_setup=ok")
+    for n, kw in ((21, dict(h=5000, s=4000, l=2, c=1, dn=0, g=0, st="ok")),
+                  (22, dict(h=5000, s=4000, l=100, c=0, dn=95, g=2, st="ok")),
+                  (23, None)):
+        with open(os.path.join(day2, f"10{n}00_drive{n}_samples.log"), "w") as f:
+            f.write(f"#SAMPLE drive={n} n=1 type=NO_ALERT uptime=600s heard=0 time=2026-11-26T10:00:00Z ble=on "
+                    f"bt_board={'b1.0001' if kw else 'off'} c5_board=c1.0001 {H.format(**kw) if kw else H.split(' c5_')[0].replace('bt_', 'zz_') + ' c5_heard=900 c5_sent=800 c5_lost=0 c5_cut=0 c5_down_s=0 c5_gone=0 c5_bad=0 c5_setup=ok'}\n")
+    s5b = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    s5b.ingest_all()
+    hd = {e["drive"]: e for e in s5b.drops()}
+    assert hd[21]["incomplete"] == [] and hd[21]["bt"]["cut"] == 1, hd[21]
+    assert any("gone or not listening 95 s" in w for w in hd[22]["incomplete"]), hd[22]
+    assert any("lost 2.4%" in w for w in hd[22]["incomplete"]), hd[22]
+    assert hd[23]["incomplete"] == ["Bluetooth board never connected (it did on the drives before)"], hd[23]
+    assert hd[23]["c5"]["incomplete"] == []
     mv = {m["mac"]: m for m in s5.moves(min_places=1)}
     assert all(m["radio"] == "BLE" for k, m in mv.items() if k.startswith("AA:BB:CC")), mv
     assert mv["00:1B:66:00:00:09"]["radio"] == "BLE", mv     # unnamed (no label / name): still Bluetooth

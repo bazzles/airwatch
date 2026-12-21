@@ -80,11 +80,13 @@ static void onFrame(void* buf, wifi_promiscuous_pkt_type_t) {
   if (ftype != 0 && ftype != 2) return;            // control frames: nothing to match
 
   size_t fwd;
+  bool cut = false;                                // elements past the limit do not go over
   uint32_t key, windowMs;
   const uint32_t now = millis();
   if (ftype == 0) {
     const bool elements = (sub == 8 || sub == 5 || sub == 4 || sub == 0 || sub == 2);
     fwd = std::min(sig, elements ? WIFI_FULL_MAX : static_cast<size_t>(64));
+    cut = elements && sig > WIFI_FULL_MAX;
     key = fnv(f + 10, 6, fnv(&sub, 1));            // the sender
     switch (sub) {
       case 8:  windowMs = 1000; break;             // beacon
@@ -109,7 +111,10 @@ static void onFrame(void* buf, wifi_promiscuous_pkt_type_t) {
   h.rssi = p->rx_ctrl.rssi;
   h.pktType = ftype == 0 ? 0 : 2;
   h.sigLen = static_cast<uint16_t>(sig);
-  if (helperQueue(LINK_WIFI_FRAME, &h, sizeof(h), f, fwd)) hBump(hSent);
+  if (helperQueue(LINK_WIFI_FRAME, &h, sizeof(h), f, fwd)) {
+    hBump(hSent);
+    if (cut) hBump(hCut);
+  }
 }
 
 // The channel frames are tagged with changes only once the radio has really
@@ -126,9 +131,29 @@ static bool setChannel(uint8_t ch) {
   return true;
 }
 
+// Setup problems: the first step that failed is reported (STATUS.setup); the
+// country and band steps happen once at start-up, the rest on every start.
+static uint8_t setupStatic = LINK_SETUP_OK;      // country / band / filter (setup())
+
+static bool setupStep(esp_err_t err, uint8_t step, const char* what) {
+  if (err == ESP_OK) return true;
+  Serial.printf("[5G] SETUP FAILED: %s: %s\n", what, esp_err_to_name(err));
+  if (hSetup == LINK_SETUP_OK) hSetup = step;
+  return false;
+}
+
+// "Listening" only when the whole path is up: the callback, listening mode
+// and the channel all took (a radio in listening mode with no callback, or on
+// no channel, hears nothing).
 static void helperListenStart() {
-  esp_wifi_set_promiscuous_rx_cb(&onFrame);
-  hListening = esp_wifi_set_promiscuous(true) == ESP_OK;
+  hSetup = setupStatic;
+  bool ok = setupStep(esp_wifi_set_promiscuous_rx_cb(&onFrame), LINK_SETUP_5G_CALLBACK, "frame callback");
+  ok = setupStep(esp_wifi_set_promiscuous(true), LINK_SETUP_5G_PROMISC, "listening mode") && ok;
+  if (ok && !setChannel(curCh ? curCh : 36)) {
+    if (hSetup == LINK_SETUP_OK) hSetup = LINK_SETUP_5G_CHANNEL;
+    ok = false;
+  }
+  hListening = ok && setupStatic != LINK_SETUP_5G_FILTER;
 }
 
 static void helperListenStop() {
@@ -169,10 +194,11 @@ static void summary(uint32_t now) {
   static uint32_t lastHeard = 0, lastSent = 0, lastAt = 0;
   const float secs = (now - lastAt) / 1000.0f;
   const uint32_t heard = hHeard, sent = hSent;
-  Serial.printf("[5G] %.0f frames/s heard, %.0f/s sent, repeats left out %lu, lost %lu, %s on %u, main board %s, "
-                "build %s, free %u KB\n",
+  Serial.printf("[5G] %.0f frames/s heard, %.0f/s sent, repeats left out %lu, lost %lu, cut short %lu, setup %s, "
+                "%s on %u, main board %s, build %s, free %u KB\n",
                 lastAt ? (heard - lastHeard) / secs : 0.0f, lastAt ? (sent - lastSent) / secs : 0.0f,
                 static_cast<unsigned long>(hShed), static_cast<unsigned long>(hDropped),
+                static_cast<unsigned long>(hCut), linkSetupName(hSetup),
                 hListening ? (lockedCh ? "staying" : "cycling") : "NOT listening", static_cast<unsigned>(curCh),
                 hConfigAt && now - hConfigAt < 12000 ? "connected" : "not heard",
                 AIRWATCH_BUILD, static_cast<unsigned>(ESP.getFreeHeap() / 1024));
@@ -202,16 +228,17 @@ void setup() {
   WiFi.disconnect();
   // US channels (36-165, radar channels included: listening there is allowed;
   // the board never transmits).
-  esp_err_t err = esp_wifi_set_country_code("US", false);
-  Serial.printf("[5G] country US: %s\n", esp_err_to_name(err));
-  err = esp_wifi_set_band_mode(WIFI_BAND_MODE_5G_ONLY);
-  Serial.printf("[5G] 5 GHz only: %s\n", esp_err_to_name(err));
+  // every step checked; the first one that failed goes to the main board
+  hSetup = LINK_SETUP_OK;
+  setupStep(esp_wifi_set_country_code("US", false), LINK_SETUP_5G_COUNTRY, "country US");
+  setupStep(esp_wifi_set_band_mode(WIFI_BAND_MODE_5G_ONLY), LINK_SETUP_5G_BAND, "5 GHz only");
   wifi_promiscuous_filter_t filt = {};
   filt.filter_mask = WIFI_PROMIS_FILTER_MASK_ALL;   // the frame itself decides (the driver's type is unreliable)
-  esp_wifi_set_promiscuous_filter(&filt);
-  helperListenStart();
-  Serial.printf("[5G] listening: %s\n", hListening ? "ok" : "FAILED");
-  if (setChannel(36)) Serial.println(F("[5G] channel 36 accepted"));
+  setupStep(esp_wifi_set_promiscuous_filter(&filt), LINK_SETUP_5G_FILTER, "frame filter");
+  setupStatic = hSetup;
+  helperListenStart();                  // callback, listening mode, channel 36
+  Serial.printf("[5G] setup %s, listening: %s (channel %u)\n", linkSetupName(hSetup), hListening ? "ok" : "FAILED",
+                static_cast<unsigned>(curCh));
   help();
   helperWatchdogOn();
 }

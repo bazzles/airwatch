@@ -660,8 +660,28 @@ Three boards, one job each, managed as one device:
 - **The link:** 2 Mbaud serial, every frame checked (CRC), damaged ones
   skipped. Without the helpers the main board works as before.
 - **On the main board:** `link` on the USB console lists both helpers (build,
-  traffic, losses). The 0.96" screen shows `BT` / `5G` while they send.
-  Every mark records `bt_board=` / `c5_board=` (their build, or `off`).
+  traffic, losses, setup, and this drive's totals). The 0.96" screen shows
+  `BT` / `5G` while they send. Every mark records `bt_board=` / `c5_board=`
+  (their build, or `off`).
+- **Coverage is recorded per drive.** Every mark and background sample
+  carries each helper's figures for the drive so far (`bt_heard= bt_sent=
+  bt_lost= bt_cut= bt_down_s= bt_gone= bt_bad= bt_setup=`, and `c5_...`): the
+  main board adds up the helpers' own counters across their restarts, and
+  counts time gone or not listening once a helper had been heard. The Board
+  tab's Capture health shows them, and a drive whose coverage was not full
+  (gone or not listening 10 s or more, 0.5 % or more lost on the way, a setup
+  step that failed, or a helper that was there on the drives before and never
+  connected) is marked **incomplete** there, on the drive's page and under
+  Needs you.
+- **Setup is checked step by step.** The 5 GHz board checks the country,
+  band, frame filter, frame callback, listening mode and first channel, and
+  reports the first one that failed; it counts as listening only when the
+  whole capture path is up. The Bluetooth board reports a scan that would not
+  start.
+- **Oversized adverts are counted, not yet carried.** The link carries 255
+  bytes of a Bluetooth advert (BLE 5 allows up to 1650; matching reads the 255
+  it gets). `bt_cut=` counts the longer ones, so real drives show whether
+  they happen before the link changes for them.
 
 **Which XIAO for the Bluetooth board.** Any of the S3, C3 or C6, in the same
 spot with the same four wires (5V, GND, D6, D7). Its job is one radio and a

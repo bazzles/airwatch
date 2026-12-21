@@ -98,6 +98,9 @@ class Callbacks : public NimBLEScanCallbacks {
     const uint8_t* le = addr.getVal();
     if (!le) return;
     const std::vector<uint8_t>& payload = dev->getPayload();
+    // The link carries 255 bytes of an advert. Longer ones (BLE 5 allows up to
+    // 1650) are counted, so real drives show whether they happen at all before
+    // the link changes for them.
     const size_t len = std::min<size_t>(payload.size(), 255);
     if (isRepeat(le, payload.data(), len, millis())) { hBump(hShed); return; }
     LinkBleAdv a{};
@@ -114,6 +117,7 @@ class Callbacks : public NimBLEScanCallbacks {
     a.len = static_cast<uint8_t>(len);
     if (helperQueue(LINK_BLE_ADV, &a, sizeof(a), payload.data(), len)) {
       hBump(hSent);
+      if (payload.size() > 255) hBump(hCut);     // sent, but only its first 255 bytes
       if (verbose)
         Serial.printf("[BT] %02X:%02X:%02X:%02X:%02X:%02X %4d dBm %u bytes\n", le[5], le[4], le[3], le[2], le[1], le[0],
                       a.rssi, static_cast<unsigned>(len));
@@ -146,6 +150,7 @@ static void helperListenStart() {
     applyPhy(scan);
     hListening = scan->start(0, false, true);
   }
+  hSetup = hListening ? LINK_SETUP_OK : LINK_SETUP_BT_SCAN;
 }
 
 static void helperListenStop() {
@@ -190,11 +195,11 @@ static void summary(uint32_t now) {
   static uint32_t lastHeard = 0, lastSent = 0, lastAt = 0;
   const float secs = (now - lastAt) / 1000.0f;
   const uint32_t heard = hHeard, sent = hSent;
-  Serial.printf("[BT] %.0f adverts/s heard, %.0f/s sent, repeats left out %lu, lost %lu, long range heard %lu, %s, "
-                "main board %s, build %s, free %u KB\n",
+  Serial.printf("[BT] %.0f adverts/s heard, %.0f/s sent, repeats left out %lu, lost %lu, over 255 bytes %lu, "
+                "long range heard %lu, %s, main board %s, build %s, free %u KB\n",
                 lastAt ? (heard - lastHeard) / secs : 0.0f, lastAt ? (sent - lastSent) / secs : 0.0f,
                 static_cast<unsigned long>(hShed), static_cast<unsigned long>(hDropped),
-                static_cast<unsigned long>(hCoded),
+                static_cast<unsigned long>(hCut), static_cast<unsigned long>(hCoded),
                 hListening ? (bothModes() ? "listening (regular + long range, half each)"
                                           : longRange ? "listening (regular only: long range refused)" : "listening")
                            : "NOT listening",

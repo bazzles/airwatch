@@ -1406,6 +1406,17 @@ struct LinkPeer {
   LinkStatus  status{};
   bool        up = false;            // loop()'s view: a frame within LINK_DOWN_MS
   char        bad[24] = "";          // a build that failed to install on it (skipped until a newer one)
+  // Its capture over this drive (since this board started), loop() only, for
+  // every mark and sample header: its own counters restart when it does, so
+  // these add up the changes between its STATUS messages.
+  struct { uint32_t heard, sent, lost, cut; } tot{};
+  LinkStatus  prev{};
+  bool        havePrev = false;
+  bool        everUp = false;        // heard at least once this drive: from then on, gaps count
+  uint32_t    downMs = 0;            // ... time since then it was gone or not listening
+  uint16_t    gone = 0;              // ... times it went away
+  uint8_t     setupFail = 0;         // the first setup failure it reported this drive (LINK_SETUP_...)
+  uint32_t    lastTickAt = 0;
   LinkPeer(const char* n, uint8_t r) : name(n), role(r) {}
 };
 LinkPeer linkBt("Bluetooth", LINK_ROLE_BT), linkC5("5 GHz", LINK_ROLE_C5);
@@ -1415,6 +1426,7 @@ LinkPeer linkBt("Bluetooth", LINK_ROLE_BT), linkC5("5 GHz", LINK_ROLE_C5);
 bool         btCodedOn = true;
 portMUX_TYPE linkMux = portMUX_INITIALIZER_UNLOCKED;
 LinkParser   linkParseBt, linkParseC5;          // 1.2 KB each: static, never on a stack
+static void linkHealthPrint(Print& f, const LinkPeer& p, const char* tag, uint32_t badFrames);
 ObsThrottle  linkWifiObsThrottle;             // touched only by the link task
 ObsThrottle  linkBleObsThrottle;
 volatile uint32_t linkWifiFrames = 0, linkBleAdverts = 0;
@@ -3792,6 +3804,9 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
     f.printf(" bt_board=%s c5_board=%s", bt[0] ? bt : "off", c5[0] ? c5 : "off");
     if (bt[0] && linkChipName(btChip)[0]) f.printf(" bt_chip=%s", linkChipName(btChip));
     if (bt[0]) f.printf(" bt_long_range=%s", (btFlags & 1) ? "on" : "off");   // running, not just asked for
+    // this drive's capture by each helper (stored per drive by the review server)
+    linkHealthPrint(f, linkBt, "bt", linkParseBt.badFrames);
+    linkHealthPrint(f, linkC5, "c5", linkParseC5.badFrames);
   }
 #endif
   // Bluetooth running at all (a failed start is otherwise silent), and BLE 5
@@ -5075,9 +5090,11 @@ static void linkHandle(LinkPeer& peer, const LinkParser& p) {
       }
       break;
     case LINK_STATUS:
-      if (n >= sizeof(LinkStatus)) {
+      // a version-2 helper's STATUS ends before .setup: taken, those read as 0
+      if (n >= offsetof(LinkStatus, setup)) {
         portENTER_CRITICAL(&linkMux);
-        memcpy(&peer.status, d, sizeof(LinkStatus));
+        memset(&peer.status, 0, sizeof(LinkStatus));
+        memcpy(&peer.status, d, std::min(n, sizeof(LinkStatus)));
         portEXIT_CRITICAL(&linkMux);
       }
       break;
@@ -5210,6 +5227,12 @@ static void linkPrintPeer(const LinkPeer& peer, uint32_t now) {
                    : btCodedOn ? ", long range asked for but NOT running (refused or not yet set)" : ", long range off",
                  h.proto != LINK_PROTO ? ", link version differs: update it" : "",
                  peer.bad[0] ? (String(", skipping build ") + peer.bad).c_str() : "");
+  Console.printf("[LINK]   this drive: heard %lu, sent %lu, lost %lu, cut short %lu, gone or not listening %lu s "
+                 "(%u times), setup %s (now %s)\n",
+                 static_cast<unsigned long>(peer.tot.heard), static_cast<unsigned long>(peer.tot.sent),
+                 static_cast<unsigned long>(peer.tot.lost), static_cast<unsigned long>(peer.tot.cut),
+                 static_cast<unsigned long>(peer.downMs / 1000UL), static_cast<unsigned>(peer.gone),
+                 linkSetupName(peer.setupFail), linkSetupName(st.setup));
   (void)now;
 }
 
@@ -5222,6 +5245,46 @@ static void linkPrintAll(uint32_t now) {
 }
 
 // loop(): who is up, and this board's own Bluetooth scan to match.
+// This drive's capture by one helper (see LinkPeer): the changes between its
+// STATUS messages added up (a restart of it starts its counters again), time
+// gone or not listening once it had been heard, and the first setup failure.
+static void linkHealthTick(LinkPeer& p, bool up, uint32_t now) {
+  LinkStatus st;
+  portENTER_CRITICAL(&linkMux);
+  st = p.status;
+  portEXIT_CRITICAL(&linkMux);
+  if (st.uptimeMs && st.uptimeMs != p.prev.uptimeMs) {
+    if (p.havePrev) {
+      const bool restarted = st.uptimeMs < p.prev.uptimeMs;
+      auto add = [&](uint32_t& t, uint32_t now_, uint32_t was) { t += (restarted || now_ < was) ? now_ : now_ - was; };
+      add(p.tot.heard, st.heard, p.prev.heard);
+      add(p.tot.sent, st.sent, p.prev.sent);
+      add(p.tot.lost, st.dropped, p.prev.dropped);
+      add(p.tot.cut, st.cut, p.prev.cut);
+    }
+    p.prev = st;
+    p.havePrev = true;
+    if (st.setup && !p.setupFail) p.setupFail = st.setup;
+  }
+  if (up) p.everUp = true;
+  if (p.everUp && p.lastTickAt) {
+    const bool listening = up && (st.flags & 2);
+    if (!listening) p.downMs += now - p.lastTickAt;
+  }
+  if (p.up && !up) ++p.gone;
+  p.lastTickAt = now;
+}
+
+// For a mark / sample header: " bt_heard=... bt_setup=ok" (nothing before it was ever heard).
+static void linkHealthPrint(Print& f, const LinkPeer& p, const char* tag, uint32_t badFrames) {
+  if (!p.everUp) return;
+  f.printf(" %s_heard=%lu %s_sent=%lu %s_lost=%lu %s_cut=%lu %s_down_s=%lu %s_gone=%u %s_bad=%lu %s_setup=%s",
+           tag, static_cast<unsigned long>(p.tot.heard), tag, static_cast<unsigned long>(p.tot.sent),
+           tag, static_cast<unsigned long>(p.tot.lost), tag, static_cast<unsigned long>(p.tot.cut),
+           tag, static_cast<unsigned long>(p.downMs / 1000UL), tag, static_cast<unsigned>(p.gone),
+           tag, static_cast<unsigned long>(badFrames), tag, linkSetupName(p.setupFail));
+}
+
 static void linkTick(uint32_t now) {
   static uint32_t lastTick = 0, lastConfig = 0;
   if (!timeReached(now, lastTick + 250)) return;
@@ -5229,6 +5292,7 @@ static void linkTick(uint32_t now) {
   for (LinkPeer* peer : {&linkBt, &linkC5}) {
     const uint32_t at = peer->lastAt;
     const bool up = at && static_cast<int32_t>(now - at) < static_cast<int32_t>(LINK_DOWN_MS);
+    linkHealthTick(*peer, up, now);
     if (peer->helloNew) {
       peer->helloNew = false;
       LinkHello h;

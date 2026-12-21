@@ -709,10 +709,32 @@ class Store:
                 "vendors_loaded": bool(self.vendors.mac),
             }
 
+    # A helper board's capture over a drive is incomplete (the review page says so,
+    # and the drive is not read as full coverage) past any of these.
+    HELPER_DOWN_S = 10          # gone or not listening, once it had been heard
+    HELPER_LOSS = 0.005         # share of its items lost on the way (link busy, damaged frames)
+
+    @staticmethod
+    def _helper_verdict(h, name):
+        """Reasons a helper's capture over a drive was incomplete (empty: complete)."""
+        why = []
+        if h.get("missing"):
+            return [f"{name} never connected (it did on the drives before)"]
+        if h["setup"] != "ok":
+            why.append(f"{name} setup failed ({h['setup']})")
+        if h["down_s"] >= Store.HELPER_DOWN_S:
+            why.append(f"{name} gone or not listening {h['down_s']} s ({h['gone']} times gone)")
+        total = h["sent"] + h["lost"] + h["bad"]
+        if total and (h["lost"] + h["bad"]) / total >= Store.HELPER_LOSS:
+            why.append(f"{name} lost {100 * (h['lost'] + h['bad']) / total:.1f}% of what it heard on the way")
+        return why
+
     def drops(self):
         """Per drive, the highest drop counters any mark or sample header
         reported (they count up from power-on): target frames lost (drops,
-        ble_drops) and background observations lost (obs_dropped)."""
+        ble_drops) and background observations lost (obs_dropped). Three-board
+        build: each helper's capture over the drive (bt_* / c5_*, which the main
+        board adds up), and whether it was complete."""
         per = {}
         with self.db() as c:
             for r in c.execute("SELECT drive, header FROM marks"):
@@ -731,6 +753,20 @@ class Store:
                         e[k] = max(e[k], int(d.get(k, 0)))
                     except ValueError:
                         pass
+                # the helpers (they count up over the drive too; "setup" keeps any failure)
+                for tag in ("bt", "c5"):
+                    if f"{tag}_sent" not in d:
+                        continue
+                    e["health"] = True
+                    h = e.setdefault(tag, {"heard": 0, "sent": 0, "lost": 0, "cut": 0, "down_s": 0, "gone": 0,
+                                           "bad": 0, "setup": "ok"})
+                    for k in ("heard", "sent", "lost", "cut", "down_s", "gone", "bad"):
+                        try:
+                            h[k] = max(h[k], int(d.get(f"{tag}_{k}", 0)))
+                        except ValueError:
+                            pass
+                    if d.get(f"{tag}_setup", "ok") != "ok":
+                        h["setup"] = d[f"{tag}_setup"]
                 # queue peaks "used/size" (capture health, newer firmware)
                 for q in ("q_ie", "q_hdr", "q_ble"):
                     m = re.fullmatch(r"(\d+)/(\d+)", d.get(q, ""))
@@ -739,10 +775,24 @@ class Store:
                         used, size = int(m.group(1)), int(m.group(2))
                         if used >= e["queues"].get(q, (0, size))[0]:
                             e["queues"][q] = (used, size)
+        # a helper that was there on the drives just before, but not on this one
+        drives = sorted(per)
+        for i, n in enumerate(drives):
+            for tag in ("bt", "c5"):
+                if tag not in per[n] and any(tag in per[m] and not per[m][tag].get("missing")
+                                             for m in drives[max(0, i - 3):i]):
+                    per[n][tag] = {"heard": 0, "sent": 0, "lost": 0, "cut": 0, "down_s": 0, "gone": 0,
+                                   "bad": 0, "setup": "ok", "missing": True}
         out = []
         for e in per.values():
-            if not (e["drops"] or e["ble_drops"] or e["obs_dropped"] or e["health"]):
+            if not (e["drops"] or e["ble_drops"] or e["obs_dropped"] or e["health"] or "bt" in e or "c5" in e):
                 continue
+            why = []
+            for tag, name in (("bt", "Bluetooth board"), ("c5", "5 GHz board")):
+                if tag in e:
+                    e[tag]["incomplete"] = self._helper_verdict(e[tag], name)
+                    why += e[tag]["incomplete"]
+            e["incomplete"] = why
             # the fullest queue, as a share of its size: near 100% = frames were about to be lost
             worst = max(e["queues"].items(), key=lambda kv: kv[1][0] / max(kv[1][1], 1), default=None)
             e["queue_peak"] = (f"{ {'q_ie': 'details', 'q_hdr': 'headers', 'q_ble': 'Bluetooth'}[worst[0]]} "
