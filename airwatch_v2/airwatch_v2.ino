@@ -684,9 +684,10 @@ struct BleServiceTarget {
 };
 
 struct BleNameTarget {
-  const char* pattern;     // upper-case substring of the advertised name
+  const char* pattern;     // upper-case, matched against the upper-cased advertised name
   const char* label;
   TargetCategory category;
+  MatchMode mode;          // see patternMatches(): a short brand inside a longer word is not that brand
 };
 
 // Every prefix below was checked against nmap's copy of the IEEE registry
@@ -883,7 +884,7 @@ const WPSTarget wpsTargets[] = {
   {"TOUGHPAD",    "Panasonic Toughpad",CAT_HIGH_CONF, MATCH_SUBSTRING},
   {"PANASONIC",   "Panasonic HW",      CAT_LOW_CONF,  MATCH_SUBSTRING},   // LOW: TVs, cameras, printers
   {"MOTOROLA",    "Motorola Device HW",CAT_LOW_CONF,  MATCH_SUBSTRING},   // LOW: Motorola-brand home gateways
-  {"AXON",        "Axon System HW",    CAT_HIGH_CONF, MATCH_SUBSTRING},
+  {"AXON",        "Axon System HW",    CAT_HIGH_CONF, MATCH_TOKEN_START},  // not "JAXONS-LAPTOP", "MAXON"
   {"WATCHGUARD",  "WatchGuard HW",     CAT_HIGH_CONF, MATCH_SUBSTRING}
 };
 constexpr size_t NUM_WPS_TARGETS = sizeof(wpsTargets) / sizeof(wpsTargets[0]);
@@ -907,14 +908,15 @@ const BleServiceTarget bleServiceTargets[] = {
 constexpr size_t NUM_BLE_SERVICE_TARGETS = sizeof(bleServiceTargets) / sizeof(bleServiceTargets[0]);
 
 const BleNameTarget bleNameTargets[] = {
-  {"AXON",  "Axon BLE",  CAT_HIGH_CONF},
-  {"TASER", "TASER BLE", CAT_HIGH_CONF},
+  // HIGH names must start a word: "Jaxon's Buds", "MAXON", "Saxon" are not Axon
+  {"AXON",  "Axon BLE",  CAT_HIGH_CONF, MATCH_TOKEN_START},
+  {"TASER", "TASER BLE", CAT_HIGH_CONF, MATCH_TOKEN_START},
   // LOW: these names are not unique to police gear
-  {"WATCHGUARD", "WatchGuard BLE", CAT_LOW_CONF},
-  {"GETAC",      "Getac BLE",      CAT_LOW_CONF},
-  {"COBAN",      "Coban BLE",      CAT_LOW_CONF},
-  {"STALKER",    "Stalker BLE",    CAT_LOW_CONF},
-  {"BODYWORN",   "BodyWorn BLE",   CAT_LOW_CONF}
+  {"WATCHGUARD", "WatchGuard BLE", CAT_LOW_CONF, MATCH_SUBSTRING},
+  {"GETAC",      "Getac BLE",      CAT_LOW_CONF, MATCH_SUBSTRING},
+  {"COBAN",      "Coban BLE",      CAT_LOW_CONF, MATCH_SUBSTRING},
+  {"STALKER",    "Stalker BLE",    CAT_LOW_CONF, MATCH_SUBSTRING},
+  {"BODYWORN",   "BodyWorn BLE",   CAT_LOW_CONF, MATCH_SUBSTRING}
 };
 constexpr size_t NUM_BLE_NAME_TARGETS = sizeof(bleNameTargets) / sizeof(bleNameTargets[0]);
 
@@ -939,6 +941,7 @@ struct HeaderEvent {
   uint8_t  subtype;
   uint8_t  dsFlags;        // bit0 = ToDS, bit1 = FromDS
   bool     hasAddr4;
+  uint8_t  heardOn;        // loop() only: the tuned channel when channel was corrected from the DS element (0 = same)
 };
 static_assert(sizeof(HeaderEvent) <= 40, "HeaderEvent unexpectedly large");
 
@@ -1084,6 +1087,7 @@ struct Sighting {
   const char* wps;         // WPS field that matched, or nullptr
   int8_t      rssi;
   uint8_t     channel;     // Wi-Fi channel, 0 for BLE
+  uint8_t     heardOn;     // the channel the radio was tuned to, if not channel (0 = same)
   uint16_t    reasons;
   const char* label;
   uint8_t     labelRank;
@@ -1097,6 +1101,7 @@ struct TrackedDevice {
   uint8_t     src;             // radio of the most recent direct sighting
   uint8_t     tier;            // best tier this encounter
   uint8_t     announcedTier;   // best tier already announced this encounter
+  bool        soundPending;    // its new-alert jingle was refused by a louder sound: retry
   bool        echoOnly;        // never heard transmitting this encounter
   bool        hasRssi;
   int16_t     smoothedRssiFp8;
@@ -1280,7 +1285,9 @@ struct LinkPeer {
   volatile uint32_t helloSeq = 0;    // HELLOs received: a fresh one can be told from the last one
   LinkHello   hello{};
   LinkStatus  status{};
+  volatile uint32_t statusAt = 0;    // millis() of its last STATUS (0 = none yet)
   bool        up = false;            // loop()'s view: a frame within LINK_DOWN_MS
+  bool        covering = false;      // Bluetooth board, loop()'s view: up AND its last STATUS says it is listening
   char        bad[24] = "";          // a build that failed to install on it (skipped until a newer one)
   // Its capture over this drive (since this board started), loop() only, for
   // every mark and sample header: its own counters restart when it does, so
@@ -1297,10 +1304,10 @@ struct LinkPeer {
   LinkPeer(const char* n, uint8_t r) : name(n), role(r) {}
 };
 LinkPeer linkBt("Bluetooth", LINK_ROLE_BT), linkC5("5 GHz", LINK_ROLE_C5);
-// The Bluetooth board's long range (Coded PHY): on unless "bt coded off". It
-// costs no Wi-Fi there (this board's own "ble coded" stays off by default for
-// that reason); the regular mode keeps half the time, still every 100 ms.
-bool         btCodedOn = true;
+// The Bluetooth board's long range (Coded PHY): off unless "bt coded on". No
+// signature is known to use it, and with it on the regular mode, where every
+// known police signature is heard, gets only half the time (50 of every 100 ms).
+bool         btCodedOn = false;
 portMUX_TYPE linkMux = portMUX_INITIALIZER_UNLOCKED;
 LinkParser   linkParseBt, linkParseC5;          // 1.2 KB each: static, never on a stack
 static void linkHealthPrint(Print& f, const LinkPeer& p, const char* tag, uint32_t badFrames);
@@ -1403,6 +1410,7 @@ uint32_t ssidHitsTotal             = 0;
 uint32_t wpsHitsTotal              = 0;
 uint32_t channelErrors             = 0;
 uint32_t fcsTrimmedIeFrames        = 0;
+uint32_t dsChannelCorrected        = 0;   // queued beacons / probe responses heard from a neighbouring channel (loop() only)
 uint32_t malformedIeFrames         = 0;
 bool     displayReady              = false;
 bool     bleReady                  = false;
@@ -1908,9 +1916,12 @@ static inline const MacPrefixTarget* matchEligiblePrefixMac(const uint8_t mac[6]
 // A router's extra networks (VAPs) are often sent from a derived address:
 // its own with the locally-administered bit set in the first byte (and
 // sometimes a counter), e.g. Cradlepoint 00:30:44:.. -> 02:/06:30:44:..
-// For beacons / probe responses from such an address, try the router
-// vendors whose block starts 00: (Cradlepoint, Sierra, Peplink...), LOW only.
-// Never for probe requests: phones use random addresses for those.
+// For beacons / probe responses from such an address, try the LOW router
+// vendors with the bit cleared; Cradlepoint's own 02:/06:/../1E: pattern
+// (a counter above the LA bit) only for Cradlepoint (with any 00: vendor, about 1 random address in
+// 3,100 matched). Never for probe requests: phones use random addresses for those.
+static bool isCradlepointPrefix(uint64_t prefix) { return prefix == 0x003044ULL || prefix == 0x00E01CULL; }
+
 static const MacPrefixTarget* matchDerivedApPrefix(const uint8_t mac[6], size_t* matchedIndex = nullptr) {
   if (!mac || isGroupMac(mac) || (mac[0] & 0x03) != 0x02) return nullptr;
   uint8_t base[6];
@@ -1922,10 +1933,11 @@ static const MacPrefixTarget* matchDerivedApPrefix(const uint8_t mac[6], size_t*
   const MacPrefixTarget* t = matchEligiblePrefixMac(base, &idx);
   if (!t || t->category != CAT_LOW_CONF || t->prefixBits != 24) {
     // Cradlepoint (00:30:44) also sets other bits of the first byte
-    // (02:/06:30:44:..): try its first byte as 00.
+    // (02:/06:30:44:..): try its first byte as 00, for Cradlepoint only.
+    if (mac[0] >= 0x20) return nullptr;            // 02, 06, 0A ... 1E: up to 8 extra networks
     base[0] = 0x00;
     t = matchEligiblePrefixMac(base, &idx);
-    if (!t || t->category != CAT_LOW_CONF || t->prefixBits != 24) return nullptr;
+    if (!t || t->category != CAT_LOW_CONF || t->prefixBits != 24 || !isCradlepointPrefix(t->prefix)) return nullptr;
   }
   if (matchedIndex) *matchedIndex = idx;
   return t;
@@ -2625,6 +2637,7 @@ static void applyQuietCap(TrackedDevice& d, uint32_t now, const char* label) {
 }
 
 static void announceDevice(TrackedDevice& d, uint32_t now) {
+  d.soundPending = false;
   if (d.suppressed) return;
   const uint8_t tier = d.tier;
   d.announcedTier = tier;
@@ -2657,6 +2670,11 @@ static void announceDevice(TrackedDevice& d, uint32_t now) {
     announcedOnce[sound]  = true;
     // Let the jingle finish before the heartbeat takes over.
     nextHeartbeatAt = now + jingleDurationMs(jingle, count) + 250;
+  } else if (!audioMuted) {
+    // A louder sound is playing (a POLICE jingle, a mark beep): MAYBE and
+    // minor alerts have no heartbeat, so without a retry this one would
+    // never be heard. alertTick tries again once that sound is done.
+    d.soundPending = true;
   }
 }
 
@@ -2748,7 +2766,7 @@ static void noteSighting(const Sighting& s, uint32_t now) {
   // name yet: stay a little longer so its next beacon (~100 ms) shows the
   // name (which is also what tells Fire / EMS apart).
   if (newEncounter && s.src == SRC_WIFI && !s.viaEcho && s.tier >= TIER_LOW && !d->ssid[0] &&
-      !(s.ssid && s.ssid[0]) && s.channel == currentChannel)
+      !(s.ssid && s.ssid[0]) && (s.heardOn ? s.heardOn : s.channel) == currentChannel)
     dwellExtendWanted = true;
   if (s.ssid && s.ssid[0]) {
     strncpy(d->ssid, s.ssid, sizeof(d->ssid) - 1);
@@ -2778,10 +2796,28 @@ static void noteSighting(const Sighting& s, uint32_t now) {
 }
 
 // True when a should lead over b: tier, then a real RSSI, then stronger RSSI.
-static bool deviceOutranks(const TrackedDevice& a, const TrackedDevice& b) {
+// Signal strength for ranking and the heartbeat: the smoothed value, fading
+// RSSI_STALE_DB_PER_S once it has not been heard directly for longer than a
+// full sweep of the channel plan (so a device on 3 or 9, or a 1 s Bluetooth
+// advertiser, does not fade between normal sightings). A cruiser that has gone
+// (still "present" for 8 s) must not keep the near-rate heartbeat or the screen
+// over one that is getting closer.
+constexpr uint32_t RSSI_STALE_MIN_MS    = 4000;
+constexpr int32_t  RSSI_STALE_DB_PER_S  = 4;
+static int32_t effectiveRssiFp8(const TrackedDevice& d, uint32_t now) {
+  const uint32_t sweep = static_cast<uint32_t>(NUM_SCAN_CHANNELS) * channelHopMs;
+  const uint32_t grace = sweep > RSSI_STALE_MIN_MS ? sweep : RSSI_STALE_MIN_MS;
+  uint32_t age = now - d.lastDirectSeen;
+  if (age <= grace) return d.smoothedRssiFp8;
+  if (age > grace + 60000UL) age = grace + 60000UL;   // no overflow below
+  return static_cast<int32_t>(d.smoothedRssiFp8) -
+         static_cast<int32_t>((age - grace) * RSSI_STALE_DB_PER_S * 256 / 1000);
+}
+
+static bool deviceOutranks(const TrackedDevice& a, const TrackedDevice& b, uint32_t now) {
   if (a.tier != b.tier) return a.tier > b.tier;
   if (a.hasRssi != b.hasRssi) return a.hasRssi;
-  return a.smoothedRssiFp8 > b.smoothedRssiFp8;
+  return effectiveRssiFp8(a, now) > effectiveRssiFp8(b, now);
 }
 
 // Decides what to show and when to beat. Runs every loop() pass.
@@ -2807,17 +2843,17 @@ static void alertTick(uint32_t now) {
     if ((now - d.lastSeen) >= PRESENCE_TIMEOUT_MS) continue;
     if (!timeReached(now, d.holdUntil)) continue;      // still in fleet-check grace
 
-    if (d.tier > d.announcedTier) announceDevice(d, now);
+    if (d.tier > d.announcedTier || d.soundPending) announceDevice(d, now);
     if (d.quietCap) continue;        // silent: no screen, LED or heartbeat either
 
     if (freshCount < 255) ++freshCount;
-    if (!displayLead || deviceOutranks(d, *displayLead)) displayLead = &d;
+    if (!displayLead || deviceOutranks(d, *displayLead, now)) displayLead = &d;
     if (d.tier == TIER_LOW && !d.echoOnly) clusterRoles |= d.role;
 
     if (d.tier < HEARTBEAT_MIN_TIER) continue;
     const bool lingering = (LINGER_MS != 0) && ((now - d.firstSeen) >= LINGER_MS);
     if (lingering && d.tier < TIER_HIGH) continue;
-    if (!audioLead || deviceOutranks(d, *audioLead)) {
+    if (!audioLead || deviceOutranks(d, *audioLead, now)) {
       audioLead = &d;
       audioLeadLingering = lingering;
     }
@@ -2837,7 +2873,7 @@ static void alertTick(uint32_t now) {
       if (!audioLead) {                 // a POLICE heartbeat, if any, stays in charge
         audioLead = &d;
         audioLeadLingering = (LINGER_MS != 0) && ((now - d.firstSeen) >= LINGER_MS);
-      } else if (audioLead->tier == TIER_LOW && deviceOutranks(d, *audioLead)) {
+      } else if (audioLead->tier == TIER_LOW && deviceOutranks(d, *audioLead, now)) {
         audioLead = &d;
         audioLeadLingering = (LINGER_MS != 0) && ((now - d.firstSeen) >= LINGER_MS);
       }
@@ -2873,7 +2909,7 @@ static void alertTick(uint32_t now) {
 
   uint32_t period = HEARTBEAT_PERIOD_FAR_MS;
   if (audioLead->hasRssi) {
-    const int rssi = constrain(static_cast<int>(fp8ToRssi(audioLead->smoothedRssiFp8)),
+    const int rssi = constrain(static_cast<int>(effectiveRssiFp8(*audioLead, now) / 256),
                                HEARTBEAT_RSSI_FAR_DBM, HEARTBEAT_RSSI_NEAR_DBM);
     period = static_cast<uint32_t>(map(rssi, HEARTBEAT_RSSI_FAR_DBM, HEARTBEAT_RSSI_NEAR_DBM,
                                        HEARTBEAT_PERIOD_FAR_MS, HEARTBEAT_PERIOD_NEAR_MS));
@@ -4241,6 +4277,11 @@ static void reportEcho(const uint8_t mac[6], const MacPrefixTarget* prefixMatch,
   if (event.frameType == WIFI_PKT_DATA) s.reasons |= REASON_DATA_FRAME;
   s.quiet = isQuietMac(mac, false);   // a reviewed fixed router: silent here too
   considerLabel(s, prefixMatch->label, LABEL_RANK_ECHO);
+  if (isKnownUnit(mac)) {             // confirmed before: POLICE wherever it is heard, as an echo too
+    s.tier  = TIER_HIGH;
+    s.quiet = false;
+    considerLabel(s, KNOWN_UNIT_LABEL, LABEL_RANK_KNOWN);
+  }
   noteSighting(s, now);
 }
 
@@ -4323,7 +4364,10 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
         (prefixMatch3 && prefixMatch3->category == CAT_HIGH_CONF) ||
         (prefixMatch4 && prefixMatch4->category == CAT_HIGH_CONF) ||
         ssidHigh ||
-        (wpsMatch     && wpsMatch->category     == CAT_HIGH_CONF);
+        (wpsMatch     && wpsMatch->category     == CAT_HIGH_CONF) ||
+        // a confirmed police unit is never silenced by a fleet router it talks through
+        isKnownUnit(event.addr2) || (prefixMatch1 && isKnownUnit(event.addr1)) ||
+        (prefixMatch3 && isKnownUnit(event.addr3));
     if (!anyHigh) {
       // Rides on a silenced router: not its own fleet name, so no FLEET_SSID.
       const bool ownName = (event.frameType == WIFI_PKT_MGMT &&
@@ -4354,6 +4398,7 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
     s.hasRssi = true;
     s.rssi    = event.rssi;
     s.channel = event.channel;
+    s.heardOn = event.heardOn;
     s.ssidSeen = (event.frameType == WIFI_PKT_MGMT &&
                   (event.subtype == 0x08 || event.subtype == 0x05));
     // An LE site (a State Police office's own Wi-Fi): a POLICE match on its
@@ -4458,7 +4503,7 @@ static void evaluateHeaderEvent(const HeaderEvent& event, uint32_t now) {
 }
 
 static void evaluateMgmtIeEvent(const MgmtIeEvent& event, uint32_t now) {
-  const HeaderEvent& header = event.header;
+  HeaderEvent header = event.header;
 
   IeParseResult parsed{};
   bool usedFcsTrim = false;
@@ -4469,6 +4514,18 @@ static void evaluateMgmtIeEvent(const MgmtIeEvent& event, uint32_t now) {
 
     if (usedFcsTrim) ++fcsTrimmedIeFrames;
     if (!parsed.structurallyComplete) ++malformedIeFrames;
+  }
+
+  // A beacon / probe response says which channel its network is on (DS
+  // element). On 2.4 GHz the radio also decodes neighbouring channels, so the
+  // tuned channel can be wrong: record the network's own one, which is what
+  // the journal, the logs and any channel-plan tuning need.
+  if ((header.subtype == 0x08 || header.subtype == 0x05) && header.frameType == WIFI_PKT_MGMT &&
+      header.channel >= 1 && header.channel <= 14 && parsed.dsChannel >= 1 && parsed.dsChannel <= 14 &&
+      parsed.dsChannel != header.channel) {
+    header.heardOn = header.channel;
+    header.channel = parsed.dsChannel;
+    ++dsChannelCorrected;
   }
 
   char ssidText[AIRWATCH_MAX_SSID_LEN + 1] = "";     // as broadcast, made printable
@@ -4689,7 +4746,7 @@ static void bleEvaluateRaw(const uint8_t* le, bool isPublic, int8_t rssiIn,
         name[copyLen] = '\0';
         normalizeStringUpper(name);
         for (size_t i = 0; i < NUM_BLE_NAME_TARGETS; ++i) {
-          if (strstr(name, bleNameTargets[i].pattern) != nullptr) {
+          if (patternMatches(name, bleNameTargets[i].pattern, bleNameTargets[i].mode)) {
             ev.nameMask |= static_cast<uint8_t>(1U << i);
             bleConsider(ev, matched, bleNameTargets[i].label,
                         bleNameTargets[i].category, REASON_BLE_NAME);
@@ -4802,7 +4859,7 @@ static void bleApplyPhy(NimBLEScan* scan) {
 
 static bool bleStartScan() {
 #if ENABLE_LINK
-  if (linkBt.up) return true;        // the Bluetooth board listens full time instead
+  if (linkBt.covering) return true;  // the Bluetooth board listens full time instead
 #endif
   NimBLEScan* scan = NimBLEDevice::getScan();
   if (!scan) return false;
@@ -4837,7 +4894,7 @@ static void bleWatchdog(uint32_t now) {
   static uint32_t lastProgress = 0;
   if (!bleReady || !timeReached(now, lastCheck + BLE_WATCHDOG_MS)) return;
 #if ENABLE_LINK
-  if (linkBt.up) { lastCheck = now; lastProgress = now; return; }   // not scanning on purpose
+  if (linkBt.covering) { lastCheck = now; lastProgress = now; return; }   // not scanning on purpose
 #endif
   lastCheck = now;
 
@@ -4871,9 +4928,9 @@ static void bleWatchdog(uint32_t now) {
 // Link task: reads both helpers' wires and hands what they heard to the same
 // matching this board's own radios use. Everything else happens in loop().
 static void linkHandle(LinkPeer& peer, const LinkParser& p) {
+  if (p.role() != peer.role) return;            // a frame from the other helper: crossed wires (it does not keep this one up)
   peer.lastAt = millis();
   peer.frames = peer.frames + 1;
-  if (p.role() != peer.role) return;            // a frame from the other helper: crossed wires
   const uint8_t* d = p.payload();
   const size_t   n = p.len();
   switch (p.type()) {
@@ -4896,6 +4953,7 @@ static void linkHandle(LinkPeer& peer, const LinkParser& p) {
         memset(&peer.status, 0, sizeof(LinkStatus));
         memcpy(&peer.status, d, std::min(n, sizeof(LinkStatus)));
         portEXIT_CRITICAL(&linkMux);
+        peer.statusAt = millis();
       }
       break;
 #if ENABLE_BLE_SCAN
@@ -4974,7 +5032,7 @@ static void linkLoadBad() {
   if (!p.begin("link", true)) return;
   p.getString("bt_bad", linkBt.bad, sizeof(linkBt.bad));
   p.getString("c5_bad", linkC5.bad, sizeof(linkC5.bad));
-  btCodedOn = p.getBool("bt_coded", true);
+  btCodedOn = p.getBool("bt_coded", false);
   p.end();
 }
 
@@ -5125,18 +5183,34 @@ static void linkTick(uint32_t now) {
     if (up != peer->up) {
       peer->up = up;
       Console.printf("[LINK] %s board %s\n", peer->name, up ? "connected" : "gone (no data for 3 s)");
+    }
+    // The Bluetooth board takes over only while it says it is listening (STATUS,
+    // every second): one that is up but whose scan failed or stopped must not
+    // leave the car with no Bluetooth at all.
+    if (peer->role == LINK_ROLE_BT) {
+      const uint32_t sAt = peer->statusAt;
+      const bool fresh = sAt && static_cast<int32_t>(now - sAt) < static_cast<int32_t>(LINK_DOWN_MS);
+      LinkStatus st;
+      portENTER_CRITICAL(&linkMux);
+      st = peer->status;
+      portEXIT_CRITICAL(&linkMux);
+      const bool covering = up && fresh && (st.flags & 2);
+      if (covering != peer->covering) {
+        peer->covering = covering;
 #if ENABLE_BLE_SCAN
-      if (peer->role == LINK_ROLE_BT && bleReady) {
-        if (up) {
-          NimBLEDevice::getScan()->stop();
-          Console.println(F("[BLE] the Bluetooth board listens full time: this board's Bluetooth scan is off "
-                            "(its Wi-Fi gets the radio all the time)"));
-        } else {
-          bleStartScan();
-          Console.println(F("[BLE] Bluetooth board gone: this board scans Bluetooth itself again"));
+        if (bleReady) {
+          if (covering) {
+            NimBLEDevice::getScan()->stop();
+            Console.println(F("[BLE] the Bluetooth board listens full time: this board's Bluetooth scan is off "
+                              "(its Wi-Fi gets the radio all the time)"));
+          } else {
+            bleStartScan();
+            Console.println(up ? F("[BLE] Bluetooth board is up but NOT listening: this board scans Bluetooth itself again")
+                               : F("[BLE] Bluetooth board gone: this board scans Bluetooth itself again"));
+          }
         }
-      }
 #endif
+      }
     }
   }
   if (timeReached(now, lastConfig + 5000)) {
@@ -5651,6 +5725,8 @@ static void printSignatureTelemetry() {
   Console.printf("IE parser FCS-trim selections: %lu | Malformed/incomplete parses: %lu\n",
                 static_cast<unsigned long>(fcsTrimmedIeFrames),
                 static_cast<unsigned long>(malformedIeFrames));
+  Console.printf("Queued beacons / probe responses heard off their own channel (DS element): %lu\n",
+                static_cast<unsigned long>(dsChannelCorrected));
   Console.println(F("--------------------------------------\n"));
   setSerialBlockingMode(false);
 }
@@ -5735,8 +5811,8 @@ static void runCommand(const char* cmd, bool fromWeb) {
     }
     Console.printf("[LINK] Bluetooth board long range (Coded PHY) %s: %s. Use: bt coded on | bt coded off\n",
                    btCodedOn ? "ON" : "off",
-                   btCodedOn ? "regular and long range, 50 of every 100 ms each (the default)"
-                             : "regular mode only, full time");
+                   btCodedOn ? "regular and long range, 50 of every 100 ms each"
+                             : "regular mode only, full time (the default)");
 #endif
   } else if (strncasecmp(cmd, "ble coded", 9) == 0) {
 #if AIRWATCH_BLE5

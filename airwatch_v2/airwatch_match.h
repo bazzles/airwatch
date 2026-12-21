@@ -22,7 +22,8 @@ enum MatchMode : uint8_t {
   MATCH_PREFIX,
   MATCH_SUBSTRING,
   MATCH_WORD,        // pattern with no letter directly before or after it
-  MATCH_TOKEN_END    // pattern with no letter directly after it
+  MATCH_TOKEN_END,   // pattern with no letter directly after it
+  MATCH_TOKEN_START  // pattern with no letter directly before it ("AXON3", not "JAXON")
 };
 
 // One pattern test, shared by the SSID, ignore-list and WPS matchers.
@@ -36,13 +37,16 @@ static inline bool patternMatches(const char* text, const char* pattern, MatchMo
     case MATCH_SUBSTRING:
       return strstr(text, pattern) != nullptr;
     case MATCH_WORD:
-    case MATCH_TOKEN_END: {
+    case MATCH_TOKEN_END:
+    case MATCH_TOKEN_START: {
       const size_t n = strlen(pattern);
       for (const char* p = strstr(text, pattern); p; p = strstr(p + 1, pattern)) {
         const char after = p[n];
         const bool letterAfter  = (after >= 'A' && after <= 'Z');
         const bool letterBefore = (p > text) && (p[-1] >= 'A' && p[-1] <= 'Z');
-        if (!letterAfter && (mode == MATCH_TOKEN_END || !letterBefore)) return true;
+        const bool afterOk  = mode == MATCH_TOKEN_START || !letterAfter;
+        const bool beforeOk = mode == MATCH_TOKEN_END   || !letterBefore;
+        if (afterOk && beforeOk) return true;
       }
       return false;
     }

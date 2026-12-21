@@ -544,7 +544,7 @@ accepts the same commands.
 | `led` | LED colour test |
 | `dim auto` / `dim day` / `dim night` | screen and LED brightness: dim after sunset, always bright, or always dim |
 | `ble coded on` / `ble coded off` | this board's own scan: also listen for BLE 5 long-range (Coded PHY) adverts. Off by default: listening to both radio modes takes time from regular Bluetooth and Wi-Fi. The Board tab's Capture health shows how many were heard |
-| `bt coded on` / `bt coded off` | the Bluetooth board's long range (three-board build). **On** by default: there it costs no Wi-Fi time; regular and long range get 50 of every 100 ms each. `link` shows whether it is running |
+| `bt coded on` / `bt coded off` | the Bluetooth board's long range (three-board build). **Off** by default: no known signature uses it, and with it on regular and long range get 50 of every 100 ms each, halving the time for regular Bluetooth. `link` shows whether it is running |
 | `w` / `a` / `x` | home web mode / road access / leave web mode |
 | `h` | help |
 
@@ -659,13 +659,14 @@ Three boards, one job each, managed as one device:
   filter, quiet routers, alerts, the journal and the logs. A 5 GHz alert
   shows `5 GHz ch 149`; logs keep the channel.
 - **The main board's own Bluetooth goes off** while the Bluetooth board is
-  sending, so its Wi-Fi gets the radio all the time (before, Bluetooth took
-  30 of every 120 ms). If the Bluetooth board stops (unplugged, crashed), the
-  main board scans Bluetooth itself again within 3 s.
+  sending and says it is listening, so its Wi-Fi gets the radio all the time
+  (before, Bluetooth took 30 of every 120 ms). If the Bluetooth board stops
+  (unplugged, crashed) or reports that its scan is not running, the main board
+  scans Bluetooth itself again within 3 s.
 - **The Bluetooth board hears every kind of Bluetooth LE advert**: regular,
   BLE 5 extended (their follow-up packets, which can use the fast 2 Mbps mode,
-  are followed automatically) and long range (Coded PHY), which is on by
-  default (`bt coded off` on the main board turns it off). With long range on,
+  are followed automatically) and, with `bt coded on` on the main board, long
+  range (Coded PHY), which is off by default. With long range on,
   the two radio modes get 50 of every 100 ms each; if the radio refuses that,
   it falls back to regular only, full time, and `link` says so. Every mark
   records `bt_long_range=on/off` (running, not just asked for). Not heard:
@@ -818,8 +819,8 @@ adverts). The board hears **extended adverts** (longer, newer-style Bluetooth me
 regular radio mode, at the same listening time as before. **Long range** (Coded
 PHY) is a switch, `ble coded on`, because listening to both modes splits the
 time between them (and on a single board, takes time from Wi-Fi). The
-Bluetooth board of the three-board build listens to long range by default
-(`bt coded on`). Every mark records whether Bluetooth was running and how many
+Bluetooth board of the three-board build listens to regular Bluetooth full time
+by default; `bt coded on` adds long range there too. Every mark records whether Bluetooth was running and how many
 BLE 5 adverts were heard; the Board tab's Capture health shows it (a red **OFF**
 means Bluetooth failed to start).
 
