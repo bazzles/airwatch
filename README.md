@@ -760,9 +760,10 @@ by USB. A build that failed is skipped until a newer one. The screen shows
 
 ## Tuning the signatures
 
-The signature tables are near the top of `airwatch_v2.ino`, except the
-network-name ones (`ssidTargets`, the fleet rules), which are in
-`airwatch_v2/airwatch_match.h` so they can be tested on a PC:
+The signature tables are in two headers, so the same code can be tested on a
+PC: the network-name ones (`ssidTargets`, the fleet rules) in
+`airwatch_v2/airwatch_match.h`, the address, WPS and Bluetooth ones in
+`airwatch_v2/airwatch_sigs.h`:
 
 | Table | Matches |
 |---|---|
@@ -782,6 +783,20 @@ same tables (the server tests compare it with the header), behind the Routers
 tab's **Silenced as fleet** list: every network name in your logs the rules
 catch, which word caught it, whether an alert was actually held back, and
 names where the word only runs on into a longer one ("TRANSITION").
+
+**Testing an address, WPS or Bluetooth-name change:** `tools/sig_cases.txt`
+lists addresses, WPS fields, Bluetooth names and sibling pairs with what they
+should match; `tools/sig_test.cpp` runs the board's own matchers on them, checks
+every prefix in the table finds itself, and measures how often a random private
+address is taken for a router's extra network (it fails above 1 in 20,000).
+
+**Changing the channel plan, dwell or Bluetooth window:** `tools/sched_sim.py`
+reads them from the firmware and simulates a device in range for 2, 5 and 10 s
+on each channel (and Bluetooth advertisers), and fails when any case gets
+clearly worse than `tools/sched_baseline.json`. If the trade-off is intended,
+run `python3 tools/sched_sim.py --update` and commit the new baseline with
+the change. It is a model (its assumptions are at the top of the file), so it
+compares plans; it does not predict real detection rates.
 
 Some signatures are built into the code rather than a table:
 - the Axon body-camera tag (`AXON_BWC_TAG`);
@@ -890,6 +905,7 @@ airwatch_v2/
   partitions.csv        storage layout (2 × 2 MB app + ~3.9 MB logs)
   secrets.example.h     copy to secrets.h for the web page
   airwatch_link.h       the link to the helper boards (same file in all three folders)
+  airwatch_sigs.h       address, WPS and Bluetooth signatures (tested on a PC)
 airwatch_bt/            three-board build: the Bluetooth board's firmware (+ airwatch_helper.h)
 airwatch_c5/            three-board build: the 5 GHz board's firmware (+ airwatch_helper.h)
 case/

@@ -39,7 +39,8 @@ from store import equipment, strength, label_info, LABELS, NAME_ONLY_FAMILIES
 _ino = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "airwatch_v2", "airwatch_v2.ino")
 if os.path.exists(_ino):
     import re as _re
-    _src = open(_ino, encoding="utf-8").read() + open(os.path.join(os.path.dirname(_ino), "airwatch_match.h"), encoding="utf-8").read()
+    _src = open(_ino, encoding="utf-8").read() + "".join(
+        open(os.path.join(os.path.dirname(_ino), h), encoding="utf-8").read() for h in ("airwatch_match.h", "airwatch_sigs.h"))
     _fw = (set(_re.findall(r'"([^"]+)",\s*CAT_[A-Z_]+', _src)) | set(_re.findall(r'_LABEL(?:\[\])?\s*=\s*"([^"]+)"', _src))
            | set(_re.findall(r'suppressDevice\([^,]+,\s*"([^"]+)"', _src)) | {"Govt network"})
     assert len(_fw) > 90 and not (_fw - set(LABELS)), sorted(_fw - set(LABELS))
