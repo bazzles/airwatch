@@ -1,8 +1,11 @@
 """Perfboard layout and build pictures for the three-XIAO AirWatch build.
 
-Grid: the whole common 7 x 9 cm board, 30 columns x 24 rows, 2.54 mm pitch. Holes are (col, row),
-1-based, seen from the top (parts side), long side left to right, row 1 at the back edge.
-The XIAOs' first pins are on row 1 so their USB-C ports reach the back edge (the case's lid).
+Grid: the whole 7 x 9 cm board as measured (90.1 x 70.1 x 1.35 mm): 31 columns x 26 rows,
+2.54 mm pitch. Holes are (col, row), 1-based, numbered as you count them on the board: seen
+from the top (parts side), long side left to right, row 1 at the back edge. Columns 1 and 31
+and rows 1 and 26 stay empty (the layout was first drawn on a 30 x 24 board and moved one hole in:
+that centres the middle XIAO and keeps the case's measurements). The XIAOs' first pins are
+on row 2, so their USB-C ports reach the back edge (the case's lid).
 
 Run:  python3 docs/perfboard_gen.py docs
 Makes docs/perfboard.svg (overview), docs/steps/step-1.svg .. step-7.svg (build steps), and
@@ -13,42 +16,44 @@ solder joint, never along a rail), so the pictures show the exact path and the c
 import heapq, math, os, random, re, sys
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "."
-COLS, ROWS = 30, 24
+COLS, ROWS = 31, 26
+SPARE = {"cols": {1, COLS}, "rows": {1, ROWS}}   # left empty: nothing is placed or routed there
+                                                  # (cols 1 and 31: the case's bottom screw bosses)
 PITCH = 2.54
 
 # ---------------- what goes where ----------------
 LEFT_PINS  = ["D0", "D1", "D2", "D3", "D4", "D5", "D6"]
 RIGHT_PINS = ["5V", "GND", "3V3", "D10", "D9", "D8", "D7"]
 BOARDS = {  # key: (left col, right col, chip, role)
-    "BT":   (3, 9,  "XIAO ESP32-S3", "Bluetooth board"),
-    "MAIN": (12, 18, "XIAO ESP32-S3", "Main board (yours)"),
-    "C5":   (21, 27, "XIAO ESP32-C5", "5 GHz board"),
+    "BT":   (4, 10,  "XIAO ESP32-S3, C3 or C6", "Bluetooth board"),
+    "MAIN": (13, 19, "XIAO ESP32-S3", "Main board (yours)"),
+    "C5":   (22, 28, "XIAO ESP32-C5", "5 GHz board"),
 }
 NAMES = {"BT": "Bluetooth", "MAIN": "Main", "C5": "5 GHz"}
-PIN_ROW0 = 1
+PIN_ROW0 = 2
 
 # GPS module: plugs into its own 5-pin female header, G1, like the XIAOs. It goes in upside
 # down (its pins point down into G1, the RF shield faces up) and its board reaches back over
-# rows 10-15, under the middle antenna, close to the GPS antenna pocket at the back of the roof. Set GPS_PINS to the order printed on YOUR module, read left to right while you
+# rows 11-16, under the middle antenna, close to the GPS antenna pocket at the back of the roof. Set GPS_PINS to the order printed on YOUR module, read left to right while you
 # hold it the way it plugs in (pins down, body toward the back). Wires follow the labels.
 GPS_PINS = ["VCC", "GND", "TX", "RX", "PPS"]
-GPS_ROW, GPS_COL0 = 16, 19
-GPS_MODULE = (18.5, 23.5, 10.2, 16.5)   # module outline over the board: cols, rows (drawn only)
+GPS_ROW, GPS_COL0 = 17, 20
+GPS_MODULE = (19.5, 24.5, 11.2, 17.5)   # module outline over the board: cols, rows (drawn only)
 
-RAILS = {"5V": (9, 2, 28), "GND": (10, 2, 28)}     # row, from col, to col (underside, bare wire)
+RAILS = {"5V": (10, 3, 29), "GND": (11, 3, 29)}     # row, from col, to col (underside, bare wire)
 # Screw terminals (the kit's 5.08 mm "301" blocks: 5.08 mm per way, 7 deep, 10 tall): pins
 # every second hole, wire entries facing the front edge (the screen side). LED, button and
-# buzzer on row 23, as far forward as the parts in the case's front allow; the LED's and the
+# buzzer on row 24, as far forward as the parts in the case's front allow; the LED's and the
 # button's touch, so they are slid together by their dovetails before soldering. The
-# screen's on row 14: its jumper sockets take up the front rows in the middle, and the
+# screen's on row 15: its jumper sockets take up the front rows in the middle, and the
 # wires need room to bend between them and the terminal.
 TERM_W, TERM_D = 5.08, 7.0     # mm per way (the pitch: side by side they touch), depth
 CONNS = {   # key: (first col, row, pin labels, title, what, kind, hole step)
-    "J3": (1,  23, ["DIN", "5V", "GND"], "LED", "WS2812B LED", "3-way screw terminal", 2),
-    "J5": (7,  23, ["SW", "GND"], "Button", "mark button", "2-way screw terminal", 2),
+    "J3": (2,  24, ["DIN", "5V", "GND"], "LED", "WS2812B LED", "3-way screw terminal", 2),
+    "J5": (8,  24, ["SW", "GND"], "Button", "mark button", "2-way screw terminal", 2),
     # same order as the 0.96" screen's pins (GND VCC SCL SDA): two 2-way blocks side by side
-    "J2": (11, 14, ["GND", "3V3", "SCL", "SDA"], "Screen", "screen", "2 x 2-way screw terminals", 2),
-    "J4": (22, 23, ["+", "-"], "Buzzer", "buzzer", "2-way screw terminal", 2),
+    "J2": (12, 15, ["GND", "3V3", "SCL", "SDA"], "Screen", "screen", "2 x 2-way screw terminals", 2),
+    "J4": (23, 24, ["+", "-"], "Buzzer", "buzzer", "2-way screw terminal", 2),
     "G1": (GPS_COL0, GPS_ROW, GPS_PINS, "GPS", "ATGM336H GPS module", "5-pin female header", 1),
 }
 
@@ -56,8 +61,8 @@ CONNS = {   # key: (first col, row, pin labels, title, what, kind, hole step)
 # two rail holes in its column and are soldered to the rails underneath; the body is bent
 # over to lie flat on the top side along the rails, to the right (under the Bluetooth board,
 # well below it). Stripe (-) on the GND-rail side.
-CAP_COL = 5
-CAPHOLES = {(CAP_COL, 9): "+", (CAP_COL, 10): "-"}
+CAP_COL = 6
+CAPHOLES = {(CAP_COL, RAILS["5V"][0]): "+", (CAP_COL, RAILS["GND"][0]): "-"}
 
 def pin(b, n):
     l, r, *_ = BOARDS[b]
@@ -144,8 +149,9 @@ def route(a, b, occ):
     def ok_enter(h, d):
         if goal(h, d): return True
         if h in CAPHOLES: return False
-        if h[0] in (1, COLS): return False      # keep the edge columns clear: the case's bottom
-                                                # lid-screw bosses pass under them
+        if h[0] in (1, 2, COLS): return False   # keep the edge columns clear: the case's bottom
+                                                # lid-screw bosses pass under them (1: spare)
+        if h[1] in SPARE["rows"]: return False   # the spare back / front rows
         if h in JOINTS and h not in HOPPABLE: return False
         if h in RAILHOLES and d != "v": return False          # never run along a rail
         o = occ.get(h, {})
@@ -284,7 +290,9 @@ def board_panel(mir, *, title, sub, parts=1.0, rails=None, rail_tacks=False, wir
     s.append(f'<rect x="{M - 10}" y="{TOP - 10}" width="{BW + 20}" height="{BH + 20}" rx="10" class="pcb"/>')
     for r in range(1, ROWS + 1):
         for c in range(1, COLS + 1):
-            x, y = xy(c, r, mir); s.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" class="hole"/>')
+            x, y = xy(c, r, mir)
+            spare = c in SPARE["cols"] or r in SPARE["rows"]
+            s.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" class="hole"{" opacity=\"0.35\"" if spare else ""}/>')
     # every column and row numbered, on both sides of the board
     for c in range(1, COLS + 1):
         x, _ = xy(c, 1, mir)
@@ -455,15 +463,17 @@ for i, (title, kind, wires) in enumerate(STEPS, 1):
         body = board_panel(False, title=title,
                            sub=["Top view (the parts side). Orange outlines: what goes on in this step."],
                            parts=1.0, rails=0.25, highlight=set(BOARDS) | set(CONNS) | {"C1"})
-        notes = ["!Female headers for the XIAOs: six 7-pin pieces (two per board) on rows 1 to 7.",
-                 "Bluetooth board: columns 3 and 9.   Main board: columns 12 and 18.   5 GHz board: columns 21 and 27.",
+        notes = [f"!Female headers for the XIAOs: six 7-pin pieces (two per board) on rows {PIN_ROW0} to {PIN_ROW0 + 6}.",
+                 "   ".join(f"{NAMES[b]} board: columns {BOARDS[b][0]} and {BOARDS[b][1]}." for b in BOARDS),
                  "Push the headers onto each XIAO's pins first, then set the XIAO on the board USB-C toward the back",
                  "edge, so the spacing is exact. Solder (step 2), then pull the XIAOs out again until the end.",
                  f"!G1, the GPS socket: one 5-pin female header, row {GPS_ROW}, columns {GPS_COL0} to {GPS_COL0 + 4}.",
                  "!Screw terminals (5.08 mm, pins in every second hole), wire entries toward the FRONT edge:",
-                 "J3 LED: row 23, cols 1/3/5.  J5 button: row 23, cols 7/9.  J4 buzzer: row 23, cols 22/24.",
-                 "J2 screen: two 2-way blocks slid together, row 14, cols 11/13/15/17. J3 + J5: slid together too.",
-                 f"!C1, 470 uF: legs through {CAP_COL},9 (+) and {CAP_COL},10 (-, striped side), body bent over flat to the right.",
+                 "  ".join(f"{k} {CONNS[k][3]}: row {CONNS[k][1]}, cols "
+                           + "/".join(str(CONNS[k][0] + 2 * i) for i in range(len(CONNS[k][2]))) + "." for k in ("J3", "J5", "J4")),
+                 f"J2 screen: two 2-way blocks slid together, row {CONNS['J2'][1]}, cols "
+                 + "/".join(str(CONNS['J2'][0] + 2 * i) for i in range(4)) + ". J3 + J5: slid together too.",
+                 f"!C1, 470 uF: legs through {CAP_COL},{RAILS['5V'][0]} (+) and {CAP_COL},{RAILS['GND'][0]} (-, striped side), body bent over flat to the right.",
                  "Tip: hold everything down with masking tape before you turn the board over."]
         nb, h = notes_block(PANEL_H + 10, notes)
     elif kind == "joints":
@@ -482,12 +492,13 @@ for i, (title, kind, wires) in enumerate(STEPS, 1):
     elif kind == "rails":
         tk = sum(len(v) for v in TACKS.values())
         body = board_panel(True, title=title,
-                           sub=["Bare tinned wire along row 9 (5V) and row 10 (GND), columns 2 to 28.",
+                           sub=[f"Bare tinned wire along row {RAILS['5V'][0]} (5V) and row {RAILS['GND'][0]} (GND), "
+                                f"columns {RAILS['5V'][1]} to {RAILS['5V'][2]}.",
                                 f"Red rings: solder the wire down at these {tk} holes."],
                            parts=0.35, rails=0.95, rail_tacks=True, joints_done=done)
         notes = ["!Cut two 75 mm lengths of bare wire (22 AWG). Straighten them (pull on both ends with pliers).",
-                 f"5V rail, row 9: solder at columns {', '.join(map(str, TACKS['5V']))}.  (Column {CAP_COL} on both rails is C1's legs.)",
-                 f"GND rail, row 10: solder at columns {', '.join(map(str, TACKS['GND']))}.",
+                 f"5V rail, row {RAILS['5V'][0]}: solder at columns {', '.join(map(str, TACKS['5V']))}.  (Column {CAP_COL} on both rails is C1's legs.)",
+                 f"GND rail, row {RAILS['GND'][0]}: solder at columns {', '.join(map(str, TACKS['GND']))}.",
                  "Lay the wire over the holes, solder one end, pull it tight, solder the other end, then the rest.",
                  "!The two rails are side by side: check with the meter that they do NOT beep."]
         nb, h = notes_block(PANEL_H + 10, notes)
@@ -511,7 +522,7 @@ for i, (title, kind, wires) in enumerate(STEPS, 1):
 
 # ---------------- overview ----------------
 top = board_panel(False, title="1. Top view - where the parts go",
-                  sub=["Whole 7 x 9 cm board (30 x 24 holes). XIAOs and the GPS module in female headers, "
+                  sub=["Whole 7 x 9 cm board (31 x 26 holes; grey = left empty). XIAOs and the GPS module in female headers, "
                        "USB-C at the back edge. Rails underneath."],
                   parts=1.0, rails=0.3)
 bottom = board_panel(True, title="2. Underside view - every wire and its path (mirrored: what you see while soldering)",

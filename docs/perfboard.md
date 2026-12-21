@@ -2,7 +2,7 @@
 
 ![Perfboard layout: top view and underside view with every wire](perfboard.svg)
 
-One 7 x 9 cm perfboard carries all three boards, used whole (30 x 24 holes, no trimming).
+One 7 x 9 cm perfboard carries all three boards, used whole (31 x 26 holes, no trimming).
 Each XIAO plugs into female headers, and so does the GPS module (G1), so any of them can be
 pulled out. The screen, LED, buzzer and button wires go into screw terminals near the
 front edge, close to where those parts sit in the case.
@@ -16,8 +16,12 @@ what they hear to the main board over the link wires.
 | XIAO ESP32-S3, C3 or C6 (any of them: same pins, same wires), left | Bluetooth |
 | XIAO ESP32-C5 (new), right | 5 GHz Wi-Fi |
 
-How to read the pictures: holes are given as **column,row**. Columns 1-30 run left to right
-and rows 1-24 run from the back edge (USB-C side) to the front edge, as seen from the top.
+How to read the pictures: holes are given as **column,row**, counted on the board itself.
+Columns 1-31 run left to right and rows 1-26 run from the back edge (USB-C side) to the
+front edge, as seen from the top. **Columns 1 and 31 and rows 1 and 26 stay empty** (grey
+in the pictures): nothing goes in them (the case's bottom screw posts sit under columns 1
+and 31). Your board is the same on every side, so any long edge
+can be the back.
 Every picture has the numbers printed on all four sides. The underside pictures are
 **mirrored** (column 1 is on the right), because that is how the board looks when you turn
 it over to solder.
@@ -25,10 +29,11 @@ it over to solder.
 ## What you need
 
 - A perfboard kit with 7 x 9 cm double-sided boards and 2.54 mm female header strips. The
-  Sunxeke 82-piece kit (5 sizes including 70 x 90 mm, FR4 1.6 mm, tin-plated, with 8 x 40-pin
+  Sunxeke 82-piece kit (5 sizes including 70 x 90 mm, tin-plated, with 8 x 40-pin
   female, 8 x 40-pin male and 8 x right-angle male strips, 8 x 2-way and 6 x 3-way 5.08 mm
-  screw terminals) has everything on this list except C1, the wire and the meter. When it arrives, count the holes on the
-  70 x 90 board: it should be 30 x 24.
+  screw terminals) has everything on this list except C1, the wire and the meter. Its
+  70 x 90 board measures 90.1 x 70.1 mm and 1.35 mm thick (not the 1.6 mm listed), with
+  31 x 26 holes; the case is made for exactly that.
 - Female headers, cut from the 40-pin strips: **six 7-pin** pieces (two per XIAO) and
   **one 5-pin** piece (G1, the GPS). Cutting through a position wastes it, so a 7-pin piece
   takes 8 positions: pull the 8th pin out with pliers, cut through its empty slot with flush
@@ -38,9 +43,9 @@ it over to solder.
   GPS module (yours already has its 5 pins, pointing up from the side with the parts).
 - Screw terminals from the kit (5.08 mm pitch: their pins go in every second hole;
   5.08 mm wide per way, 7 deep, 10 tall). The LED's and the button's sit side by side on
-  row 23 and touch: **slide them together by their dovetails before soldering** (as for
+  row 24 and touch: **slide them together by their dovetails before soldering** (as for
   J2's two blocks), or trim the facing dovetail so they sit flat. The buzzer's is on the
-  same row on the right; the screen's on row 14, which leaves its wires room to bend:
+  same row on the right; the screen's on row 15, which leaves its wires room to bend:
   - J3, LED: one 3-way (DIN, 5V, GND);
   - J5, button: one 2-way (SW, GND);
   - J4, buzzer: one 2-way (+, -);
@@ -59,8 +64,8 @@ it over to solder.
 
 ## The GPS module and G1
 
-The GPS module goes in **upside down**: its pins point down into G1 (row 16, columns 19 to
-23), its metal RF shield faces up, and its board reaches back over rows 10 to 15, under
+The GPS module goes in **upside down**: its pins point down into G1 (row 17, columns 20 to
+24), its metal RF shield faces up, and its board reaches back over rows 11 to 16, under
 the middle antenna. The GPS antenna's pocket is at the back of the roof, just above it, so
 the antenna's lead to the module's U.FL socket is only about 2 cm. It sits on the same
 8.5 mm headers as the XIAOs, so nothing under it touches the perfboard. Plug the
@@ -83,9 +88,9 @@ all follow. Only VCC, GND and TX are wired; RX and PPS stay unconnected, like to
 
 Push the female headers onto each XIAO's pins, set the XIAO on the board where the
 picture shows it (USB-C toward the back edge) and tape it down. Plugging the boards in
-first keeps the spacing exact. Put the 5-pin G1 on row 16 and the screw terminals where
+first keeps the spacing exact. Put the 5-pin G1 on row 17 and the screw terminals where
 the picture shows them, wire entries toward the front edge. Push C1's legs through
-column 5, rows 9 (+) and 10 (minus, the striped side), then bend the body over so it lies
+column 6, rows 10 (+) and 11 (minus, the striped side), then bend the body over so it lies
 flat along the rails to the right; it gets soldered with the rails in step 3. If the
 terminals' pins are a tight fit in the holes, don't force them: open the two holes a
 little with a 1.2 mm drill bit.
@@ -102,8 +107,8 @@ keep them out until the end, so the heat doesn't reach them. Trim the pins to ab
 
 ![Step 3](steps/step-3.svg)
 
-Bare wire along row 9 (5 V) and row 10 (GND), columns 2 to 28, soldered at the holes
-marked. Column 5 is where C1's legs come through: solder each leg to its rail there.
+Bare wire along row 10 (5 V) and row 11 (GND), columns 3 to 29, soldered at the holes
+marked. Column 6 is where C1's legs come through: solder each leg to its rail there.
 With the meter on beep, the two rails must **not** beep against each other (with C1 in,
 the meter may chirp once while the capacitor charges, then go quiet: that is fine).
 
@@ -135,7 +140,7 @@ over a pin, it is a pin with no wire of its own; just keep the iron away from th
 - the 5V rail and the GND rail do **not** beep;
 - J2 3V3 and the GND rail do **not** beep, and nor do J2 3V3 and the 5V rail;
 - G1 VCC beeps to J2 3V3, G1 GND beeps to the GND rail, G1 TX beeps to the main board's D7;
-- C1's striped leg is on the GND rail (row 10);
+- C1's striped leg is on the GND rail (row 11);
 - neighbouring pins don't beep (no solder bridges).
 
 ### 9. First power and the parts
@@ -178,33 +183,33 @@ The cut length includes 3 mm stripped at each end and a little slack.
 | # | From | Hole | To | Hole | Cut | Note |
 |---|---|---|---|---|---|---|
 | | **Power** | | | | | |
-| 1 | Bluetooth 5V | 9,1 | 5V rail | 7,9 | 40 mm |  |
-| 2 | Bluetooth GND | 9,2 | GND rail | 8,10 | 35 mm |  |
-| 3 | Main 5V | 18,1 | 5V rail | 20,9 | 40 mm |  |
-| 4 | Main GND | 18,2 | GND rail | 22,10 | 45 mm | passes over the unused 5 GHz D1 pin |
-| 5 | 5 GHz 5V | 27,1 | 5V rail | 28,9 | 35 mm |  |
-| 6 | 5 GHz GND | 27,2 | GND rail | 26,10 | 35 mm |  |
+| 1 | Bluetooth 5V | 10,2 | 5V rail | 8,10 | 40 mm |  |
+| 2 | Bluetooth GND | 10,3 | GND rail | 9,11 | 35 mm |  |
+| 3 | Main 5V | 19,2 | 5V rail | 21,10 | 40 mm |  |
+| 4 | Main GND | 19,3 | GND rail | 23,11 | 45 mm | passes over the unused 5 GHz D1 pin |
+| 5 | 5 GHz 5V | 28,2 | 5V rail | 29,10 | 35 mm |  |
+| 6 | 5 GHz GND | 28,3 | GND rail | 27,11 | 35 mm |  |
 | | **Board links** | | | | | |
-| 7 | Main D8 | 18,6 | 5 GHz D7 | 27,7 | 40 mm | main talks to the 5 GHz board; passes over the unused 5 GHz D5 pin |
-| 8 | 5 GHz D6 | 21,7 | Main D9 | 18,5 | 25 mm | the 5 GHz board talks to main |
-| 9 | Main D0 | 12,1 | Bluetooth D7 | 9,7 | 35 mm | main talks to the Bluetooth board |
-| 10 | Bluetooth D6 | 3,7 | Main D10 | 18,4 | 65 mm | the Bluetooth board talks to main |
+| 7 | Main D8 | 19,7 | 5 GHz D7 | 28,8 | 40 mm | main talks to the 5 GHz board; passes over the unused 5 GHz D5 pin |
+| 8 | 5 GHz D6 | 22,8 | Main D9 | 19,6 | 25 mm | the 5 GHz board talks to main |
+| 9 | Main D0 | 13,2 | Bluetooth D7 | 10,8 | 35 mm | main talks to the Bluetooth board |
+| 10 | Bluetooth D6 | 4,8 | Main D10 | 19,5 | 65 mm | the Bluetooth board talks to main |
 | | **Parts** | | | | | |
-| 11 | Main D1 | 12,2 | J5 SW | 7,23 | 80 mm | button |
-| 12 | Main D2 | 12,3 | J4 + | 22,23 | 90 mm | buzzer |
-| 13 | Main D3 | 12,4 | J3 DIN | 1,23 | 90 mm | LED data; passes over the unused Bluetooth D10 pin; passes over the unused Bluetooth D3 pin |
-| 14 | Main D4 | 12,5 | J2 SDA | 17,14 | 50 mm | screen |
-| 15 | Main D5 | 12,6 | J2 SCL | 15,14 | 40 mm | screen |
-| 16 | Main D7 | 18,7 | G1 TX | 21,16 | 45 mm | GPS data into the main board |
-| 17 | Main 3V3 | 18,3 | J2 3V3 | 13,14 | 60 mm | screen power |
-| 18 | J2 3V3 | 13,14 | G1 VCC | 19,16 | 35 mm | GPS power (second wire on J2 3V3) |
-| 19 | J3 5V | 3,23 | 5V rail | 3,9 | 50 mm | LED power (crosses the GND rail) |
+| 11 | Main D1 | 13,3 | J5 SW | 8,24 | 80 mm | button |
+| 12 | Main D2 | 13,4 | J4 + | 23,24 | 90 mm | buzzer |
+| 13 | Main D3 | 13,5 | J3 DIN | 2,24 | 90 mm | LED data; passes over the unused Bluetooth D10 pin; passes over the unused Bluetooth D3 pin |
+| 14 | Main D4 | 13,6 | J2 SDA | 18,15 | 50 mm | screen |
+| 15 | Main D5 | 13,7 | J2 SCL | 16,15 | 40 mm | screen |
+| 16 | Main D7 | 19,8 | G1 TX | 22,17 | 45 mm | GPS data into the main board |
+| 17 | Main 3V3 | 19,4 | J2 3V3 | 14,15 | 60 mm | screen power |
+| 18 | J2 3V3 | 14,15 | G1 VCC | 20,17 | 35 mm | GPS power (second wire on J2 3V3) |
+| 19 | J3 5V | 4,24 | 5V rail | 4,10 | 50 mm | LED power (crosses the GND rail) |
 | | **Ground hops** | | | | | |
-| 20 | J5 GND | 9,23 | GND rail | 9,10 | 50 mm |  |
-| 21 | J4 - | 24,23 | GND rail | 24,10 | 50 mm |  |
-| 22 | J3 GND | 5,23 | GND rail | 4,10 | 50 mm |  |
-| 23 | J2 GND | 11,14 | GND rail | 11,10 | 25 mm |  |
-| 24 | G1 GND | 20,16 | GND rail | 20,10 | 30 mm |  |
+| 20 | J5 GND | 10,24 | GND rail | 10,11 | 50 mm |  |
+| 21 | J4 - | 25,24 | GND rail | 25,11 | 50 mm |  |
+| 22 | J3 GND | 6,24 | GND rail | 5,11 | 50 mm |  |
+| 23 | J2 GND | 12,15 | GND rail | 12,11 | 25 mm |  |
+| 24 | G1 GND | 21,17 | GND rail | 21,11 | 30 mm |  |
 <!-- /wires -->
 
 Every XIAO pin has at most one wire. J2's 3V3 pin has two (17 and 18), which is fine on a

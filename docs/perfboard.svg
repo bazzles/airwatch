@@ -1,37 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1048 1952" width="1048" height="1952" font-family="Helvetica, Arial, sans-serif"><style>.t{font-size:22px;font-weight:700;fill:#111}.st{font-size:14px;fill:#444}.pcb{fill:#e8d8a4;stroke:#b39b55;stroke-width:2}.hole{fill:#fff8e1;stroke:#c9b06a;stroke-width:1}.n{font-size:10px;fill:#666;text-anchor:middle}.nb{font-size:10px;fill:#222;font-weight:700;text-anchor:middle}.rl{font-size:13px;font-weight:700}.xiao{fill:#2f6f4f;stroke:#174030;stroke-width:2}.usb{fill:#9aa0a6;stroke:#555}.bl{font-size:13px;font-weight:700;fill:#fff;text-anchor:middle}.bs{font-size:12px;fill:#d7f5e5;text-anchor:middle}.bs2{font-size:12px;font-weight:700;fill:#174030;text-anchor:middle}.pad{fill:#c0c0c0;stroke:#555;stroke-width:1}.pl{font-size:10px;font-weight:700;fill:#174030}.pli{font-size:10px;font-weight:700;fill:#fff}.term{fill:#4caf50;stroke:#2d6a2d;stroke-width:1.5}.fem{fill:#555;stroke:#111;stroke-width:1}.cl{font-size:10px;fill:#222;text-anchor:middle;font-weight:700}.ct{font-size:12px;font-weight:700;fill:#222;text-anchor:middle}.wn{font-size:11px;font-weight:700;fill:#111;text-anchor:middle}.lg{font-size:13px;fill:#222}.tx{font-size:14px;fill:#222}.txb{font-size:14px;fill:#111;font-weight:700}.mono{font-family:Menlo,Consolas,monospace;font-size:13px}</style><rect width="1048" height="1952" fill="#fff"/><text x="24" y="30" class="t">1. Top view - where the parts go</text>
-<text x="24" y="52" class="st">Whole 7 x 9 cm board (30 x 24 holes). XIAOs and the GPS module in female headers, USB-C at the back edge. Rails underneath.</text>
-<rect x="64" y="136" width="920" height="740" rx="10" class="pcb"/>
-<circle cx="89.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="119.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="149.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="179.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="209.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="239.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="269.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="299.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="329.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="359.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="389.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="419.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="449.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="479.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="509.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="539.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="569.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="599.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="629.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="659.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="689.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="719.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="749.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="779.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="809.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="839.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="869.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="899.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="929.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="959.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="191.0" r="3.4" class="hole"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1078 2072" width="1078" height="2072" font-family="Helvetica, Arial, sans-serif"><style>.t{font-size:22px;font-weight:700;fill:#111}.st{font-size:14px;fill:#444}.pcb{fill:#e8d8a4;stroke:#b39b55;stroke-width:2}.hole{fill:#fff8e1;stroke:#c9b06a;stroke-width:1}.n{font-size:10px;fill:#666;text-anchor:middle}.nb{font-size:10px;fill:#222;font-weight:700;text-anchor:middle}.rl{font-size:13px;font-weight:700}.xiao{fill:#2f6f4f;stroke:#174030;stroke-width:2}.usb{fill:#9aa0a6;stroke:#555}.bl{font-size:13px;font-weight:700;fill:#fff;text-anchor:middle}.bs{font-size:12px;fill:#d7f5e5;text-anchor:middle}.bs2{font-size:12px;font-weight:700;fill:#174030;text-anchor:middle}.pad{fill:#c0c0c0;stroke:#555;stroke-width:1}.pl{font-size:10px;font-weight:700;fill:#174030}.pli{font-size:10px;font-weight:700;fill:#fff}.term{fill:#4caf50;stroke:#2d6a2d;stroke-width:1.5}.fem{fill:#555;stroke:#111;stroke-width:1}.cl{font-size:10px;fill:#222;text-anchor:middle;font-weight:700}.ct{font-size:12px;font-weight:700;fill:#222;text-anchor:middle}.wn{font-size:11px;font-weight:700;fill:#111;text-anchor:middle}.lg{font-size:13px;fill:#222}.tx{font-size:14px;fill:#222}.txb{font-size:14px;fill:#111;font-weight:700}.mono{font-family:Menlo,Consolas,monospace;font-size:13px}</style><rect width="1078" height="2072" fill="#fff"/><text x="24" y="30" class="t">1. Top view - where the parts go</text>
+<text x="24" y="52" class="st">Whole 7 x 9 cm board (31 x 26 holes; grey = left empty). XIAOs and the GPS module in female headers, USB-C at the back edge. Rails underneath.</text>
+<rect x="64" y="136" width="950" height="800" rx="10" class="pcb"/>
+<circle cx="89.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="119.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="149.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="179.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="209.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="239.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="269.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="299.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="329.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="359.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="389.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="419.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="449.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="479.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="509.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="539.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="569.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="599.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="629.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="659.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="689.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="719.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="749.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="779.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="809.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="839.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="869.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="899.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="929.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="959.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="191.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="191.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="191.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="191.0" r="3.4" class="hole"/>
@@ -61,7 +62,8 @@
 <circle cx="899.0" cy="191.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="191.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="191.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="221.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="191.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="221.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="221.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="221.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="221.0" r="3.4" class="hole"/>
@@ -91,7 +93,8 @@
 <circle cx="899.0" cy="221.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="221.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="221.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="251.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="221.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="251.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="251.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="251.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="251.0" r="3.4" class="hole"/>
@@ -121,7 +124,8 @@
 <circle cx="899.0" cy="251.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="251.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="251.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="281.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="251.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="281.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="281.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="281.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="281.0" r="3.4" class="hole"/>
@@ -151,7 +155,8 @@
 <circle cx="899.0" cy="281.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="281.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="281.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="311.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="281.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="311.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="311.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="311.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="311.0" r="3.4" class="hole"/>
@@ -181,7 +186,8 @@
 <circle cx="899.0" cy="311.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="311.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="311.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="341.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="311.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="341.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="341.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="341.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="341.0" r="3.4" class="hole"/>
@@ -211,7 +217,8 @@
 <circle cx="899.0" cy="341.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="341.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="341.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="371.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="341.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="371.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="371.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="371.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="371.0" r="3.4" class="hole"/>
@@ -241,7 +248,8 @@
 <circle cx="899.0" cy="371.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="371.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="371.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="401.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="371.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="401.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="401.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="401.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="401.0" r="3.4" class="hole"/>
@@ -271,7 +279,8 @@
 <circle cx="899.0" cy="401.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="401.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="401.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="431.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="401.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="431.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="431.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="431.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="431.0" r="3.4" class="hole"/>
@@ -301,7 +310,8 @@
 <circle cx="899.0" cy="431.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="431.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="431.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="461.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="431.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="461.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="461.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="461.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="461.0" r="3.4" class="hole"/>
@@ -331,7 +341,8 @@
 <circle cx="899.0" cy="461.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="461.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="461.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="491.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="461.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="491.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="491.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="491.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="491.0" r="3.4" class="hole"/>
@@ -361,7 +372,8 @@
 <circle cx="899.0" cy="491.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="491.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="491.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="521.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="491.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="521.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="521.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="521.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="521.0" r="3.4" class="hole"/>
@@ -391,7 +403,8 @@
 <circle cx="899.0" cy="521.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="521.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="521.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="551.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="521.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="551.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="551.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="551.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="551.0" r="3.4" class="hole"/>
@@ -421,7 +434,8 @@
 <circle cx="899.0" cy="551.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="551.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="551.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="581.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="551.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="581.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="581.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="581.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="581.0" r="3.4" class="hole"/>
@@ -451,7 +465,8 @@
 <circle cx="899.0" cy="581.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="581.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="581.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="611.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="581.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="611.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="611.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="611.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="611.0" r="3.4" class="hole"/>
@@ -481,7 +496,8 @@
 <circle cx="899.0" cy="611.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="611.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="611.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="641.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="611.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="641.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="641.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="641.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="641.0" r="3.4" class="hole"/>
@@ -511,7 +527,8 @@
 <circle cx="899.0" cy="641.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="641.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="641.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="671.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="641.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="671.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="671.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="671.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="671.0" r="3.4" class="hole"/>
@@ -541,7 +558,8 @@
 <circle cx="899.0" cy="671.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="671.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="671.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="701.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="671.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="701.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="701.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="701.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="701.0" r="3.4" class="hole"/>
@@ -571,7 +589,8 @@
 <circle cx="899.0" cy="701.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="701.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="701.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="731.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="701.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="731.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="731.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="731.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="731.0" r="3.4" class="hole"/>
@@ -601,7 +620,8 @@
 <circle cx="899.0" cy="731.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="731.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="731.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="761.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="731.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="761.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="761.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="761.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="761.0" r="3.4" class="hole"/>
@@ -631,7 +651,8 @@
 <circle cx="899.0" cy="761.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="761.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="761.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="791.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="761.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="791.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="791.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="791.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="791.0" r="3.4" class="hole"/>
@@ -661,7 +682,8 @@
 <circle cx="899.0" cy="791.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="791.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="791.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="821.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="791.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="821.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="821.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="821.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="821.0" r="3.4" class="hole"/>
@@ -691,7 +713,8 @@
 <circle cx="899.0" cy="821.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="821.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="821.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="851.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="821.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="851.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="119.0" cy="851.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="851.0" r="3.4" class="hole"/>
 <circle cx="179.0" cy="851.0" r="3.4" class="hole"/>
@@ -721,232 +744,300 @@
 <circle cx="899.0" cy="851.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="851.0" r="3.4" class="hole"/>
 <circle cx="959.0" cy="851.0" r="3.4" class="hole"/>
-<text x="89.0" y="116" class="n">1</text><text x="89.0" y="890" class="n">1</text>
-<text x="119.0" y="116" class="n">2</text><text x="119.0" y="890" class="n">2</text>
-<text x="149.0" y="116" class="n">3</text><text x="149.0" y="890" class="n">3</text>
-<text x="179.0" y="116" class="n">4</text><text x="179.0" y="890" class="n">4</text>
-<text x="209.0" y="116" class="nb">5</text><text x="209.0" y="890" class="nb">5</text>
-<text x="239.0" y="116" class="n">6</text><text x="239.0" y="890" class="n">6</text>
-<text x="269.0" y="116" class="n">7</text><text x="269.0" y="890" class="n">7</text>
-<text x="299.0" y="116" class="n">8</text><text x="299.0" y="890" class="n">8</text>
-<text x="329.0" y="116" class="n">9</text><text x="329.0" y="890" class="n">9</text>
-<text x="359.0" y="116" class="nb">10</text><text x="359.0" y="890" class="nb">10</text>
-<text x="389.0" y="116" class="n">11</text><text x="389.0" y="890" class="n">11</text>
-<text x="419.0" y="116" class="n">12</text><text x="419.0" y="890" class="n">12</text>
-<text x="449.0" y="116" class="n">13</text><text x="449.0" y="890" class="n">13</text>
-<text x="479.0" y="116" class="n">14</text><text x="479.0" y="890" class="n">14</text>
-<text x="509.0" y="116" class="nb">15</text><text x="509.0" y="890" class="nb">15</text>
-<text x="539.0" y="116" class="n">16</text><text x="539.0" y="890" class="n">16</text>
-<text x="569.0" y="116" class="n">17</text><text x="569.0" y="890" class="n">17</text>
-<text x="599.0" y="116" class="n">18</text><text x="599.0" y="890" class="n">18</text>
-<text x="629.0" y="116" class="n">19</text><text x="629.0" y="890" class="n">19</text>
-<text x="659.0" y="116" class="nb">20</text><text x="659.0" y="890" class="nb">20</text>
-<text x="689.0" y="116" class="n">21</text><text x="689.0" y="890" class="n">21</text>
-<text x="719.0" y="116" class="n">22</text><text x="719.0" y="890" class="n">22</text>
-<text x="749.0" y="116" class="n">23</text><text x="749.0" y="890" class="n">23</text>
-<text x="779.0" y="116" class="n">24</text><text x="779.0" y="890" class="n">24</text>
-<text x="809.0" y="116" class="nb">25</text><text x="809.0" y="890" class="nb">25</text>
-<text x="839.0" y="116" class="n">26</text><text x="839.0" y="890" class="n">26</text>
-<text x="869.0" y="116" class="n">27</text><text x="869.0" y="890" class="n">27</text>
-<text x="899.0" y="116" class="n">28</text><text x="899.0" y="890" class="n">28</text>
-<text x="929.0" y="116" class="n">29</text><text x="929.0" y="890" class="n">29</text>
-<text x="959.0" y="116" class="nb">30</text><text x="959.0" y="890" class="nb">30</text>
-<text x="50" y="165.0" class="n">1</text><text x="998" y="165.0" class="n">1</text>
-<text x="50" y="195.0" class="n">2</text><text x="998" y="195.0" class="n">2</text>
-<text x="50" y="225.0" class="n">3</text><text x="998" y="225.0" class="n">3</text>
-<text x="50" y="255.0" class="n">4</text><text x="998" y="255.0" class="n">4</text>
-<text x="50" y="285.0" class="nb">5</text><text x="998" y="285.0" class="nb">5</text>
-<text x="50" y="315.0" class="n">6</text><text x="998" y="315.0" class="n">6</text>
-<text x="50" y="345.0" class="n">7</text><text x="998" y="345.0" class="n">7</text>
-<text x="50" y="375.0" class="n">8</text><text x="998" y="375.0" class="n">8</text>
-<text x="50" y="405.0" class="n">9</text><text x="998" y="405.0" class="n">9</text>
-<text x="50" y="435.0" class="nb">10</text><text x="998" y="435.0" class="nb">10</text>
-<text x="50" y="465.0" class="n">11</text><text x="998" y="465.0" class="n">11</text>
-<text x="50" y="495.0" class="n">12</text><text x="998" y="495.0" class="n">12</text>
-<text x="50" y="525.0" class="n">13</text><text x="998" y="525.0" class="n">13</text>
-<text x="50" y="555.0" class="n">14</text><text x="998" y="555.0" class="n">14</text>
-<text x="50" y="585.0" class="nb">15</text><text x="998" y="585.0" class="nb">15</text>
-<text x="50" y="615.0" class="n">16</text><text x="998" y="615.0" class="n">16</text>
-<text x="50" y="645.0" class="n">17</text><text x="998" y="645.0" class="n">17</text>
-<text x="50" y="675.0" class="n">18</text><text x="998" y="675.0" class="n">18</text>
-<text x="50" y="705.0" class="n">19</text><text x="998" y="705.0" class="n">19</text>
-<text x="50" y="735.0" class="nb">20</text><text x="998" y="735.0" class="nb">20</text>
-<text x="50" y="765.0" class="n">21</text><text x="998" y="765.0" class="n">21</text>
-<text x="50" y="795.0" class="n">22</text><text x="998" y="795.0" class="n">22</text>
-<text x="50" y="825.0" class="n">23</text><text x="998" y="825.0" class="n">23</text>
-<text x="50" y="855.0" class="n">24</text><text x="998" y="855.0" class="n">24</text>
-<text x="524.0" y="84" class="n">BACK EDGE (USB-C side, the case lid)</text><text x="524.0" y="908" class="n">FRONT EDGE (screen side)</text>
-<rect x="614.0" y="437.0" width="150.0" height="189.0" rx="6" fill="#d9ead3" stroke="#6a9a5b" stroke-dasharray="6 4" opacity="0.90"/>
-<text x="689.0" y="458.0" class="ct">GPS module</text><text x="689.0" y="474.0" class="n">plugs into G1 upside down,</text><text x="689.0" y="487.0" class="n">shield up, body over these rows</text>
-<line x1="119.0" y1="401.0" x2="899.0" y2="401.0" stroke="#d62728" stroke-width="6" stroke-linecap="round" opacity="0.3"/>
-<text x="915.0" y="405.0" class="rl" text-anchor="start" fill="#d62728" opacity="0.6">5V</text>
-<line x1="119.0" y1="431.0" x2="899.0" y2="431.0" stroke="#1a1a1a" stroke-width="6" stroke-linecap="round" opacity="0.3"/>
-<text x="915.0" y="435.0" class="rl" text-anchor="start" fill="#1a1a1a" opacity="0.6">GND</text>
-<rect x="131.0" y="131.0" width="216.0" height="246.0" rx="6" class="xiao" opacity="0.92"/>
-<rect x="224.0" y="123.0" width="30" height="14" rx="4" class="usb"/><text x="239.0" y="256.0" class="bl">XIAO ESP32-S3</text><text x="239.0" y="274.0" class="bs">Bluetooth board</text>
-<rect x="143.0" y="155.0" width="12" height="12" class="pad"/>
-<text x="163.0" y="165.0" class="pli" text-anchor="start">D0</text>
-<rect x="143.0" y="185.0" width="12" height="12" class="pad"/>
-<text x="163.0" y="195.0" class="pli" text-anchor="start">D1</text>
-<rect x="143.0" y="215.0" width="12" height="12" class="pad"/>
-<text x="163.0" y="225.0" class="pli" text-anchor="start">D2</text>
-<rect x="143.0" y="245.0" width="12" height="12" class="pad"/>
-<text x="163.0" y="255.0" class="pli" text-anchor="start">D3</text>
-<rect x="143.0" y="275.0" width="12" height="12" class="pad"/>
-<text x="163.0" y="285.0" class="pli" text-anchor="start">D4</text>
-<rect x="143.0" y="305.0" width="12" height="12" class="pad"/>
-<text x="163.0" y="315.0" class="pli" text-anchor="start">D5</text>
-<rect x="143.0" y="335.0" width="12" height="12" class="pad"/>
-<text x="163.0" y="345.0" class="pli" text-anchor="start">D6</text>
-<rect x="323.0" y="155.0" width="12" height="12" class="pad"/>
-<text x="315.0" y="165.0" class="pli" text-anchor="end">5V</text>
-<rect x="323.0" y="185.0" width="12" height="12" class="pad"/>
-<text x="315.0" y="195.0" class="pli" text-anchor="end">GND</text>
-<rect x="323.0" y="215.0" width="12" height="12" class="pad"/>
-<text x="315.0" y="225.0" class="pli" text-anchor="end">3V3</text>
-<rect x="323.0" y="245.0" width="12" height="12" class="pad"/>
-<text x="315.0" y="255.0" class="pli" text-anchor="end">D10</text>
-<rect x="323.0" y="275.0" width="12" height="12" class="pad"/>
-<text x="315.0" y="285.0" class="pli" text-anchor="end">D9</text>
-<rect x="323.0" y="305.0" width="12" height="12" class="pad"/>
-<text x="315.0" y="315.0" class="pli" text-anchor="end">D8</text>
-<rect x="323.0" y="335.0" width="12" height="12" class="pad"/>
-<text x="315.0" y="345.0" class="pli" text-anchor="end">D7</text>
-<rect x="401.0" y="131.0" width="216.0" height="246.0" rx="6" class="xiao" opacity="0.92"/>
-<rect x="494.0" y="123.0" width="30" height="14" rx="4" class="usb"/><text x="509.0" y="256.0" class="bl">XIAO ESP32-S3</text><text x="509.0" y="274.0" class="bs">Main board (yours)</text>
-<rect x="413.0" y="155.0" width="12" height="12" class="pad"/>
-<text x="433.0" y="165.0" class="pli" text-anchor="start">D0</text>
-<rect x="413.0" y="185.0" width="12" height="12" class="pad"/>
-<text x="433.0" y="195.0" class="pli" text-anchor="start">D1</text>
-<rect x="413.0" y="215.0" width="12" height="12" class="pad"/>
-<text x="433.0" y="225.0" class="pli" text-anchor="start">D2</text>
-<rect x="413.0" y="245.0" width="12" height="12" class="pad"/>
-<text x="433.0" y="255.0" class="pli" text-anchor="start">D3</text>
-<rect x="413.0" y="275.0" width="12" height="12" class="pad"/>
-<text x="433.0" y="285.0" class="pli" text-anchor="start">D4</text>
-<rect x="413.0" y="305.0" width="12" height="12" class="pad"/>
-<text x="433.0" y="315.0" class="pli" text-anchor="start">D5</text>
-<rect x="413.0" y="335.0" width="12" height="12" class="pad"/>
-<text x="433.0" y="345.0" class="pli" text-anchor="start">D6</text>
-<rect x="593.0" y="155.0" width="12" height="12" class="pad"/>
-<text x="585.0" y="165.0" class="pli" text-anchor="end">5V</text>
-<rect x="593.0" y="185.0" width="12" height="12" class="pad"/>
-<text x="585.0" y="195.0" class="pli" text-anchor="end">GND</text>
-<rect x="593.0" y="215.0" width="12" height="12" class="pad"/>
-<text x="585.0" y="225.0" class="pli" text-anchor="end">3V3</text>
-<rect x="593.0" y="245.0" width="12" height="12" class="pad"/>
-<text x="585.0" y="255.0" class="pli" text-anchor="end">D10</text>
-<rect x="593.0" y="275.0" width="12" height="12" class="pad"/>
-<text x="585.0" y="285.0" class="pli" text-anchor="end">D9</text>
-<rect x="593.0" y="305.0" width="12" height="12" class="pad"/>
-<text x="585.0" y="315.0" class="pli" text-anchor="end">D8</text>
-<rect x="593.0" y="335.0" width="12" height="12" class="pad"/>
-<text x="585.0" y="345.0" class="pli" text-anchor="end">D7</text>
-<rect x="671.0" y="131.0" width="216.0" height="246.0" rx="6" class="xiao" opacity="0.92"/>
-<rect x="764.0" y="123.0" width="30" height="14" rx="4" class="usb"/><text x="779.0" y="256.0" class="bl">XIAO ESP32-C5</text><text x="779.0" y="274.0" class="bs">5 GHz board</text>
-<rect x="683.0" y="155.0" width="12" height="12" class="pad"/>
-<text x="703.0" y="165.0" class="pli" text-anchor="start">D0</text>
-<rect x="683.0" y="185.0" width="12" height="12" class="pad"/>
-<text x="703.0" y="195.0" class="pli" text-anchor="start">D1</text>
-<rect x="683.0" y="215.0" width="12" height="12" class="pad"/>
-<text x="703.0" y="225.0" class="pli" text-anchor="start">D2</text>
-<rect x="683.0" y="245.0" width="12" height="12" class="pad"/>
-<text x="703.0" y="255.0" class="pli" text-anchor="start">D3</text>
-<rect x="683.0" y="275.0" width="12" height="12" class="pad"/>
-<text x="703.0" y="285.0" class="pli" text-anchor="start">D4</text>
-<rect x="683.0" y="305.0" width="12" height="12" class="pad"/>
-<text x="703.0" y="315.0" class="pli" text-anchor="start">D5</text>
-<rect x="683.0" y="335.0" width="12" height="12" class="pad"/>
-<text x="703.0" y="345.0" class="pli" text-anchor="start">D6</text>
-<rect x="863.0" y="155.0" width="12" height="12" class="pad"/>
-<text x="855.0" y="165.0" class="pli" text-anchor="end">5V</text>
-<rect x="863.0" y="185.0" width="12" height="12" class="pad"/>
-<text x="855.0" y="195.0" class="pli" text-anchor="end">GND</text>
-<rect x="863.0" y="215.0" width="12" height="12" class="pad"/>
-<text x="855.0" y="225.0" class="pli" text-anchor="end">3V3</text>
-<rect x="863.0" y="245.0" width="12" height="12" class="pad"/>
-<text x="855.0" y="255.0" class="pli" text-anchor="end">D10</text>
-<rect x="863.0" y="275.0" width="12" height="12" class="pad"/>
-<text x="855.0" y="285.0" class="pli" text-anchor="end">D9</text>
-<rect x="863.0" y="305.0" width="12" height="12" class="pad"/>
-<text x="855.0" y="315.0" class="pli" text-anchor="end">D8</text>
-<rect x="863.0" y="335.0" width="12" height="12" class="pad"/>
-<text x="855.0" y="345.0" class="pli" text-anchor="end">D7</text>
-<rect x="59.0" y="779.7" width="180.0" height="82.7" rx="3" class="term" opacity="1.00"/>
-<rect x="82.0" y="853.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
-<rect x="142.0" y="853.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
-<rect x="202.0" y="853.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
-<rect x="84.0" y="816.0" width="10" height="10" class="pad"/><text x="89.0" y="812.0" class="cl">DIN</text>
-<rect x="144.0" y="816.0" width="10" height="10" class="pad"/><text x="149.0" y="812.0" class="cl">5V</text>
-<rect x="204.0" y="816.0" width="10" height="10" class="pad"/><text x="209.0" y="812.0" class="cl">GND</text>
-<text x="149.0" y="773.7" class="ct">J3 LED</text>
-<rect x="239.0" y="779.7" width="120.0" height="82.7" rx="3" class="term" opacity="1.00"/>
-<rect x="262.0" y="853.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
-<rect x="322.0" y="853.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
-<rect x="264.0" y="816.0" width="10" height="10" class="pad"/><text x="269.0" y="812.0" class="cl">SW</text>
-<rect x="324.0" y="816.0" width="10" height="10" class="pad"/><text x="329.0" y="812.0" class="cl">GND</text>
-<text x="299.0" y="773.7" class="ct">J5 Button</text>
-<rect x="359.0" y="509.7" width="240.0" height="82.7" rx="3" class="term" opacity="1.00"/>
-<rect x="382.0" y="583.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
-<rect x="442.0" y="583.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
-<rect x="502.0" y="583.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
-<rect x="562.0" y="583.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
-<rect x="384.0" y="546.0" width="10" height="10" class="pad"/><text x="389.0" y="542.0" class="cl">GND</text>
-<rect x="444.0" y="546.0" width="10" height="10" class="pad"/><text x="449.0" y="542.0" class="cl">3V3</text>
-<rect x="504.0" y="546.0" width="10" height="10" class="pad"/><text x="509.0" y="542.0" class="cl">SCL</text>
-<rect x="564.0" y="546.0" width="10" height="10" class="pad"/><text x="569.0" y="542.0" class="cl">SDA</text>
-<text x="479.0" y="503.7" class="ct">J2 Screen</text>
-<rect x="689.0" y="779.7" width="120.0" height="82.7" rx="3" class="term" opacity="1.00"/>
-<rect x="712.0" y="853.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
-<rect x="772.0" y="853.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
-<rect x="714.0" y="816.0" width="10" height="10" class="pad"/><text x="719.0" y="812.0" class="cl">+</text>
-<rect x="774.0" y="816.0" width="10" height="10" class="pad"/><text x="779.0" y="812.0" class="cl">-</text>
-<text x="749.0" y="773.7" class="ct">J4 Buzzer</text>
-<rect x="616.0" y="599.0" width="146.0" height="24.0" rx="3" class="fem" opacity="1.00"/>
-<rect x="624.0" y="606.0" width="10" height="10" class="pad"/><text x="629.0" y="637.0" class="cl">VCC</text>
-<rect x="654.0" y="606.0" width="10" height="10" class="pad"/><text x="659.0" y="637.0" class="cl">GND</text>
-<rect x="684.0" y="606.0" width="10" height="10" class="pad"/><text x="689.0" y="637.0" class="cl">TX</text>
-<rect x="714.0" y="606.0" width="10" height="10" class="pad"/><text x="719.0" y="637.0" class="cl">RX</text>
-<rect x="744.0" y="606.0" width="10" height="10" class="pad"/><text x="749.0" y="637.0" class="cl">PPS</text>
-<text x="689.0" y="653.0" class="ct">G1 GPS</text>
-<rect x="221.0" y="368.0" width="141.0" height="96.0" rx="10" fill="#3b6fb6" stroke="#1d3f73" stroke-width="1.5" opacity="1.00"/><rect x="221.0" y="437.1" width="141.0" height="26.9" fill="#dfe7f3" opacity="1.00"/>
-<text x="291.5" y="390.0" class="bl">C1 470uF</text><text x="291.5" y="458.0" class="cl">- stripe -</text>
-<text x="221.0" y="395.0" class="cl">C1+</text>
-<text x="221.0" y="425.0" class="cl">C1-</text>
-<g transform="translate(0,926)">
+<circle cx="989.0" cy="851.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="881.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="119.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="149.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="179.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="209.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="239.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="269.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="299.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="329.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="359.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="389.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="419.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="449.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="479.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="509.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="539.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="569.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="599.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="629.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="659.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="689.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="719.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="749.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="779.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="809.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="839.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="869.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="899.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="929.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="959.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="989.0" cy="881.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="119.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="149.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="179.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="209.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="239.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="269.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="299.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="329.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="359.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="389.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="419.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="449.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="479.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="509.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="539.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="569.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="599.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="629.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="659.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="689.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="719.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="749.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="779.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="809.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="839.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="869.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="899.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="929.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="959.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<text x="89.0" y="116" class="n">1</text><text x="89.0" y="950" class="n">1</text>
+<text x="119.0" y="116" class="n">2</text><text x="119.0" y="950" class="n">2</text>
+<text x="149.0" y="116" class="n">3</text><text x="149.0" y="950" class="n">3</text>
+<text x="179.0" y="116" class="n">4</text><text x="179.0" y="950" class="n">4</text>
+<text x="209.0" y="116" class="nb">5</text><text x="209.0" y="950" class="nb">5</text>
+<text x="239.0" y="116" class="n">6</text><text x="239.0" y="950" class="n">6</text>
+<text x="269.0" y="116" class="n">7</text><text x="269.0" y="950" class="n">7</text>
+<text x="299.0" y="116" class="n">8</text><text x="299.0" y="950" class="n">8</text>
+<text x="329.0" y="116" class="n">9</text><text x="329.0" y="950" class="n">9</text>
+<text x="359.0" y="116" class="nb">10</text><text x="359.0" y="950" class="nb">10</text>
+<text x="389.0" y="116" class="n">11</text><text x="389.0" y="950" class="n">11</text>
+<text x="419.0" y="116" class="n">12</text><text x="419.0" y="950" class="n">12</text>
+<text x="449.0" y="116" class="n">13</text><text x="449.0" y="950" class="n">13</text>
+<text x="479.0" y="116" class="n">14</text><text x="479.0" y="950" class="n">14</text>
+<text x="509.0" y="116" class="nb">15</text><text x="509.0" y="950" class="nb">15</text>
+<text x="539.0" y="116" class="n">16</text><text x="539.0" y="950" class="n">16</text>
+<text x="569.0" y="116" class="n">17</text><text x="569.0" y="950" class="n">17</text>
+<text x="599.0" y="116" class="n">18</text><text x="599.0" y="950" class="n">18</text>
+<text x="629.0" y="116" class="n">19</text><text x="629.0" y="950" class="n">19</text>
+<text x="659.0" y="116" class="nb">20</text><text x="659.0" y="950" class="nb">20</text>
+<text x="689.0" y="116" class="n">21</text><text x="689.0" y="950" class="n">21</text>
+<text x="719.0" y="116" class="n">22</text><text x="719.0" y="950" class="n">22</text>
+<text x="749.0" y="116" class="n">23</text><text x="749.0" y="950" class="n">23</text>
+<text x="779.0" y="116" class="n">24</text><text x="779.0" y="950" class="n">24</text>
+<text x="809.0" y="116" class="nb">25</text><text x="809.0" y="950" class="nb">25</text>
+<text x="839.0" y="116" class="n">26</text><text x="839.0" y="950" class="n">26</text>
+<text x="869.0" y="116" class="n">27</text><text x="869.0" y="950" class="n">27</text>
+<text x="899.0" y="116" class="n">28</text><text x="899.0" y="950" class="n">28</text>
+<text x="929.0" y="116" class="n">29</text><text x="929.0" y="950" class="n">29</text>
+<text x="959.0" y="116" class="nb">30</text><text x="959.0" y="950" class="nb">30</text>
+<text x="989.0" y="116" class="n">31</text><text x="989.0" y="950" class="n">31</text>
+<text x="50" y="165.0" class="n">1</text><text x="1028" y="165.0" class="n">1</text>
+<text x="50" y="195.0" class="n">2</text><text x="1028" y="195.0" class="n">2</text>
+<text x="50" y="225.0" class="n">3</text><text x="1028" y="225.0" class="n">3</text>
+<text x="50" y="255.0" class="n">4</text><text x="1028" y="255.0" class="n">4</text>
+<text x="50" y="285.0" class="nb">5</text><text x="1028" y="285.0" class="nb">5</text>
+<text x="50" y="315.0" class="n">6</text><text x="1028" y="315.0" class="n">6</text>
+<text x="50" y="345.0" class="n">7</text><text x="1028" y="345.0" class="n">7</text>
+<text x="50" y="375.0" class="n">8</text><text x="1028" y="375.0" class="n">8</text>
+<text x="50" y="405.0" class="n">9</text><text x="1028" y="405.0" class="n">9</text>
+<text x="50" y="435.0" class="nb">10</text><text x="1028" y="435.0" class="nb">10</text>
+<text x="50" y="465.0" class="n">11</text><text x="1028" y="465.0" class="n">11</text>
+<text x="50" y="495.0" class="n">12</text><text x="1028" y="495.0" class="n">12</text>
+<text x="50" y="525.0" class="n">13</text><text x="1028" y="525.0" class="n">13</text>
+<text x="50" y="555.0" class="n">14</text><text x="1028" y="555.0" class="n">14</text>
+<text x="50" y="585.0" class="nb">15</text><text x="1028" y="585.0" class="nb">15</text>
+<text x="50" y="615.0" class="n">16</text><text x="1028" y="615.0" class="n">16</text>
+<text x="50" y="645.0" class="n">17</text><text x="1028" y="645.0" class="n">17</text>
+<text x="50" y="675.0" class="n">18</text><text x="1028" y="675.0" class="n">18</text>
+<text x="50" y="705.0" class="n">19</text><text x="1028" y="705.0" class="n">19</text>
+<text x="50" y="735.0" class="nb">20</text><text x="1028" y="735.0" class="nb">20</text>
+<text x="50" y="765.0" class="n">21</text><text x="1028" y="765.0" class="n">21</text>
+<text x="50" y="795.0" class="n">22</text><text x="1028" y="795.0" class="n">22</text>
+<text x="50" y="825.0" class="n">23</text><text x="1028" y="825.0" class="n">23</text>
+<text x="50" y="855.0" class="n">24</text><text x="1028" y="855.0" class="n">24</text>
+<text x="50" y="885.0" class="nb">25</text><text x="1028" y="885.0" class="nb">25</text>
+<text x="50" y="915.0" class="n">26</text><text x="1028" y="915.0" class="n">26</text>
+<text x="539.0" y="84" class="n">BACK EDGE (USB-C side, the case lid)</text><text x="539.0" y="968" class="n">FRONT EDGE (screen side)</text>
+<rect x="644.0" y="467.0" width="150.0" height="189.0" rx="6" fill="#d9ead3" stroke="#6a9a5b" stroke-dasharray="6 4" opacity="0.90"/>
+<text x="719.0" y="488.0" class="ct">GPS module</text><text x="719.0" y="504.0" class="n">plugs into G1 upside down,</text><text x="719.0" y="517.0" class="n">shield up, body over these rows</text>
+<line x1="149.0" y1="431.0" x2="929.0" y2="431.0" stroke="#d62728" stroke-width="6" stroke-linecap="round" opacity="0.3"/>
+<text x="945.0" y="435.0" class="rl" text-anchor="start" fill="#d62728" opacity="0.6">5V</text>
+<line x1="149.0" y1="461.0" x2="929.0" y2="461.0" stroke="#1a1a1a" stroke-width="6" stroke-linecap="round" opacity="0.3"/>
+<text x="945.0" y="465.0" class="rl" text-anchor="start" fill="#1a1a1a" opacity="0.6">GND</text>
+<rect x="161.0" y="161.0" width="216.0" height="246.0" rx="6" class="xiao" opacity="0.92"/>
+<rect x="254.0" y="153.0" width="30" height="14" rx="4" class="usb"/><text x="269.0" y="286.0" class="bl">XIAO ESP32-S3, C3 or C6</text><text x="269.0" y="304.0" class="bs">Bluetooth board</text>
+<rect x="173.0" y="185.0" width="12" height="12" class="pad"/>
+<text x="193.0" y="195.0" class="pli" text-anchor="start">D0</text>
+<rect x="173.0" y="215.0" width="12" height="12" class="pad"/>
+<text x="193.0" y="225.0" class="pli" text-anchor="start">D1</text>
+<rect x="173.0" y="245.0" width="12" height="12" class="pad"/>
+<text x="193.0" y="255.0" class="pli" text-anchor="start">D2</text>
+<rect x="173.0" y="275.0" width="12" height="12" class="pad"/>
+<text x="193.0" y="285.0" class="pli" text-anchor="start">D3</text>
+<rect x="173.0" y="305.0" width="12" height="12" class="pad"/>
+<text x="193.0" y="315.0" class="pli" text-anchor="start">D4</text>
+<rect x="173.0" y="335.0" width="12" height="12" class="pad"/>
+<text x="193.0" y="345.0" class="pli" text-anchor="start">D5</text>
+<rect x="173.0" y="365.0" width="12" height="12" class="pad"/>
+<text x="193.0" y="375.0" class="pli" text-anchor="start">D6</text>
+<rect x="353.0" y="185.0" width="12" height="12" class="pad"/>
+<text x="345.0" y="195.0" class="pli" text-anchor="end">5V</text>
+<rect x="353.0" y="215.0" width="12" height="12" class="pad"/>
+<text x="345.0" y="225.0" class="pli" text-anchor="end">GND</text>
+<rect x="353.0" y="245.0" width="12" height="12" class="pad"/>
+<text x="345.0" y="255.0" class="pli" text-anchor="end">3V3</text>
+<rect x="353.0" y="275.0" width="12" height="12" class="pad"/>
+<text x="345.0" y="285.0" class="pli" text-anchor="end">D10</text>
+<rect x="353.0" y="305.0" width="12" height="12" class="pad"/>
+<text x="345.0" y="315.0" class="pli" text-anchor="end">D9</text>
+<rect x="353.0" y="335.0" width="12" height="12" class="pad"/>
+<text x="345.0" y="345.0" class="pli" text-anchor="end">D8</text>
+<rect x="353.0" y="365.0" width="12" height="12" class="pad"/>
+<text x="345.0" y="375.0" class="pli" text-anchor="end">D7</text>
+<rect x="431.0" y="161.0" width="216.0" height="246.0" rx="6" class="xiao" opacity="0.92"/>
+<rect x="524.0" y="153.0" width="30" height="14" rx="4" class="usb"/><text x="539.0" y="286.0" class="bl">XIAO ESP32-S3</text><text x="539.0" y="304.0" class="bs">Main board (yours)</text>
+<rect x="443.0" y="185.0" width="12" height="12" class="pad"/>
+<text x="463.0" y="195.0" class="pli" text-anchor="start">D0</text>
+<rect x="443.0" y="215.0" width="12" height="12" class="pad"/>
+<text x="463.0" y="225.0" class="pli" text-anchor="start">D1</text>
+<rect x="443.0" y="245.0" width="12" height="12" class="pad"/>
+<text x="463.0" y="255.0" class="pli" text-anchor="start">D2</text>
+<rect x="443.0" y="275.0" width="12" height="12" class="pad"/>
+<text x="463.0" y="285.0" class="pli" text-anchor="start">D3</text>
+<rect x="443.0" y="305.0" width="12" height="12" class="pad"/>
+<text x="463.0" y="315.0" class="pli" text-anchor="start">D4</text>
+<rect x="443.0" y="335.0" width="12" height="12" class="pad"/>
+<text x="463.0" y="345.0" class="pli" text-anchor="start">D5</text>
+<rect x="443.0" y="365.0" width="12" height="12" class="pad"/>
+<text x="463.0" y="375.0" class="pli" text-anchor="start">D6</text>
+<rect x="623.0" y="185.0" width="12" height="12" class="pad"/>
+<text x="615.0" y="195.0" class="pli" text-anchor="end">5V</text>
+<rect x="623.0" y="215.0" width="12" height="12" class="pad"/>
+<text x="615.0" y="225.0" class="pli" text-anchor="end">GND</text>
+<rect x="623.0" y="245.0" width="12" height="12" class="pad"/>
+<text x="615.0" y="255.0" class="pli" text-anchor="end">3V3</text>
+<rect x="623.0" y="275.0" width="12" height="12" class="pad"/>
+<text x="615.0" y="285.0" class="pli" text-anchor="end">D10</text>
+<rect x="623.0" y="305.0" width="12" height="12" class="pad"/>
+<text x="615.0" y="315.0" class="pli" text-anchor="end">D9</text>
+<rect x="623.0" y="335.0" width="12" height="12" class="pad"/>
+<text x="615.0" y="345.0" class="pli" text-anchor="end">D8</text>
+<rect x="623.0" y="365.0" width="12" height="12" class="pad"/>
+<text x="615.0" y="375.0" class="pli" text-anchor="end">D7</text>
+<rect x="701.0" y="161.0" width="216.0" height="246.0" rx="6" class="xiao" opacity="0.92"/>
+<rect x="794.0" y="153.0" width="30" height="14" rx="4" class="usb"/><text x="809.0" y="286.0" class="bl">XIAO ESP32-C5</text><text x="809.0" y="304.0" class="bs">5 GHz board</text>
+<rect x="713.0" y="185.0" width="12" height="12" class="pad"/>
+<text x="733.0" y="195.0" class="pli" text-anchor="start">D0</text>
+<rect x="713.0" y="215.0" width="12" height="12" class="pad"/>
+<text x="733.0" y="225.0" class="pli" text-anchor="start">D1</text>
+<rect x="713.0" y="245.0" width="12" height="12" class="pad"/>
+<text x="733.0" y="255.0" class="pli" text-anchor="start">D2</text>
+<rect x="713.0" y="275.0" width="12" height="12" class="pad"/>
+<text x="733.0" y="285.0" class="pli" text-anchor="start">D3</text>
+<rect x="713.0" y="305.0" width="12" height="12" class="pad"/>
+<text x="733.0" y="315.0" class="pli" text-anchor="start">D4</text>
+<rect x="713.0" y="335.0" width="12" height="12" class="pad"/>
+<text x="733.0" y="345.0" class="pli" text-anchor="start">D5</text>
+<rect x="713.0" y="365.0" width="12" height="12" class="pad"/>
+<text x="733.0" y="375.0" class="pli" text-anchor="start">D6</text>
+<rect x="893.0" y="185.0" width="12" height="12" class="pad"/>
+<text x="885.0" y="195.0" class="pli" text-anchor="end">5V</text>
+<rect x="893.0" y="215.0" width="12" height="12" class="pad"/>
+<text x="885.0" y="225.0" class="pli" text-anchor="end">GND</text>
+<rect x="893.0" y="245.0" width="12" height="12" class="pad"/>
+<text x="885.0" y="255.0" class="pli" text-anchor="end">3V3</text>
+<rect x="893.0" y="275.0" width="12" height="12" class="pad"/>
+<text x="885.0" y="285.0" class="pli" text-anchor="end">D10</text>
+<rect x="893.0" y="305.0" width="12" height="12" class="pad"/>
+<text x="885.0" y="315.0" class="pli" text-anchor="end">D9</text>
+<rect x="893.0" y="335.0" width="12" height="12" class="pad"/>
+<text x="885.0" y="345.0" class="pli" text-anchor="end">D8</text>
+<rect x="893.0" y="365.0" width="12" height="12" class="pad"/>
+<text x="885.0" y="375.0" class="pli" text-anchor="end">D7</text>
+<rect x="89.0" y="809.7" width="180.0" height="82.7" rx="3" class="term" opacity="1.00"/>
+<rect x="112.0" y="883.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
+<rect x="172.0" y="883.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
+<rect x="232.0" y="883.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
+<rect x="114.0" y="846.0" width="10" height="10" class="pad"/><text x="119.0" y="842.0" class="cl">DIN</text>
+<rect x="174.0" y="846.0" width="10" height="10" class="pad"/><text x="179.0" y="842.0" class="cl">5V</text>
+<rect x="234.0" y="846.0" width="10" height="10" class="pad"/><text x="239.0" y="842.0" class="cl">GND</text>
+<text x="179.0" y="803.7" class="ct">J3 LED</text>
+<rect x="269.0" y="809.7" width="120.0" height="82.7" rx="3" class="term" opacity="1.00"/>
+<rect x="292.0" y="883.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
+<rect x="352.0" y="883.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
+<rect x="294.0" y="846.0" width="10" height="10" class="pad"/><text x="299.0" y="842.0" class="cl">SW</text>
+<rect x="354.0" y="846.0" width="10" height="10" class="pad"/><text x="359.0" y="842.0" class="cl">GND</text>
+<text x="329.0" y="803.7" class="ct">J5 Button</text>
+<rect x="389.0" y="539.7" width="240.0" height="82.7" rx="3" class="term" opacity="1.00"/>
+<rect x="412.0" y="613.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
+<rect x="472.0" y="613.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
+<rect x="532.0" y="613.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
+<rect x="592.0" y="613.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
+<rect x="414.0" y="576.0" width="10" height="10" class="pad"/><text x="419.0" y="572.0" class="cl">GND</text>
+<rect x="474.0" y="576.0" width="10" height="10" class="pad"/><text x="479.0" y="572.0" class="cl">3V3</text>
+<rect x="534.0" y="576.0" width="10" height="10" class="pad"/><text x="539.0" y="572.0" class="cl">SCL</text>
+<rect x="594.0" y="576.0" width="10" height="10" class="pad"/><text x="599.0" y="572.0" class="cl">SDA</text>
+<text x="509.0" y="533.7" class="ct">J2 Screen</text>
+<rect x="719.0" y="809.7" width="120.0" height="82.7" rx="3" class="term" opacity="1.00"/>
+<rect x="742.0" y="883.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
+<rect x="802.0" y="883.3" width="14" height="7" rx="1" fill="#2d6a2d" opacity="1.00"/>
+<rect x="744.0" y="846.0" width="10" height="10" class="pad"/><text x="749.0" y="842.0" class="cl">+</text>
+<rect x="804.0" y="846.0" width="10" height="10" class="pad"/><text x="809.0" y="842.0" class="cl">-</text>
+<text x="779.0" y="803.7" class="ct">J4 Buzzer</text>
+<rect x="646.0" y="629.0" width="146.0" height="24.0" rx="3" class="fem" opacity="1.00"/>
+<rect x="654.0" y="636.0" width="10" height="10" class="pad"/><text x="659.0" y="667.0" class="cl">VCC</text>
+<rect x="684.0" y="636.0" width="10" height="10" class="pad"/><text x="689.0" y="667.0" class="cl">GND</text>
+<rect x="714.0" y="636.0" width="10" height="10" class="pad"/><text x="719.0" y="667.0" class="cl">TX</text>
+<rect x="744.0" y="636.0" width="10" height="10" class="pad"/><text x="749.0" y="667.0" class="cl">RX</text>
+<rect x="774.0" y="636.0" width="10" height="10" class="pad"/><text x="779.0" y="667.0" class="cl">PPS</text>
+<text x="719.0" y="683.0" class="ct">G1 GPS</text>
+<rect x="251.0" y="368.0" width="141.0" height="96.0" rx="10" fill="#3b6fb6" stroke="#1d3f73" stroke-width="1.5" opacity="1.00"/><rect x="251.0" y="437.1" width="141.0" height="26.9" fill="#dfe7f3" opacity="1.00"/>
+<text x="321.5" y="390.0" class="bl">C1 470uF</text><text x="321.5" y="458.0" class="cl">- stripe -</text>
+<text x="251.0" y="425.0" class="cl">C1+</text>
+<text x="251.0" y="455.0" class="cl">C1-</text>
+<g transform="translate(0,986)">
 <text x="24" y="30" class="t">2. Underside view - every wire and its path (mirrored: what you see while soldering)</text>
 <text x="24" y="52" class="st">Each number is one insulated wire between the two holes with that number. The build steps (docs/steps/) go one group at a time.</text>
-<rect x="64" y="136" width="920" height="740" rx="10" class="pcb"/>
-<circle cx="959.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="929.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="899.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="869.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="839.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="809.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="779.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="749.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="719.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="689.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="659.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="629.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="599.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="569.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="539.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="509.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="479.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="449.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="419.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="389.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="359.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="329.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="299.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="269.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="239.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="209.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="179.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="149.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="119.0" cy="161.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="161.0" r="3.4" class="hole"/>
+<rect x="64" y="136" width="950" height="800" rx="10" class="pcb"/>
+<circle cx="989.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="959.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="929.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="899.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="869.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="839.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="809.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="779.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="749.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="719.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="689.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="659.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="629.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="599.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="569.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="539.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="509.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="479.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="449.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="419.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="389.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="359.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="329.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="299.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="269.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="239.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="209.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="179.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="149.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="119.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="161.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="191.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="191.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="191.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="191.0" r="3.4" class="hole"/>
@@ -976,7 +1067,8 @@
 <circle cx="179.0" cy="191.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="191.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="191.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="191.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="191.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="221.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="221.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="221.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="221.0" r="3.4" class="hole"/>
@@ -1006,7 +1098,8 @@
 <circle cx="179.0" cy="221.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="221.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="221.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="221.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="221.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="251.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="251.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="251.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="251.0" r="3.4" class="hole"/>
@@ -1036,7 +1129,8 @@
 <circle cx="179.0" cy="251.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="251.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="251.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="251.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="251.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="281.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="281.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="281.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="281.0" r="3.4" class="hole"/>
@@ -1066,7 +1160,8 @@
 <circle cx="179.0" cy="281.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="281.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="281.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="281.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="281.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="311.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="311.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="311.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="311.0" r="3.4" class="hole"/>
@@ -1096,7 +1191,8 @@
 <circle cx="179.0" cy="311.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="311.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="311.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="311.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="311.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="341.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="341.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="341.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="341.0" r="3.4" class="hole"/>
@@ -1126,7 +1222,8 @@
 <circle cx="179.0" cy="341.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="341.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="341.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="341.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="341.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="371.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="371.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="371.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="371.0" r="3.4" class="hole"/>
@@ -1156,7 +1253,8 @@
 <circle cx="179.0" cy="371.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="371.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="371.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="371.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="371.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="401.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="401.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="401.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="401.0" r="3.4" class="hole"/>
@@ -1186,7 +1284,8 @@
 <circle cx="179.0" cy="401.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="401.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="401.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="401.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="401.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="431.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="431.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="431.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="431.0" r="3.4" class="hole"/>
@@ -1216,7 +1315,8 @@
 <circle cx="179.0" cy="431.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="431.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="431.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="431.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="431.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="461.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="461.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="461.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="461.0" r="3.4" class="hole"/>
@@ -1246,7 +1346,8 @@
 <circle cx="179.0" cy="461.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="461.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="461.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="461.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="461.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="491.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="491.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="491.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="491.0" r="3.4" class="hole"/>
@@ -1276,7 +1377,8 @@
 <circle cx="179.0" cy="491.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="491.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="491.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="491.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="491.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="521.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="521.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="521.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="521.0" r="3.4" class="hole"/>
@@ -1306,7 +1408,8 @@
 <circle cx="179.0" cy="521.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="521.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="521.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="521.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="521.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="551.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="551.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="551.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="551.0" r="3.4" class="hole"/>
@@ -1336,7 +1439,8 @@
 <circle cx="179.0" cy="551.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="551.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="551.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="551.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="551.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="581.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="581.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="581.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="581.0" r="3.4" class="hole"/>
@@ -1366,7 +1470,8 @@
 <circle cx="179.0" cy="581.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="581.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="581.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="581.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="581.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="611.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="611.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="611.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="611.0" r="3.4" class="hole"/>
@@ -1396,7 +1501,8 @@
 <circle cx="179.0" cy="611.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="611.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="611.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="611.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="611.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="641.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="641.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="641.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="641.0" r="3.4" class="hole"/>
@@ -1426,7 +1532,8 @@
 <circle cx="179.0" cy="641.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="641.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="641.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="641.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="641.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="671.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="671.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="671.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="671.0" r="3.4" class="hole"/>
@@ -1456,7 +1563,8 @@
 <circle cx="179.0" cy="671.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="671.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="671.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="671.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="671.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="701.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="701.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="701.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="701.0" r="3.4" class="hole"/>
@@ -1486,7 +1594,8 @@
 <circle cx="179.0" cy="701.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="701.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="701.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="701.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="701.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="731.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="731.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="731.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="731.0" r="3.4" class="hole"/>
@@ -1516,7 +1625,8 @@
 <circle cx="179.0" cy="731.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="731.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="731.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="731.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="731.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="761.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="761.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="761.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="761.0" r="3.4" class="hole"/>
@@ -1546,7 +1656,8 @@
 <circle cx="179.0" cy="761.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="761.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="761.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="761.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="761.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="791.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="791.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="791.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="791.0" r="3.4" class="hole"/>
@@ -1576,7 +1687,8 @@
 <circle cx="179.0" cy="791.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="791.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="791.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="791.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="791.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="821.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="821.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="821.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="821.0" r="3.4" class="hole"/>
@@ -1606,7 +1718,8 @@
 <circle cx="179.0" cy="821.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="821.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="821.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="821.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="821.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="851.0" r="3.4" class="hole" opacity="0.35"/>
 <circle cx="959.0" cy="851.0" r="3.4" class="hole"/>
 <circle cx="929.0" cy="851.0" r="3.4" class="hole"/>
 <circle cx="899.0" cy="851.0" r="3.4" class="hole"/>
@@ -1636,262 +1749,327 @@
 <circle cx="179.0" cy="851.0" r="3.4" class="hole"/>
 <circle cx="149.0" cy="851.0" r="3.4" class="hole"/>
 <circle cx="119.0" cy="851.0" r="3.4" class="hole"/>
-<circle cx="89.0" cy="851.0" r="3.4" class="hole"/>
-<text x="959.0" y="116" class="n">1</text><text x="959.0" y="890" class="n">1</text>
-<text x="929.0" y="116" class="n">2</text><text x="929.0" y="890" class="n">2</text>
-<text x="899.0" y="116" class="n">3</text><text x="899.0" y="890" class="n">3</text>
-<text x="869.0" y="116" class="n">4</text><text x="869.0" y="890" class="n">4</text>
-<text x="839.0" y="116" class="nb">5</text><text x="839.0" y="890" class="nb">5</text>
-<text x="809.0" y="116" class="n">6</text><text x="809.0" y="890" class="n">6</text>
-<text x="779.0" y="116" class="n">7</text><text x="779.0" y="890" class="n">7</text>
-<text x="749.0" y="116" class="n">8</text><text x="749.0" y="890" class="n">8</text>
-<text x="719.0" y="116" class="n">9</text><text x="719.0" y="890" class="n">9</text>
-<text x="689.0" y="116" class="nb">10</text><text x="689.0" y="890" class="nb">10</text>
-<text x="659.0" y="116" class="n">11</text><text x="659.0" y="890" class="n">11</text>
-<text x="629.0" y="116" class="n">12</text><text x="629.0" y="890" class="n">12</text>
-<text x="599.0" y="116" class="n">13</text><text x="599.0" y="890" class="n">13</text>
-<text x="569.0" y="116" class="n">14</text><text x="569.0" y="890" class="n">14</text>
-<text x="539.0" y="116" class="nb">15</text><text x="539.0" y="890" class="nb">15</text>
-<text x="509.0" y="116" class="n">16</text><text x="509.0" y="890" class="n">16</text>
-<text x="479.0" y="116" class="n">17</text><text x="479.0" y="890" class="n">17</text>
-<text x="449.0" y="116" class="n">18</text><text x="449.0" y="890" class="n">18</text>
-<text x="419.0" y="116" class="n">19</text><text x="419.0" y="890" class="n">19</text>
-<text x="389.0" y="116" class="nb">20</text><text x="389.0" y="890" class="nb">20</text>
-<text x="359.0" y="116" class="n">21</text><text x="359.0" y="890" class="n">21</text>
-<text x="329.0" y="116" class="n">22</text><text x="329.0" y="890" class="n">22</text>
-<text x="299.0" y="116" class="n">23</text><text x="299.0" y="890" class="n">23</text>
-<text x="269.0" y="116" class="n">24</text><text x="269.0" y="890" class="n">24</text>
-<text x="239.0" y="116" class="nb">25</text><text x="239.0" y="890" class="nb">25</text>
-<text x="209.0" y="116" class="n">26</text><text x="209.0" y="890" class="n">26</text>
-<text x="179.0" y="116" class="n">27</text><text x="179.0" y="890" class="n">27</text>
-<text x="149.0" y="116" class="n">28</text><text x="149.0" y="890" class="n">28</text>
-<text x="119.0" y="116" class="n">29</text><text x="119.0" y="890" class="n">29</text>
-<text x="89.0" y="116" class="nb">30</text><text x="89.0" y="890" class="nb">30</text>
-<text x="50" y="165.0" class="n">1</text><text x="998" y="165.0" class="n">1</text>
-<text x="50" y="195.0" class="n">2</text><text x="998" y="195.0" class="n">2</text>
-<text x="50" y="225.0" class="n">3</text><text x="998" y="225.0" class="n">3</text>
-<text x="50" y="255.0" class="n">4</text><text x="998" y="255.0" class="n">4</text>
-<text x="50" y="285.0" class="nb">5</text><text x="998" y="285.0" class="nb">5</text>
-<text x="50" y="315.0" class="n">6</text><text x="998" y="315.0" class="n">6</text>
-<text x="50" y="345.0" class="n">7</text><text x="998" y="345.0" class="n">7</text>
-<text x="50" y="375.0" class="n">8</text><text x="998" y="375.0" class="n">8</text>
-<text x="50" y="405.0" class="n">9</text><text x="998" y="405.0" class="n">9</text>
-<text x="50" y="435.0" class="nb">10</text><text x="998" y="435.0" class="nb">10</text>
-<text x="50" y="465.0" class="n">11</text><text x="998" y="465.0" class="n">11</text>
-<text x="50" y="495.0" class="n">12</text><text x="998" y="495.0" class="n">12</text>
-<text x="50" y="525.0" class="n">13</text><text x="998" y="525.0" class="n">13</text>
-<text x="50" y="555.0" class="n">14</text><text x="998" y="555.0" class="n">14</text>
-<text x="50" y="585.0" class="nb">15</text><text x="998" y="585.0" class="nb">15</text>
-<text x="50" y="615.0" class="n">16</text><text x="998" y="615.0" class="n">16</text>
-<text x="50" y="645.0" class="n">17</text><text x="998" y="645.0" class="n">17</text>
-<text x="50" y="675.0" class="n">18</text><text x="998" y="675.0" class="n">18</text>
-<text x="50" y="705.0" class="n">19</text><text x="998" y="705.0" class="n">19</text>
-<text x="50" y="735.0" class="nb">20</text><text x="998" y="735.0" class="nb">20</text>
-<text x="50" y="765.0" class="n">21</text><text x="998" y="765.0" class="n">21</text>
-<text x="50" y="795.0" class="n">22</text><text x="998" y="795.0" class="n">22</text>
-<text x="50" y="825.0" class="n">23</text><text x="998" y="825.0" class="n">23</text>
-<text x="50" y="855.0" class="n">24</text><text x="998" y="855.0" class="n">24</text>
-<text x="524.0" y="84" class="n">BACK EDGE (USB-C side, the case lid)</text><text x="524.0" y="908" class="n">FRONT EDGE (screen side)</text>
-<rect x="284.0" y="437.0" width="150.0" height="189.0" rx="6" fill="#d9ead3" stroke="#6a9a5b" stroke-dasharray="6 4" opacity="0.32"/>
-<line x1="929.0" y1="401.0" x2="149.0" y2="401.0" stroke="#d62728" stroke-width="6" stroke-linecap="round" opacity="0.9"/>
-<text x="133.0" y="405.0" class="rl" text-anchor="end" fill="#d62728" opacity="0.9">5V</text>
-<line x1="929.0" y1="431.0" x2="149.0" y2="431.0" stroke="#1a1a1a" stroke-width="6" stroke-linecap="round" opacity="0.9"/>
-<text x="133.0" y="435.0" class="rl" text-anchor="end" fill="#1a1a1a" opacity="0.9">GND</text>
-<rect x="701.0" y="131.0" width="216.0" height="246.0" rx="6" class="xiao" opacity="0.05"/>
-<rect x="893.0" y="155.0" width="12" height="12" class="pad"/>
-<text x="885.0" y="165.0" class="pl" text-anchor="end">D0</text>
+<circle cx="89.0" cy="851.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="881.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="959.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="929.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="899.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="869.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="839.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="809.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="779.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="749.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="719.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="689.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="659.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="629.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="599.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="569.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="539.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="509.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="479.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="449.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="419.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="389.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="359.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="329.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="299.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="269.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="239.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="209.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="179.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="149.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="119.0" cy="881.0" r="3.4" class="hole"/>
+<circle cx="89.0" cy="881.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="989.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="959.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="929.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="899.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="869.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="839.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="809.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="779.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="749.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="719.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="689.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="659.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="629.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="599.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="569.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="539.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="509.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="479.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="449.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="419.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="389.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="359.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="329.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="299.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="269.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="239.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="209.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="179.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="149.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="119.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<circle cx="89.0" cy="911.0" r="3.4" class="hole" opacity="0.35"/>
+<text x="989.0" y="116" class="n">1</text><text x="989.0" y="950" class="n">1</text>
+<text x="959.0" y="116" class="n">2</text><text x="959.0" y="950" class="n">2</text>
+<text x="929.0" y="116" class="n">3</text><text x="929.0" y="950" class="n">3</text>
+<text x="899.0" y="116" class="n">4</text><text x="899.0" y="950" class="n">4</text>
+<text x="869.0" y="116" class="nb">5</text><text x="869.0" y="950" class="nb">5</text>
+<text x="839.0" y="116" class="n">6</text><text x="839.0" y="950" class="n">6</text>
+<text x="809.0" y="116" class="n">7</text><text x="809.0" y="950" class="n">7</text>
+<text x="779.0" y="116" class="n">8</text><text x="779.0" y="950" class="n">8</text>
+<text x="749.0" y="116" class="n">9</text><text x="749.0" y="950" class="n">9</text>
+<text x="719.0" y="116" class="nb">10</text><text x="719.0" y="950" class="nb">10</text>
+<text x="689.0" y="116" class="n">11</text><text x="689.0" y="950" class="n">11</text>
+<text x="659.0" y="116" class="n">12</text><text x="659.0" y="950" class="n">12</text>
+<text x="629.0" y="116" class="n">13</text><text x="629.0" y="950" class="n">13</text>
+<text x="599.0" y="116" class="n">14</text><text x="599.0" y="950" class="n">14</text>
+<text x="569.0" y="116" class="nb">15</text><text x="569.0" y="950" class="nb">15</text>
+<text x="539.0" y="116" class="n">16</text><text x="539.0" y="950" class="n">16</text>
+<text x="509.0" y="116" class="n">17</text><text x="509.0" y="950" class="n">17</text>
+<text x="479.0" y="116" class="n">18</text><text x="479.0" y="950" class="n">18</text>
+<text x="449.0" y="116" class="n">19</text><text x="449.0" y="950" class="n">19</text>
+<text x="419.0" y="116" class="nb">20</text><text x="419.0" y="950" class="nb">20</text>
+<text x="389.0" y="116" class="n">21</text><text x="389.0" y="950" class="n">21</text>
+<text x="359.0" y="116" class="n">22</text><text x="359.0" y="950" class="n">22</text>
+<text x="329.0" y="116" class="n">23</text><text x="329.0" y="950" class="n">23</text>
+<text x="299.0" y="116" class="n">24</text><text x="299.0" y="950" class="n">24</text>
+<text x="269.0" y="116" class="nb">25</text><text x="269.0" y="950" class="nb">25</text>
+<text x="239.0" y="116" class="n">26</text><text x="239.0" y="950" class="n">26</text>
+<text x="209.0" y="116" class="n">27</text><text x="209.0" y="950" class="n">27</text>
+<text x="179.0" y="116" class="n">28</text><text x="179.0" y="950" class="n">28</text>
+<text x="149.0" y="116" class="n">29</text><text x="149.0" y="950" class="n">29</text>
+<text x="119.0" y="116" class="nb">30</text><text x="119.0" y="950" class="nb">30</text>
+<text x="89.0" y="116" class="n">31</text><text x="89.0" y="950" class="n">31</text>
+<text x="50" y="165.0" class="n">1</text><text x="1028" y="165.0" class="n">1</text>
+<text x="50" y="195.0" class="n">2</text><text x="1028" y="195.0" class="n">2</text>
+<text x="50" y="225.0" class="n">3</text><text x="1028" y="225.0" class="n">3</text>
+<text x="50" y="255.0" class="n">4</text><text x="1028" y="255.0" class="n">4</text>
+<text x="50" y="285.0" class="nb">5</text><text x="1028" y="285.0" class="nb">5</text>
+<text x="50" y="315.0" class="n">6</text><text x="1028" y="315.0" class="n">6</text>
+<text x="50" y="345.0" class="n">7</text><text x="1028" y="345.0" class="n">7</text>
+<text x="50" y="375.0" class="n">8</text><text x="1028" y="375.0" class="n">8</text>
+<text x="50" y="405.0" class="n">9</text><text x="1028" y="405.0" class="n">9</text>
+<text x="50" y="435.0" class="nb">10</text><text x="1028" y="435.0" class="nb">10</text>
+<text x="50" y="465.0" class="n">11</text><text x="1028" y="465.0" class="n">11</text>
+<text x="50" y="495.0" class="n">12</text><text x="1028" y="495.0" class="n">12</text>
+<text x="50" y="525.0" class="n">13</text><text x="1028" y="525.0" class="n">13</text>
+<text x="50" y="555.0" class="n">14</text><text x="1028" y="555.0" class="n">14</text>
+<text x="50" y="585.0" class="nb">15</text><text x="1028" y="585.0" class="nb">15</text>
+<text x="50" y="615.0" class="n">16</text><text x="1028" y="615.0" class="n">16</text>
+<text x="50" y="645.0" class="n">17</text><text x="1028" y="645.0" class="n">17</text>
+<text x="50" y="675.0" class="n">18</text><text x="1028" y="675.0" class="n">18</text>
+<text x="50" y="705.0" class="n">19</text><text x="1028" y="705.0" class="n">19</text>
+<text x="50" y="735.0" class="nb">20</text><text x="1028" y="735.0" class="nb">20</text>
+<text x="50" y="765.0" class="n">21</text><text x="1028" y="765.0" class="n">21</text>
+<text x="50" y="795.0" class="n">22</text><text x="1028" y="795.0" class="n">22</text>
+<text x="50" y="825.0" class="n">23</text><text x="1028" y="825.0" class="n">23</text>
+<text x="50" y="855.0" class="n">24</text><text x="1028" y="855.0" class="n">24</text>
+<text x="50" y="885.0" class="nb">25</text><text x="1028" y="885.0" class="nb">25</text>
+<text x="50" y="915.0" class="n">26</text><text x="1028" y="915.0" class="n">26</text>
+<text x="539.0" y="84" class="n">BACK EDGE (USB-C side, the case lid)</text><text x="539.0" y="968" class="n">FRONT EDGE (screen side)</text>
+<rect x="284.0" y="467.0" width="150.0" height="189.0" rx="6" fill="#d9ead3" stroke="#6a9a5b" stroke-dasharray="6 4" opacity="0.32"/>
+<line x1="929.0" y1="431.0" x2="149.0" y2="431.0" stroke="#d62728" stroke-width="6" stroke-linecap="round" opacity="0.9"/>
+<text x="133.0" y="435.0" class="rl" text-anchor="end" fill="#d62728" opacity="0.9">5V</text>
+<line x1="929.0" y1="461.0" x2="149.0" y2="461.0" stroke="#1a1a1a" stroke-width="6" stroke-linecap="round" opacity="0.9"/>
+<text x="133.0" y="465.0" class="rl" text-anchor="end" fill="#1a1a1a" opacity="0.9">GND</text>
+<rect x="701.0" y="161.0" width="216.0" height="246.0" rx="6" class="xiao" opacity="0.05"/>
 <rect x="893.0" y="185.0" width="12" height="12" class="pad"/>
-<text x="885.0" y="195.0" class="pl" text-anchor="end">D1</text>
+<text x="885.0" y="195.0" class="pl" text-anchor="end">D0</text>
 <rect x="893.0" y="215.0" width="12" height="12" class="pad"/>
-<text x="885.0" y="225.0" class="pl" text-anchor="end">D2</text>
+<text x="885.0" y="225.0" class="pl" text-anchor="end">D1</text>
 <rect x="893.0" y="245.0" width="12" height="12" class="pad"/>
-<text x="885.0" y="255.0" class="pl" text-anchor="end">D3</text>
+<text x="885.0" y="255.0" class="pl" text-anchor="end">D2</text>
 <rect x="893.0" y="275.0" width="12" height="12" class="pad"/>
-<text x="885.0" y="285.0" class="pl" text-anchor="end">D4</text>
+<text x="885.0" y="285.0" class="pl" text-anchor="end">D3</text>
 <rect x="893.0" y="305.0" width="12" height="12" class="pad"/>
-<text x="885.0" y="315.0" class="pl" text-anchor="end">D5</text>
+<text x="885.0" y="315.0" class="pl" text-anchor="end">D4</text>
 <rect x="893.0" y="335.0" width="12" height="12" class="pad"/>
-<text x="885.0" y="345.0" class="pl" text-anchor="end">D6</text>
-<rect x="713.0" y="155.0" width="12" height="12" class="pad"/>
-<text x="733.0" y="165.0" class="pl" text-anchor="start">5V</text>
+<text x="885.0" y="345.0" class="pl" text-anchor="end">D5</text>
+<rect x="893.0" y="365.0" width="12" height="12" class="pad"/>
+<text x="885.0" y="375.0" class="pl" text-anchor="end">D6</text>
 <rect x="713.0" y="185.0" width="12" height="12" class="pad"/>
-<text x="733.0" y="195.0" class="pl" text-anchor="start">GND</text>
+<text x="733.0" y="195.0" class="pl" text-anchor="start">5V</text>
 <rect x="713.0" y="215.0" width="12" height="12" class="pad"/>
-<text x="733.0" y="225.0" class="pl" text-anchor="start">3V3</text>
+<text x="733.0" y="225.0" class="pl" text-anchor="start">GND</text>
 <rect x="713.0" y="245.0" width="12" height="12" class="pad"/>
-<text x="733.0" y="255.0" class="pl" text-anchor="start">D10</text>
+<text x="733.0" y="255.0" class="pl" text-anchor="start">3V3</text>
 <rect x="713.0" y="275.0" width="12" height="12" class="pad"/>
-<text x="733.0" y="285.0" class="pl" text-anchor="start">D9</text>
+<text x="733.0" y="285.0" class="pl" text-anchor="start">D10</text>
 <rect x="713.0" y="305.0" width="12" height="12" class="pad"/>
-<text x="733.0" y="315.0" class="pl" text-anchor="start">D8</text>
+<text x="733.0" y="315.0" class="pl" text-anchor="start">D9</text>
 <rect x="713.0" y="335.0" width="12" height="12" class="pad"/>
-<text x="733.0" y="345.0" class="pl" text-anchor="start">D7</text>
+<text x="733.0" y="345.0" class="pl" text-anchor="start">D8</text>
+<rect x="713.0" y="365.0" width="12" height="12" class="pad"/>
+<text x="733.0" y="375.0" class="pl" text-anchor="start">D7</text>
 <text x="809.0" y="100" class="bs2">Bluetooth board pins</text>
-<rect x="431.0" y="131.0" width="216.0" height="246.0" rx="6" class="xiao" opacity="0.05"/>
-<rect x="623.0" y="155.0" width="12" height="12" class="pad"/>
-<text x="615.0" y="165.0" class="pl" text-anchor="end">D0</text>
+<rect x="431.0" y="161.0" width="216.0" height="246.0" rx="6" class="xiao" opacity="0.05"/>
 <rect x="623.0" y="185.0" width="12" height="12" class="pad"/>
-<text x="615.0" y="195.0" class="pl" text-anchor="end">D1</text>
+<text x="615.0" y="195.0" class="pl" text-anchor="end">D0</text>
 <rect x="623.0" y="215.0" width="12" height="12" class="pad"/>
-<text x="615.0" y="225.0" class="pl" text-anchor="end">D2</text>
+<text x="615.0" y="225.0" class="pl" text-anchor="end">D1</text>
 <rect x="623.0" y="245.0" width="12" height="12" class="pad"/>
-<text x="615.0" y="255.0" class="pl" text-anchor="end">D3</text>
+<text x="615.0" y="255.0" class="pl" text-anchor="end">D2</text>
 <rect x="623.0" y="275.0" width="12" height="12" class="pad"/>
-<text x="615.0" y="285.0" class="pl" text-anchor="end">D4</text>
+<text x="615.0" y="285.0" class="pl" text-anchor="end">D3</text>
 <rect x="623.0" y="305.0" width="12" height="12" class="pad"/>
-<text x="615.0" y="315.0" class="pl" text-anchor="end">D5</text>
+<text x="615.0" y="315.0" class="pl" text-anchor="end">D4</text>
 <rect x="623.0" y="335.0" width="12" height="12" class="pad"/>
-<text x="615.0" y="345.0" class="pl" text-anchor="end">D6</text>
-<rect x="443.0" y="155.0" width="12" height="12" class="pad"/>
-<text x="463.0" y="165.0" class="pl" text-anchor="start">5V</text>
+<text x="615.0" y="345.0" class="pl" text-anchor="end">D5</text>
+<rect x="623.0" y="365.0" width="12" height="12" class="pad"/>
+<text x="615.0" y="375.0" class="pl" text-anchor="end">D6</text>
 <rect x="443.0" y="185.0" width="12" height="12" class="pad"/>
-<text x="463.0" y="195.0" class="pl" text-anchor="start">GND</text>
+<text x="463.0" y="195.0" class="pl" text-anchor="start">5V</text>
 <rect x="443.0" y="215.0" width="12" height="12" class="pad"/>
-<text x="463.0" y="225.0" class="pl" text-anchor="start">3V3</text>
+<text x="463.0" y="225.0" class="pl" text-anchor="start">GND</text>
 <rect x="443.0" y="245.0" width="12" height="12" class="pad"/>
-<text x="463.0" y="255.0" class="pl" text-anchor="start">D10</text>
+<text x="463.0" y="255.0" class="pl" text-anchor="start">3V3</text>
 <rect x="443.0" y="275.0" width="12" height="12" class="pad"/>
-<text x="463.0" y="285.0" class="pl" text-anchor="start">D9</text>
+<text x="463.0" y="285.0" class="pl" text-anchor="start">D10</text>
 <rect x="443.0" y="305.0" width="12" height="12" class="pad"/>
-<text x="463.0" y="315.0" class="pl" text-anchor="start">D8</text>
+<text x="463.0" y="315.0" class="pl" text-anchor="start">D9</text>
 <rect x="443.0" y="335.0" width="12" height="12" class="pad"/>
-<text x="463.0" y="345.0" class="pl" text-anchor="start">D7</text>
+<text x="463.0" y="345.0" class="pl" text-anchor="start">D8</text>
+<rect x="443.0" y="365.0" width="12" height="12" class="pad"/>
+<text x="463.0" y="375.0" class="pl" text-anchor="start">D7</text>
 <text x="539.0" y="100" class="bs2">Main board pins</text>
-<rect x="161.0" y="131.0" width="216.0" height="246.0" rx="6" class="xiao" opacity="0.05"/>
-<rect x="353.0" y="155.0" width="12" height="12" class="pad"/>
-<text x="345.0" y="165.0" class="pl" text-anchor="end">D0</text>
+<rect x="161.0" y="161.0" width="216.0" height="246.0" rx="6" class="xiao" opacity="0.05"/>
 <rect x="353.0" y="185.0" width="12" height="12" class="pad"/>
-<text x="345.0" y="195.0" class="pl" text-anchor="end">D1</text>
+<text x="345.0" y="195.0" class="pl" text-anchor="end">D0</text>
 <rect x="353.0" y="215.0" width="12" height="12" class="pad"/>
-<text x="345.0" y="225.0" class="pl" text-anchor="end">D2</text>
+<text x="345.0" y="225.0" class="pl" text-anchor="end">D1</text>
 <rect x="353.0" y="245.0" width="12" height="12" class="pad"/>
-<text x="345.0" y="255.0" class="pl" text-anchor="end">D3</text>
+<text x="345.0" y="255.0" class="pl" text-anchor="end">D2</text>
 <rect x="353.0" y="275.0" width="12" height="12" class="pad"/>
-<text x="345.0" y="285.0" class="pl" text-anchor="end">D4</text>
+<text x="345.0" y="285.0" class="pl" text-anchor="end">D3</text>
 <rect x="353.0" y="305.0" width="12" height="12" class="pad"/>
-<text x="345.0" y="315.0" class="pl" text-anchor="end">D5</text>
+<text x="345.0" y="315.0" class="pl" text-anchor="end">D4</text>
 <rect x="353.0" y="335.0" width="12" height="12" class="pad"/>
-<text x="345.0" y="345.0" class="pl" text-anchor="end">D6</text>
-<rect x="173.0" y="155.0" width="12" height="12" class="pad"/>
-<text x="193.0" y="165.0" class="pl" text-anchor="start">5V</text>
+<text x="345.0" y="345.0" class="pl" text-anchor="end">D5</text>
+<rect x="353.0" y="365.0" width="12" height="12" class="pad"/>
+<text x="345.0" y="375.0" class="pl" text-anchor="end">D6</text>
 <rect x="173.0" y="185.0" width="12" height="12" class="pad"/>
-<text x="193.0" y="195.0" class="pl" text-anchor="start">GND</text>
+<text x="193.0" y="195.0" class="pl" text-anchor="start">5V</text>
 <rect x="173.0" y="215.0" width="12" height="12" class="pad"/>
-<text x="193.0" y="225.0" class="pl" text-anchor="start">3V3</text>
+<text x="193.0" y="225.0" class="pl" text-anchor="start">GND</text>
 <rect x="173.0" y="245.0" width="12" height="12" class="pad"/>
-<text x="193.0" y="255.0" class="pl" text-anchor="start">D10</text>
+<text x="193.0" y="255.0" class="pl" text-anchor="start">3V3</text>
 <rect x="173.0" y="275.0" width="12" height="12" class="pad"/>
-<text x="193.0" y="285.0" class="pl" text-anchor="start">D9</text>
+<text x="193.0" y="285.0" class="pl" text-anchor="start">D10</text>
 <rect x="173.0" y="305.0" width="12" height="12" class="pad"/>
-<text x="193.0" y="315.0" class="pl" text-anchor="start">D8</text>
+<text x="193.0" y="315.0" class="pl" text-anchor="start">D9</text>
 <rect x="173.0" y="335.0" width="12" height="12" class="pad"/>
-<text x="193.0" y="345.0" class="pl" text-anchor="start">D7</text>
+<text x="193.0" y="345.0" class="pl" text-anchor="start">D8</text>
+<rect x="173.0" y="365.0" width="12" height="12" class="pad"/>
+<text x="193.0" y="375.0" class="pl" text-anchor="start">D7</text>
 <text x="269.0" y="100" class="bs2">5 GHz board pins</text>
-<rect x="809.0" y="779.7" width="180.0" height="82.7" rx="3" class="term" opacity="0.10"/>
-<rect x="954.0" y="816.0" width="10" height="10" class="pad"/><text x="959.0" y="812.0" class="cl">DIN</text>
-<rect x="894.0" y="816.0" width="10" height="10" class="pad"/><text x="899.0" y="812.0" class="cl">5V</text>
-<rect x="834.0" y="816.0" width="10" height="10" class="pad"/><text x="839.0" y="812.0" class="cl">GND</text>
-<text x="899.0" y="773.7" class="ct">J3 LED</text>
-<rect x="689.0" y="779.7" width="120.0" height="82.7" rx="3" class="term" opacity="0.10"/>
-<rect x="774.0" y="816.0" width="10" height="10" class="pad"/><text x="779.0" y="812.0" class="cl">SW</text>
-<rect x="714.0" y="816.0" width="10" height="10" class="pad"/><text x="719.0" y="812.0" class="cl">GND</text>
-<text x="749.0" y="773.7" class="ct">J5 Button</text>
-<rect x="449.0" y="509.7" width="240.0" height="82.7" rx="3" class="term" opacity="0.10"/>
-<rect x="654.0" y="546.0" width="10" height="10" class="pad"/><text x="659.0" y="542.0" class="cl">GND</text>
-<rect x="594.0" y="546.0" width="10" height="10" class="pad"/><text x="599.0" y="542.0" class="cl">3V3</text>
-<rect x="534.0" y="546.0" width="10" height="10" class="pad"/><text x="539.0" y="542.0" class="cl">SCL</text>
-<rect x="474.0" y="546.0" width="10" height="10" class="pad"/><text x="479.0" y="542.0" class="cl">SDA</text>
-<text x="569.0" y="503.7" class="ct">J2 Screen</text>
-<rect x="239.0" y="779.7" width="120.0" height="82.7" rx="3" class="term" opacity="0.10"/>
-<rect x="324.0" y="816.0" width="10" height="10" class="pad"/><text x="329.0" y="812.0" class="cl">+</text>
-<rect x="264.0" y="816.0" width="10" height="10" class="pad"/><text x="269.0" y="812.0" class="cl">-</text>
-<text x="299.0" y="773.7" class="ct">J4 Buzzer</text>
-<rect x="286.0" y="599.0" width="146.0" height="24.0" rx="3" class="fem" opacity="0.10"/>
-<rect x="414.0" y="606.0" width="10" height="10" class="pad"/><text x="419.0" y="637.0" class="cl">VCC</text>
-<rect x="384.0" y="606.0" width="10" height="10" class="pad"/><text x="389.0" y="637.0" class="cl">GND</text>
-<rect x="354.0" y="606.0" width="10" height="10" class="pad"/><text x="359.0" y="637.0" class="cl">TX</text>
-<rect x="324.0" y="606.0" width="10" height="10" class="pad"/><text x="329.0" y="637.0" class="cl">RX</text>
-<rect x="294.0" y="606.0" width="10" height="10" class="pad"/><text x="299.0" y="637.0" class="cl">PPS</text>
-<text x="359.0" y="653.0" class="ct">G1 GPS</text>
+<rect x="809.0" y="809.7" width="180.0" height="82.7" rx="3" class="term" opacity="0.10"/>
+<rect x="954.0" y="846.0" width="10" height="10" class="pad"/><text x="959.0" y="842.0" class="cl">DIN</text>
+<rect x="894.0" y="846.0" width="10" height="10" class="pad"/><text x="899.0" y="842.0" class="cl">5V</text>
+<rect x="834.0" y="846.0" width="10" height="10" class="pad"/><text x="839.0" y="842.0" class="cl">GND</text>
+<text x="899.0" y="803.7" class="ct">J3 LED</text>
+<rect x="689.0" y="809.7" width="120.0" height="82.7" rx="3" class="term" opacity="0.10"/>
+<rect x="774.0" y="846.0" width="10" height="10" class="pad"/><text x="779.0" y="842.0" class="cl">SW</text>
+<rect x="714.0" y="846.0" width="10" height="10" class="pad"/><text x="719.0" y="842.0" class="cl">GND</text>
+<text x="749.0" y="803.7" class="ct">J5 Button</text>
+<rect x="449.0" y="539.7" width="240.0" height="82.7" rx="3" class="term" opacity="0.10"/>
+<rect x="654.0" y="576.0" width="10" height="10" class="pad"/><text x="659.0" y="572.0" class="cl">GND</text>
+<rect x="594.0" y="576.0" width="10" height="10" class="pad"/><text x="599.0" y="572.0" class="cl">3V3</text>
+<rect x="534.0" y="576.0" width="10" height="10" class="pad"/><text x="539.0" y="572.0" class="cl">SCL</text>
+<rect x="474.0" y="576.0" width="10" height="10" class="pad"/><text x="479.0" y="572.0" class="cl">SDA</text>
+<text x="569.0" y="533.7" class="ct">J2 Screen</text>
+<rect x="239.0" y="809.7" width="120.0" height="82.7" rx="3" class="term" opacity="0.10"/>
+<rect x="324.0" y="846.0" width="10" height="10" class="pad"/><text x="329.0" y="842.0" class="cl">+</text>
+<rect x="264.0" y="846.0" width="10" height="10" class="pad"/><text x="269.0" y="842.0" class="cl">-</text>
+<text x="299.0" y="803.7" class="ct">J4 Buzzer</text>
+<rect x="286.0" y="629.0" width="146.0" height="24.0" rx="3" class="fem" opacity="0.10"/>
+<rect x="414.0" y="636.0" width="10" height="10" class="pad"/><text x="419.0" y="667.0" class="cl">VCC</text>
+<rect x="384.0" y="636.0" width="10" height="10" class="pad"/><text x="389.0" y="667.0" class="cl">GND</text>
+<rect x="354.0" y="636.0" width="10" height="10" class="pad"/><text x="359.0" y="667.0" class="cl">TX</text>
+<rect x="324.0" y="636.0" width="10" height="10" class="pad"/><text x="329.0" y="667.0" class="cl">RX</text>
+<rect x="294.0" y="636.0" width="10" height="10" class="pad"/><text x="299.0" y="667.0" class="cl">PPS</text>
+<text x="359.0" y="683.0" class="ct">G1 GPS</text>
 <rect x="686.0" y="368.0" width="141.0" height="96.0" rx="10" fill="#3b6fb6" stroke="#1d3f73" stroke-width="1.5" opacity="0.10"/><rect x="686.0" y="437.1" width="141.0" height="26.9" fill="#dfe7f3" opacity="0.10"/>
-<text x="851.0" y="395.0" class="cl">C1+</text>
-<text x="851.0" y="425.0" class="cl">C1-</text>
-<polyline points="719.0,161.0 779.0,161.0 779.0,401.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="719.0,161.0 779.0,161.0 779.0,401.0" fill="none" stroke="#d62728" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="719.0,191.0 749.0,191.0 749.0,431.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="719.0,191.0 749.0,191.0 749.0,431.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="449.0,161.0 389.0,161.0 389.0,401.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="449.0,161.0 389.0,161.0 389.0,401.0" fill="none" stroke="#d62728" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="449.0,191.0 329.0,191.0 329.0,431.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="449.0,191.0 329.0,191.0 329.0,431.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="179.0,161.0 149.0,161.0 149.0,401.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="179.0,161.0 149.0,161.0 149.0,401.0" fill="none" stroke="#d62728" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="179.0,191.0 209.0,191.0 209.0,431.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="179.0,191.0 209.0,191.0 209.0,431.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="449.0,311.0 239.0,311.0 239.0,341.0 179.0,341.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="449.0,311.0 239.0,311.0 239.0,341.0 179.0,341.0" fill="none" stroke="#1f77b4" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="359.0,341.0 419.0,341.0 419.0,281.0 449.0,281.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="359.0,341.0 419.0,341.0 419.0,281.0 449.0,281.0" fill="none" stroke="#1f77b4" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="629.0,161.0 659.0,161.0 659.0,341.0 719.0,341.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="629.0,161.0 659.0,161.0 659.0,341.0 719.0,341.0" fill="none" stroke="#9467bd" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="899.0,341.0 899.0,371.0 569.0,371.0 569.0,251.0 449.0,251.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="899.0,341.0 899.0,371.0 569.0,371.0 569.0,251.0 449.0,251.0" fill="none" stroke="#9467bd" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="629.0,191.0 689.0,191.0 689.0,791.0 779.0,791.0 779.0,821.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="629.0,191.0 689.0,191.0 689.0,791.0 779.0,791.0 779.0,821.0" fill="none" stroke="#2ca02c" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="629.0,221.0 509.0,221.0 509.0,821.0 329.0,821.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="629.0,221.0 509.0,221.0 509.0,821.0 329.0,821.0" fill="none" stroke="#2ca02c" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="629.0,251.0 929.0,251.0 929.0,821.0 959.0,821.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="629.0,251.0 929.0,251.0 929.0,821.0 959.0,821.0" fill="none" stroke="#2ca02c" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="629.0,281.0 479.0,281.0 479.0,551.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="629.0,281.0 479.0,281.0 479.0,551.0" fill="none" stroke="#2ca02c" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="629.0,311.0 539.0,311.0 539.0,551.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="629.0,311.0 539.0,311.0 539.0,551.0" fill="none" stroke="#2ca02c" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="449.0,341.0 449.0,581.0 359.0,581.0 359.0,611.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="449.0,341.0 449.0,581.0 359.0,581.0 359.0,611.0" fill="none" stroke="#2ca02c" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="449.0,221.0 479.0,221.0 479.0,191.0 599.0,191.0 599.0,551.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="449.0,221.0 479.0,221.0 479.0,191.0 599.0,191.0 599.0,551.0" fill="none" stroke="#ff7f0e" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="599.0,551.0 599.0,611.0 419.0,611.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="599.0,551.0 599.0,611.0 419.0,611.0" fill="none" stroke="#ff7f0e" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="899.0,821.0 899.0,401.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="899.0,821.0 899.0,401.0" fill="none" stroke="#d62728" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="719.0,821.0 719.0,431.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="719.0,821.0 719.0,431.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="269.0,821.0 269.0,431.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="269.0,821.0 269.0,431.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="839.0,821.0 869.0,821.0 869.0,431.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="839.0,821.0 869.0,821.0 869.0,431.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="659.0,551.0 659.0,431.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="659.0,551.0 659.0,431.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
-<polyline points="389.0,611.0 389.0,431.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="389.0,611.0 389.0,431.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
-<circle cx="719.0" cy="161.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="719.0" y="165.0" class="wn">1</text>
-<circle cx="779.0" cy="401.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="779.0" y="405.0" class="wn">1</text>
-<circle cx="719.0" cy="191.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="719.0" y="195.0" class="wn">2</text>
-<circle cx="749.0" cy="431.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="749.0" y="435.0" class="wn">2</text>
-<circle cx="449.0" cy="161.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="449.0" y="165.0" class="wn">3</text>
-<circle cx="389.0" cy="401.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="389.0" y="405.0" class="wn">3</text>
-<circle cx="449.0" cy="191.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="449.0" y="195.0" class="wn">4</text>
-<circle cx="329.0" cy="431.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="329.0" y="435.0" class="wn">4</text>
-<circle cx="179.0" cy="161.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="179.0" y="165.0" class="wn">5</text>
-<circle cx="149.0" cy="401.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="149.0" y="405.0" class="wn">5</text>
-<circle cx="179.0" cy="191.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="179.0" y="195.0" class="wn">6</text>
-<circle cx="209.0" cy="431.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="209.0" y="435.0" class="wn">6</text>
-<circle cx="449.0" cy="311.0" r="9" fill="#fff" stroke="#1f77b4" stroke-width="3"/><text x="449.0" y="315.0" class="wn">7</text>
-<circle cx="179.0" cy="341.0" r="9" fill="#fff" stroke="#1f77b4" stroke-width="3"/><text x="179.0" y="345.0" class="wn">7</text>
-<circle cx="359.0" cy="341.0" r="9" fill="#fff" stroke="#1f77b4" stroke-width="3"/><text x="359.0" y="345.0" class="wn">8</text>
-<circle cx="449.0" cy="281.0" r="9" fill="#fff" stroke="#1f77b4" stroke-width="3"/><text x="449.0" y="285.0" class="wn">8</text>
-<circle cx="629.0" cy="161.0" r="9" fill="#fff" stroke="#9467bd" stroke-width="3"/><text x="629.0" y="165.0" class="wn">9</text>
-<circle cx="719.0" cy="341.0" r="9" fill="#fff" stroke="#9467bd" stroke-width="3"/><text x="719.0" y="345.0" class="wn">9</text>
-<circle cx="899.0" cy="341.0" r="9" fill="#fff" stroke="#9467bd" stroke-width="3"/><text x="899.0" y="345.0" class="wn">10</text>
-<circle cx="449.0" cy="251.0" r="9" fill="#fff" stroke="#9467bd" stroke-width="3"/><text x="449.0" y="255.0" class="wn">10</text>
-<circle cx="629.0" cy="191.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="629.0" y="195.0" class="wn">11</text>
-<circle cx="779.0" cy="821.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="779.0" y="825.0" class="wn">11</text>
-<circle cx="629.0" cy="221.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="629.0" y="225.0" class="wn">12</text>
-<circle cx="329.0" cy="821.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="329.0" y="825.0" class="wn">12</text>
-<circle cx="629.0" cy="251.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="629.0" y="255.0" class="wn">13</text>
-<circle cx="959.0" cy="821.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="959.0" y="825.0" class="wn">13</text>
-<circle cx="629.0" cy="281.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="629.0" y="285.0" class="wn">14</text>
-<circle cx="479.0" cy="551.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="479.0" y="555.0" class="wn">14</text>
-<circle cx="629.0" cy="311.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="629.0" y="315.0" class="wn">15</text>
-<circle cx="539.0" cy="551.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="539.0" y="555.0" class="wn">15</text>
-<circle cx="449.0" cy="341.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="449.0" y="345.0" class="wn">16</text>
-<circle cx="359.0" cy="611.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="359.0" y="615.0" class="wn">16</text>
-<circle cx="449.0" cy="221.0" r="9" fill="#fff" stroke="#ff7f0e" stroke-width="3"/><text x="449.0" y="225.0" class="wn">17</text>
-<circle cx="599.0" cy="551.0" r="9" fill="#fff" stroke="#ff7f0e" stroke-width="3"/><text x="599.0" y="555.0" class="wn">17</text>
-<circle cx="599.0" cy="551.0" r="9" fill="#fff" stroke="#ff7f0e" stroke-width="3"/><text x="599.0" y="555.0" class="wn">18</text>
-<circle cx="419.0" cy="611.0" r="9" fill="#fff" stroke="#ff7f0e" stroke-width="3"/><text x="419.0" y="615.0" class="wn">18</text>
-<circle cx="899.0" cy="821.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="899.0" y="825.0" class="wn">19</text>
-<circle cx="899.0" cy="401.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="899.0" y="405.0" class="wn">19</text>
-<circle cx="719.0" cy="821.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="719.0" y="825.0" class="wn">20</text>
-<circle cx="719.0" cy="431.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="719.0" y="435.0" class="wn">20</text>
-<circle cx="269.0" cy="821.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="269.0" y="825.0" class="wn">21</text>
-<circle cx="269.0" cy="431.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="269.0" y="435.0" class="wn">21</text>
-<circle cx="839.0" cy="821.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="839.0" y="825.0" class="wn">22</text>
-<circle cx="869.0" cy="431.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="869.0" y="435.0" class="wn">22</text>
-<circle cx="659.0" cy="551.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="659.0" y="555.0" class="wn">23</text>
-<circle cx="659.0" cy="431.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="659.0" y="435.0" class="wn">23</text>
-<circle cx="389.0" cy="611.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="389.0" y="615.0" class="wn">24</text>
-<circle cx="389.0" cy="431.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="389.0" y="435.0" class="wn">24</text>
+<text x="851.0" y="425.0" class="cl">C1+</text>
+<text x="851.0" y="455.0" class="cl">C1-</text>
+<polyline points="719.0,191.0 779.0,191.0 779.0,431.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="719.0,191.0 779.0,191.0 779.0,431.0" fill="none" stroke="#d62728" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="719.0,221.0 749.0,221.0 749.0,461.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="719.0,221.0 749.0,221.0 749.0,461.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="449.0,191.0 389.0,191.0 389.0,431.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="449.0,191.0 389.0,191.0 389.0,431.0" fill="none" stroke="#d62728" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="449.0,221.0 329.0,221.0 329.0,461.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="449.0,221.0 329.0,221.0 329.0,461.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="179.0,191.0 149.0,191.0 149.0,431.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="179.0,191.0 149.0,191.0 149.0,431.0" fill="none" stroke="#d62728" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="179.0,221.0 209.0,221.0 209.0,461.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="179.0,221.0 209.0,221.0 209.0,461.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="449.0,341.0 239.0,341.0 239.0,371.0 179.0,371.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="449.0,341.0 239.0,341.0 239.0,371.0 179.0,371.0" fill="none" stroke="#1f77b4" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="359.0,371.0 419.0,371.0 419.0,311.0 449.0,311.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="359.0,371.0 419.0,371.0 419.0,311.0 449.0,311.0" fill="none" stroke="#1f77b4" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="629.0,191.0 659.0,191.0 659.0,371.0 719.0,371.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="629.0,191.0 659.0,191.0 659.0,371.0 719.0,371.0" fill="none" stroke="#9467bd" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="899.0,371.0 899.0,401.0 569.0,401.0 569.0,281.0 449.0,281.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="899.0,371.0 899.0,401.0 569.0,401.0 569.0,281.0 449.0,281.0" fill="none" stroke="#9467bd" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="629.0,221.0 689.0,221.0 689.0,821.0 779.0,821.0 779.0,851.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="629.0,221.0 689.0,221.0 689.0,821.0 779.0,821.0 779.0,851.0" fill="none" stroke="#2ca02c" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="629.0,251.0 509.0,251.0 509.0,851.0 329.0,851.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="629.0,251.0 509.0,251.0 509.0,851.0 329.0,851.0" fill="none" stroke="#2ca02c" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="629.0,281.0 929.0,281.0 929.0,851.0 959.0,851.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="629.0,281.0 929.0,281.0 929.0,851.0 959.0,851.0" fill="none" stroke="#2ca02c" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="629.0,311.0 479.0,311.0 479.0,581.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="629.0,311.0 479.0,311.0 479.0,581.0" fill="none" stroke="#2ca02c" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="629.0,341.0 539.0,341.0 539.0,581.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="629.0,341.0 539.0,341.0 539.0,581.0" fill="none" stroke="#2ca02c" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="449.0,371.0 449.0,611.0 359.0,611.0 359.0,641.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="449.0,371.0 449.0,611.0 359.0,611.0 359.0,641.0" fill="none" stroke="#2ca02c" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="449.0,251.0 479.0,251.0 479.0,221.0 599.0,221.0 599.0,581.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="449.0,251.0 479.0,251.0 479.0,221.0 599.0,221.0 599.0,581.0" fill="none" stroke="#ff7f0e" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="599.0,581.0 599.0,641.0 419.0,641.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="599.0,581.0 599.0,641.0 419.0,641.0" fill="none" stroke="#ff7f0e" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="899.0,851.0 899.0,431.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="899.0,851.0 899.0,431.0" fill="none" stroke="#d62728" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="719.0,851.0 719.0,461.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="719.0,851.0 719.0,461.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="269.0,851.0 269.0,461.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="269.0,851.0 269.0,461.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="839.0,851.0 869.0,851.0 869.0,461.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="839.0,851.0 869.0,851.0 869.0,461.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="659.0,581.0 659.0,461.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="659.0,581.0 659.0,461.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="389.0,641.0 389.0,461.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><polyline points="389.0,641.0 389.0,461.0" fill="none" stroke="#1a1a1a" stroke-width="4" stroke-linejoin="round"/>
+<circle cx="719.0" cy="191.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="719.0" y="195.0" class="wn">1</text>
+<circle cx="779.0" cy="431.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="779.0" y="435.0" class="wn">1</text>
+<circle cx="719.0" cy="221.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="719.0" y="225.0" class="wn">2</text>
+<circle cx="749.0" cy="461.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="749.0" y="465.0" class="wn">2</text>
+<circle cx="449.0" cy="191.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="449.0" y="195.0" class="wn">3</text>
+<circle cx="389.0" cy="431.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="389.0" y="435.0" class="wn">3</text>
+<circle cx="449.0" cy="221.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="449.0" y="225.0" class="wn">4</text>
+<circle cx="329.0" cy="461.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="329.0" y="465.0" class="wn">4</text>
+<circle cx="179.0" cy="191.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="179.0" y="195.0" class="wn">5</text>
+<circle cx="149.0" cy="431.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="149.0" y="435.0" class="wn">5</text>
+<circle cx="179.0" cy="221.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="179.0" y="225.0" class="wn">6</text>
+<circle cx="209.0" cy="461.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="209.0" y="465.0" class="wn">6</text>
+<circle cx="449.0" cy="341.0" r="9" fill="#fff" stroke="#1f77b4" stroke-width="3"/><text x="449.0" y="345.0" class="wn">7</text>
+<circle cx="179.0" cy="371.0" r="9" fill="#fff" stroke="#1f77b4" stroke-width="3"/><text x="179.0" y="375.0" class="wn">7</text>
+<circle cx="359.0" cy="371.0" r="9" fill="#fff" stroke="#1f77b4" stroke-width="3"/><text x="359.0" y="375.0" class="wn">8</text>
+<circle cx="449.0" cy="311.0" r="9" fill="#fff" stroke="#1f77b4" stroke-width="3"/><text x="449.0" y="315.0" class="wn">8</text>
+<circle cx="629.0" cy="191.0" r="9" fill="#fff" stroke="#9467bd" stroke-width="3"/><text x="629.0" y="195.0" class="wn">9</text>
+<circle cx="719.0" cy="371.0" r="9" fill="#fff" stroke="#9467bd" stroke-width="3"/><text x="719.0" y="375.0" class="wn">9</text>
+<circle cx="899.0" cy="371.0" r="9" fill="#fff" stroke="#9467bd" stroke-width="3"/><text x="899.0" y="375.0" class="wn">10</text>
+<circle cx="449.0" cy="281.0" r="9" fill="#fff" stroke="#9467bd" stroke-width="3"/><text x="449.0" y="285.0" class="wn">10</text>
+<circle cx="629.0" cy="221.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="629.0" y="225.0" class="wn">11</text>
+<circle cx="779.0" cy="851.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="779.0" y="855.0" class="wn">11</text>
+<circle cx="629.0" cy="251.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="629.0" y="255.0" class="wn">12</text>
+<circle cx="329.0" cy="851.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="329.0" y="855.0" class="wn">12</text>
+<circle cx="629.0" cy="281.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="629.0" y="285.0" class="wn">13</text>
+<circle cx="959.0" cy="851.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="959.0" y="855.0" class="wn">13</text>
+<circle cx="629.0" cy="311.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="629.0" y="315.0" class="wn">14</text>
+<circle cx="479.0" cy="581.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="479.0" y="585.0" class="wn">14</text>
+<circle cx="629.0" cy="341.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="629.0" y="345.0" class="wn">15</text>
+<circle cx="539.0" cy="581.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="539.0" y="585.0" class="wn">15</text>
+<circle cx="449.0" cy="371.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="449.0" y="375.0" class="wn">16</text>
+<circle cx="359.0" cy="641.0" r="9" fill="#fff" stroke="#2ca02c" stroke-width="3"/><text x="359.0" y="645.0" class="wn">16</text>
+<circle cx="449.0" cy="251.0" r="9" fill="#fff" stroke="#ff7f0e" stroke-width="3"/><text x="449.0" y="255.0" class="wn">17</text>
+<circle cx="599.0" cy="581.0" r="9" fill="#fff" stroke="#ff7f0e" stroke-width="3"/><text x="599.0" y="585.0" class="wn">17</text>
+<circle cx="599.0" cy="581.0" r="9" fill="#fff" stroke="#ff7f0e" stroke-width="3"/><text x="599.0" y="585.0" class="wn">18</text>
+<circle cx="419.0" cy="641.0" r="9" fill="#fff" stroke="#ff7f0e" stroke-width="3"/><text x="419.0" y="645.0" class="wn">18</text>
+<circle cx="899.0" cy="851.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="899.0" y="855.0" class="wn">19</text>
+<circle cx="899.0" cy="431.0" r="9" fill="#fff" stroke="#d62728" stroke-width="3"/><text x="899.0" y="435.0" class="wn">19</text>
+<circle cx="719.0" cy="851.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="719.0" y="855.0" class="wn">20</text>
+<circle cx="719.0" cy="461.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="719.0" y="465.0" class="wn">20</text>
+<circle cx="269.0" cy="851.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="269.0" y="855.0" class="wn">21</text>
+<circle cx="269.0" cy="461.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="269.0" y="465.0" class="wn">21</text>
+<circle cx="839.0" cy="851.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="839.0" y="855.0" class="wn">22</text>
+<circle cx="869.0" cy="461.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="869.0" y="465.0" class="wn">22</text>
+<circle cx="659.0" cy="581.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="659.0" y="585.0" class="wn">23</text>
+<circle cx="659.0" cy="461.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="659.0" y="465.0" class="wn">23</text>
+<circle cx="389.0" cy="641.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="389.0" y="645.0" class="wn">24</text>
+<circle cx="389.0" cy="461.0" r="9" fill="#fff" stroke="#1a1a1a" stroke-width="3"/><text x="389.0" y="465.0" class="wn">24</text>
 </g>
-<line x1="34" y1="1892" x2="64" y2="1892" stroke="#d62728" stroke-width="5"/><text x="72" y="1897" class="lg">5 V</text>
-<line x1="364" y1="1892" x2="394" y2="1892" stroke="#1a1a1a" stroke-width="5"/><text x="402" y="1897" class="lg">ground</text>
-<line x1="694" y1="1892" x2="724" y2="1892" stroke="#ff7f0e" stroke-width="5"/><text x="732" y="1897" class="lg">3.3 V (screen, GPS)</text>
-<line x1="34" y1="1918" x2="64" y2="1918" stroke="#1f77b4" stroke-width="5"/><text x="72" y="1923" class="lg">link: main and 5 GHz board</text>
-<line x1="364" y1="1918" x2="394" y2="1918" stroke="#9467bd" stroke-width="5"/><text x="402" y="1923" class="lg">link: main and Bluetooth board</text>
-<line x1="694" y1="1918" x2="724" y2="1918" stroke="#2ca02c" stroke-width="5"/><text x="732" y="1923" class="lg">button / buzzer / LED / screen / GPS</text></svg>
+<line x1="34" y1="2012" x2="64" y2="2012" stroke="#d62728" stroke-width="5"/><text x="72" y="2017" class="lg">5 V</text>
+<line x1="364" y1="2012" x2="394" y2="2012" stroke="#1a1a1a" stroke-width="5"/><text x="402" y="2017" class="lg">ground</text>
+<line x1="694" y1="2012" x2="724" y2="2012" stroke="#ff7f0e" stroke-width="5"/><text x="732" y="2017" class="lg">3.3 V (screen, GPS)</text>
+<line x1="34" y1="2038" x2="64" y2="2038" stroke="#1f77b4" stroke-width="5"/><text x="72" y="2043" class="lg">link: main and 5 GHz board</text>
+<line x1="364" y1="2038" x2="394" y2="2038" stroke="#9467bd" stroke-width="5"/><text x="402" y="2043" class="lg">link: main and Bluetooth board</text>
+<line x1="694" y1="2038" x2="724" y2="2038" stroke="#2ca02c" stroke-width="5"/><text x="732" y="2043" class="lg">button / buzzer / LED / screen / GPS</text></svg>

@@ -18,8 +18,10 @@
 // - Lid: 4x M3 into heat-set inserts, one in each back corner (the bottom two sit under
 //   the perfboard, which slides in over them)
 //
-// Measure your board before printing: pcb_margin_x / pcb_margin_y below assume the holes
-// are centred on the board; most 7 x 9 cm boards are close.
+// The perfboard below is the kit's 7 x 9 cm board as measured: 90.1 x 70.1 x 1.35 mm,
+// 31 x 26 holes at 2.54 mm, centred. Hole numbers are as counted on the board (column 1 at
+// the left, row 1 at the back), the same as docs/perfboard.md: columns 1 and 31 and rows 1
+// and 26 stay empty.
 //
 // Print orientations (pre-rotated):
 //   part = "shell" -> front face down, zero supports (PA6-CF)
@@ -37,16 +39,16 @@ fit       = 0.25;   // lid lip & buzzer clearance
 corner_r  = 3.0;    // outer edge rounding
 layer_h   = 0.16;   // slicer layer height (clean counterbore bridges)
 
-// ---------------- perfboard (7 x 9 cm, 30 x 24 holes, long side left-right) ----------------
-pcb_w        = 90.0;  // left-right
-pcb_l        = 70.0;  // front-back
-pcb_t        = 1.6;
+// ---------------- perfboard (7 x 9 cm, 31 x 26 holes, long side left-right) ----------------
+pcb_w        = 90.1;  // left-right (measured)
+pcb_l        = 70.1;  // front-back (measured)
+pcb_t        = 1.35;  // measured (the listing says 1.6)
 pcb_clr      = 0.3;   // gap to the walls on each side
-pcb_cols     = 30;
-pcb_rows     = 24;
+pcb_cols     = 31;
+pcb_rows     = 26;
 pitch        = 2.54;
-pcb_margin_x = (pcb_w - (pcb_cols - 1) * pitch) / 2;  // board edge to first hole centre (8.17)
-pcb_margin_y = (pcb_l - (pcb_rows - 1) * pitch) / 2;  // (5.79)
+pcb_margin_x = (pcb_w - (pcb_cols - 1) * pitch) / 2;  // board edge to column 1's centre (6.95)
+pcb_margin_y = (pcb_l - (pcb_rows - 1) * pitch) / 2;  // board edge to row 1's centre (3.30)
 // screw terminal block size (per way: 5 mm wide), from the kit's spec
 term_w       = 5.08;         // the blocks' pitch: side by side they touch (slide them together)
 term_d       = 7.0;
@@ -57,13 +59,14 @@ ledge_w      = 2.5;   // side ledges the board slides on (under its hole-free ma
 lip_over     = 1.4;   // side lips over the board's edge (keep it from lifting)
 lip_gap      = 0.3;   // above the board's top surface
 
-// XIAO on 2.54 mm female headers (8.5 mm), first pins on row 1 (the back row). The black
+// XIAO on 2.54 mm female headers (8.5 mm), first pins on row 2 (row 1 stays empty). The black
 // plastic strip on the XIAO's own pins rests on top of the female header, so the XIAO's
 // board sits hdr_h + pin_spacer above the perfboard.
 hdr_h      = 8.5;
 pin_spacer = 2.5;
 xiao_pcb_t = 1.0;
-xiao_cols  = [6, 15, 24];   // centre columns: Bluetooth S3, main S3, 5 GHz C5 (perfboard layout)
+xiao_cols  = [7, 16, 25];   // centre columns: Bluetooth, main S3, 5 GHz C5 (docs/perfboard.md)
+xiao_row0  = 2;             // their first pins (row 1 stays empty)
 usb_open_w = 15.0;          // the ports sit 6.7 mm in from the lid's face (4 mm lid), so a plug's
 usb_open_h = 10.0;          // moulding has to go in: room for most straight cables (test-fit yours)
 usb_chamfer = 2.5;          // 45-degree lead-in on the outside; straight after it: 1.5 mm (the rest
@@ -75,8 +78,8 @@ label_deep = 0.6;
 // GPS module (ATGM336H, 13 x 16 mm board, 5 pins along one 13 mm edge) on G1: a 5-pin
 // female header at row 16, columns 19-23; the module goes in upside down, its board
 // reaching back over rows 10-15 (docs/perfboard.md)
-gps_row      = 16;
-gps_col_mid  = 21;
+gps_row      = 17;
+gps_col_mid  = 22;
 gps_brd_w    = 13.0;
 gps_brd_l    = 16.0;
 gps_pin_edge = 1.33;        // pin centre line to the module's near edge
@@ -169,7 +172,7 @@ o96_relief  = 0.8;               // front-wall relief behind the screen's pins (
 // Lid: 4x M3 screws into heat-set inserts (Ruthex RX-M3x5.7)
 insert_d     = 4.0;
 insert_hole  = 7.5;
-boss         = 7.5;          // all four the same; the bottom two clear the board's column-1 pins
+boss         = 7.5;          // all four the same; the bottom two clear the board's column-2 pins (1 stays empty)
 boss_len     = 9.0;
 screw_clear  = 3.4;
 screw_head   = 6.0;
@@ -197,7 +200,7 @@ o96_holes = [for (sx = [-1, 1], sz = [-1, 1]) [o96_cx + sx * o96_hole / 2, o96_z
 front_z = oled_096 ? o96_wz : oled_cz;                            // buzzer and LED in line with the window
 // LED front left, buzzer front right (next to their connectors on the perfboard)
 led_c   = [13.0, front_z];
-buz_c   = [W - 13.0, front_z];
+buz_c   = [W - 12.0, front_z];   // 12 from the right: its ring clears the buzzer terminal J4 (cols 23 / 25)
 gant_x0 = (W - gant_in_w) / 2;
 // GPS antenna pocket at the back of the roof: its sloped front starts just behind the middle
 // antenna's bulkhead nut (y 42.6) and its back wall ends just short of the lid's lip (y 70.6)
@@ -217,12 +220,14 @@ smas    = [[12.0, sma_y], [W / 2, sma_y], [W - 12.0, sma_y]];
 screws  = [[boss / 2, H - boss / 2], [W - boss / 2, H - boss / 2],
            [boss / 2, boss / 2],     [W - boss / 2, boss / 2]];
 assert(boss + 0.5 <= under_clr, "bottom screw bosses must fit under the board");
-assert(boss <= pcb_clr + pcb_margin_x - 0.5 - 0.4, "bottom bosses must clear the board's column-1 pins (pin half-width 0.5 + 0.4 gap)");
+// columns 1 and 31 stay empty: the bottom bosses must clear column 2 / column 30 (the first used)
+assert(boss <= pcb_clr + pcb_margin_x + pitch - 0.5 - 0.4, "bottom bosses must clear the board's column-2 pins (pin half-width 0.5 + 0.4 gap)");
 
 // Screw terminals (5.08 mm "301" blocks, 5 mm wide per way, 7 deep, 10 tall):
 // [first column, row, ways]. Pins every second hole; the 4-way is two 2-ways side by side.
-terms   = [[1, 23, 3], [7, 23, 2], [11, 14, 4], [22, 23, 2]];
-cap_col = 5;
+terms   = [[2, 24, 3], [8, 24, 2], [12, 15, 4], [23, 24, 2]];
+cap_col = 6;
+cap_rows = [10, 11];        // the 5V and GND rails
 module term_box(t) {
   cx = (col_x(t[0]) + col_x(t[0] + 2 * (t[2] - 1))) / 2;
   translate([cx - t[2] * term_w / 2, row_y(t[1]) - term_d / 2, board_top])
@@ -487,9 +492,9 @@ module preview_parts() {
   // three XIAOs on female headers (USB-C toward the back edge)
   for (c = xiao_cols) {
     x = col_x(c);
-    y_back = row_y(1) + 2.88;     // board end, 2.88 mm past the first pin
+    y_back = row_y(xiao_row0) + 2.88;     // board end, 2.88 mm past the first pin
     for (dx = [-3, 3])
-      color("Black") translate([x + dx * pitch - 1.27, row_y(7) - 1.27, board_top]) cube([2.54, 7 * pitch, hdr_h + pin_spacer]);
+      color("Black") translate([x + dx * pitch - 1.27, row_y(xiao_row0 + 6) - 1.27, board_top]) cube([2.54, 7 * pitch, hdr_h + pin_spacer]);
     color("SteelBlue") translate([x - 8.9, y_back - 21, xiao_z]) cube([17.8, 21, xiao_pcb_t]);
     color("Silver")    translate([x - 4.5, y_back - 7.4 + 2.0, xiao_z + xiao_pcb_t]) cube([9, 7.4, 3.2]);
     color("Gold")      translate([x - 6, y_back - 18, xiao_z + xiao_pcb_t]) cube([12, 11, 2.6]);
@@ -502,7 +507,7 @@ module preview_parts() {
   color("Silver")      translate([gps_x0 + 6.5, gps_y0 + 9.5, gps_z - 2.4]) cylinder(d = 5.5, h = 2.4);
   color("Goldenrod")   translate([gps_x0 + 2.5, gps_y0 + 13.2, gps_z - 2.3]) cylinder(d = 2.6, h = 2.3);
   // 470 uF capacitor C1: legs in column 5 (rows 9 and 10), body lying flat along the rails to the right
-  color("SteelBlue") translate([col_x(cap_col) + 1.0, (row_y(9) + row_y(10)) / 2, board_top + 4.0]) rotate([0, 90, 0]) cylinder(d = 8.0, h = 12.0);
+  color("SteelBlue") translate([col_x(cap_col) + 1.0, (row_y(cap_rows[0]) + row_y(cap_rows[1])) / 2, board_top + 4.0]) rotate([0, 90, 0]) cylinder(d = 8.0, h = 12.0);
   // 5.08 mm screw terminals: J3 LED, J5 button, J2 screen (2 x 2-way), J4 buzzer
   for (t = terms) color("Green") term_box(t);
   // RP-SMA bulkheads (below the roof) and antennas

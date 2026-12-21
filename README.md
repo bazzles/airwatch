@@ -635,9 +635,11 @@ way up). Idle: the Wi-Fi / Bluetooth counts and the status line as before, plus 
 large letters, the signal strength, the label, and Wi-Fi channel or Bluetooth with the
 count. Without it, the 0.91" screen shows exactly what it does now.
 
-It's a first draft from published sizes. Before printing, measure your perfboard (hole
-margins: `pcb_margin_x`, `pcb_margin_y`), the female header height (`hdr_h`), the plastic strip on the XIAO's pins (`pin_spacer`) and how far your
-RP-SMA bulkheads hang below a 2 mm wall (`sma_below`), and adjust them at the top of the file.
+The perfboard is modelled as measured: 90.1 x 70.1 x 1.35 mm with 31 x 26 holes, used as
+`docs/perfboard.md` shows (columns 1 and 31 and rows 1 and 26 empty). The rest is from
+published sizes: before printing, measure the female header height (`hdr_h`), the plastic
+strip on the XIAO's pins (`pin_spacer`) and how far your RP-SMA bulkheads hang below a 2 mm
+wall (`sma_below`), and adjust them at the top of the file.
 
 ### Three-board firmware
 
