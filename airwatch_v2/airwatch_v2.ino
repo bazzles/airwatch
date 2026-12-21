@@ -2850,27 +2850,6 @@ static void alertTick(uint32_t now) {
     }
   }
 
-  // Tracking (see TRACK_DWELL_MS): a target waiting for its name first, else
-  // the alert lead; each device for at most TRACK_MAX_MS. 2.4 GHz targets are
-  // revisited by this board, 5 GHz ones by the 5 GHz board (LINK_CONFIG focus5g).
-  // The budget is per device and encounter (trackStart), so two devices taking
-  // turns as the lead cannot keep tracking on for ever.
-  {
-    auto trackOf = [&](const TrackedDevice* t, bool fiveG) -> uint8_t {
-      if (!t && displayLead && displayLead->src == SRC_WIFI && !displayLead->echoOnly &&
-          (fiveG ? displayLead->channel > 14 : (displayLead->channel >= 1 && displayLead->channel <= 11)))
-        t = displayLead;
-      if (!t) return 0;
-      TrackedDevice& td = deviceCache[t - deviceCache];
-      if (td.trackStart == 0) td.trackStart = now ? now : 1;
-      const uint8_t ch = td.bestChannel ? td.bestChannel : td.channel;
-      if (fiveG ? ch <= 14 : (ch < 1 || ch > 11)) return 0;
-      return ((now - td.trackStart) < TRACK_MAX_MS) ? ch : 0;
-    };
-    trackChannel   = trackOf(graceTrack, false);
-    focus5gChannel = trackOf(graceTrack5, true);
-  }
-
   // Cruiser cluster: two or more roles at once bring the MAYBE heartbeat back.
   if (__builtin_popcount(clusterRoles) >= 2) {
     for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
@@ -2890,6 +2869,27 @@ static void alertTick(uint32_t now) {
         audioLeadLingering = (LINGER_MS != 0) && ((now - d.firstSeen) >= LINGER_MS);
       }
     }
+  }
+
+  // Tracking (see TRACK_DWELL_MS): a target waiting for its name first, else
+  // the alert lead; each device for at most TRACK_MAX_MS. 2.4 GHz targets are
+  // revisited by this board, 5 GHz ones by the 5 GHz board (LINK_CONFIG focus5g).
+  // The budget is per device and encounter (trackStart), so two devices taking
+  // turns as the lead cannot keep tracking on for ever.
+  {
+    auto trackOf = [&](const TrackedDevice* t, bool fiveG) -> uint8_t {
+      if (!t && displayLead && displayLead->src == SRC_WIFI && !displayLead->echoOnly &&
+          (fiveG ? displayLead->channel > 14 : (displayLead->channel >= 1 && displayLead->channel <= 11)))
+        t = displayLead;
+      if (!t) return 0;
+      TrackedDevice& td = deviceCache[t - deviceCache];
+      if (td.trackStart == 0) td.trackStart = now ? now : 1;
+      const uint8_t ch = td.bestChannel ? td.bestChannel : td.channel;
+      if (fiveG ? ch <= 14 : (ch < 1 || ch > 11)) return 0;
+      return ((now - td.trackStart) < TRACK_MAX_MS) ? ch : 0;
+    };
+    trackChannel   = trackOf(graceTrack, false);
+    focus5gChannel = trackOf(graceTrack5, true);
   }
 
   if (!displayLead) {
