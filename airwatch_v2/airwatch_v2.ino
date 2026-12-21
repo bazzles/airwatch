@@ -421,6 +421,9 @@ constexpr uint32_t LINGER_REMINDER_MS         = 10000;
 // has a chance to reveal a Fire/EMS/transit network name first. Beacons,
 // BLE and every HIGH signature alert immediately.
 constexpr uint32_t FLEET_CHECK_GRACE_MS       = 1000;
+// The same for a target heard by the 5 GHz board: it comes back to a channel
+// only about every 1.1-1.5 s, so 1 s would almost never see the beacon.
+constexpr uint32_t FLEET_CHECK_GRACE_5G_MS    = 1600;
 // Re-print a serial detection line for the same device at most this often.
 constexpr uint32_t DETECTION_RELOG_MS         = 30000;
 
@@ -430,6 +433,14 @@ constexpr uint32_t OLED_I2C_HZ                = 400000;
 constexpr uint32_t STATS_INTERVAL_MS          = 2000;
 constexpr uint32_t CHANNEL_HOP_RETRY_MS       = 50;
 constexpr uint32_t DWELL_EXTEND_MS            = 150;   // once per channel stop, for a new target's name
+// Tracking: while a 2.4 GHz target leads an alert, or waits in its fleet-check
+// grace for a beacon name, every other stop is a TRACK_DWELL_MS visit to its
+// channel (more sightings: the heartbeat, the name, presence), so the sweep
+// keeps about five eighths of the time. At most TRACK_MAX_MS per device: a
+// parked unit must not slow the sweep for long.
+constexpr uint32_t TRACK_DWELL_MS             = 150;   // > one beacon interval (102.4 ms), with this board's own
+                                                       // Bluetooth scan taking 30-45 ms of every 120
+constexpr uint32_t TRACK_MAX_MS               = 10000;
 
 // Callback-side early RSSI filter (-100 = effectively off)
 constexpr bool    ENABLE_CAPTURE_RSSI_FLOOR   = true;
@@ -1129,6 +1140,9 @@ struct TrackedDevice {
   uint32_t    movedM;          // how far WE drove while hearing it (stationary router: short)
   bool        cluster;         // was part of a cruiser cluster this encounter (journal)
   uint8_t     role;            // GEAR_* of its label (cruiser cluster)
+  uint32_t    trackStart;      // when channel tracking for it began this encounter (0 = not yet)
+  uint8_t     bestChannel;     // channel of its strongest direct signal (its own channel, not a
+                               // neighbour it leaked onto): what tracking revisits
 };
 
 // Signal timeline: for each tracked device, its strongest signal in each
@@ -1483,6 +1497,9 @@ bool     announcedOnce[4]          = {false};
 volatile uint8_t currentChannel    = 0;
 bool     dwellExtendWanted         = false; // stay longer on this channel once (see noteSighting)
 size_t   channelIndex              = 0;
+uint8_t  trackChannel              = 0;     // loop() only: channel to revisit between sweep stops (0 = none)
+uint32_t trackStops                = 0;     // tracking visits made (telemetry)
+uint8_t  focus5gChannel            = 0;     // the same for the 5 GHz board (sent in LINK_CONFIG; 0 = none)
 
 // ============================================================
 // CONSOLE: everything printed goes to USB serial AND a ring buffer the web
@@ -2706,7 +2723,7 @@ static void noteSighting(const Sighting& s, uint32_t now) {
   if (s.tier >= TIER_HIGH || s.ssidSeen || s.src == SRC_BLE) {
     d->holdUntil = now;
   } else if (newEncounter) {
-    d->holdUntil = now + FLEET_CHECK_GRACE_MS;
+    d->holdUntil = now + (s.channel > 14 ? FLEET_CHECK_GRACE_5G_MS : FLEET_CHECK_GRACE_MS);
   }
 
   if (!s.viaEcho) d->echoOnly = false;
@@ -2728,6 +2745,7 @@ static void noteSighting(const Sighting& s, uint32_t now) {
     // Remember where its signal was strongest (closest to it).
     if (s.rssi > d->bestRssi) {
       d->bestRssi = s.rssi;
+      d->bestChannel = s.channel;
       if (gpsFixFresh(now)) setDevicePos(*d);
     } else if (!d->hasPos && gpsFixFresh(now)) {
       setDevicePos(*d);
@@ -2790,6 +2808,8 @@ static void alertTick(uint32_t now) {
   const TrackedDevice* displayLead = nullptr;
   const TrackedDevice* audioLead   = nullptr;
   bool    audioLeadLingering = false;
+  const TrackedDevice* graceTrack  = nullptr;  // a 2.4 GHz target in its fleet-check grace
+  const TrackedDevice* graceTrack5 = nullptr;  // ... a 5 GHz one (the 5 GHz board is asked to focus)
   uint8_t freshCount = 0;
   uint8_t clusterRoles = 0;     // GEAR_* roles of MAYBE devices in range right now
 
@@ -2805,7 +2825,14 @@ static void alertTick(uint32_t now) {
 #endif
     if (!d.valid || d.suppressed || d.tier == TIER_NONE) continue;
     if ((now - d.lastSeen) >= PRESENCE_TIMEOUT_MS) continue;
-    if (!timeReached(now, d.holdUntil)) continue;      // still in fleet-check grace
+    if (!timeReached(now, d.holdUntil)) {              // still in fleet-check grace
+      // waiting for its beacon name: the most recently heard one gets tracked
+      if (!d.quietCap && !d.echoOnly && d.src == SRC_WIFI) {
+        const TrackedDevice*& g = (d.channel > 14) ? graceTrack5 : graceTrack;
+        if ((d.channel > 14 || (d.channel >= 1 && d.channel <= 11)) && (!g || d.lastSeen > g->lastSeen)) g = &d;
+      }
+      continue;
+    }
 
     if (d.tier > d.announcedTier) announceDevice(d, now);
     if (d.quietCap) continue;        // silent: no screen, LED or heartbeat either
@@ -2821,6 +2848,27 @@ static void alertTick(uint32_t now) {
       audioLead = &d;
       audioLeadLingering = lingering;
     }
+  }
+
+  // Tracking (see TRACK_DWELL_MS): a target waiting for its name first, else
+  // the alert lead; each device for at most TRACK_MAX_MS. 2.4 GHz targets are
+  // revisited by this board, 5 GHz ones by the 5 GHz board (LINK_CONFIG focus5g).
+  // The budget is per device and encounter (trackStart), so two devices taking
+  // turns as the lead cannot keep tracking on for ever.
+  {
+    auto trackOf = [&](const TrackedDevice* t, bool fiveG) -> uint8_t {
+      if (!t && displayLead && displayLead->src == SRC_WIFI && !displayLead->echoOnly &&
+          (fiveG ? displayLead->channel > 14 : (displayLead->channel >= 1 && displayLead->channel <= 11)))
+        t = displayLead;
+      if (!t) return 0;
+      TrackedDevice& td = deviceCache[t - deviceCache];
+      if (td.trackStart == 0) td.trackStart = now ? now : 1;
+      const uint8_t ch = td.bestChannel ? td.bestChannel : td.channel;
+      if (fiveG ? ch <= 14 : (ch < 1 || ch > 11)) return 0;
+      return ((now - td.trackStart) < TRACK_MAX_MS) ? ch : 0;
+    };
+    trackChannel   = trackOf(graceTrack, false);
+    focus5gChannel = trackOf(graceTrack5, true);
   }
 
   // Cruiser cluster: two or more roles at once bring the MAYBE heartbeat back.
@@ -4966,6 +5014,7 @@ static bool linkSend(uint8_t role, uint8_t type, const void* a, size_t aLen,
 static void linkSendConfig() {
   LinkConfig c{};
   c.flags = btCodedOn ? 1 : 0;
+  c.focus5g = focus5gChannel;
   linkSend(LINK_ROLE_ALL, LINK_CONFIG, &c, sizeof(c));
 }
 
@@ -5099,6 +5148,16 @@ static void linkHealthPrint(Print& f, const LinkPeer& p, const char* tag, uint32
 
 static void linkTick(uint32_t now) {
   static uint32_t lastTick = 0, lastConfig = 0;
+  // Every 5 s; a new 5 GHz focus at once (at most every 100 ms) and every
+  // second while one is set, so the 5 GHz board keeps it (LINK_FOCUS_TTL_MS).
+  static uint8_t sentFocus = 0;
+  const bool focusDue = (focus5gChannel != sentFocus && timeReached(now, lastConfig + 100)) ||
+                        (focus5gChannel && timeReached(now, lastConfig + 1000));
+  if (focusDue || timeReached(now, lastConfig + 5000)) {
+    lastConfig = now;
+    sentFocus  = focus5gChannel;
+    linkSendConfig();
+  }
   if (!timeReached(now, lastTick + 250)) return;
   lastTick = now;
   for (LinkPeer* peer : {&linkBt, &linkC5}) {
@@ -5138,10 +5197,6 @@ static void linkTick(uint32_t now) {
       }
 #endif
     }
-  }
-  if (timeReached(now, lastConfig + 5000)) {
-    lastConfig = now;
-    linkSendConfig();
   }
 }
 #endif  // ENABLE_LINK
@@ -5838,6 +5893,8 @@ static void outputDiagnostics(uint32_t now) {
   // were dropped whenever the USB buffer was momentarily full.
   setSerialBlockingMode(true);
   Console.println(F("=== SYSTEM PERFORMANCE TELEMETRY ==="));
+  Console.printf("Tracking: 2.4 GHz %u, 5 GHz %u (0 = off; visits here %lu)\n", static_cast<unsigned>(trackChannel),
+                static_cast<unsigned>(focus5gChannel), static_cast<unsigned long>(trackStops));
   Console.printf("Dwell: %lu ms | Queued: %lu pps | Drops: %lu pps (Tot: %lu)\n",
                 static_cast<unsigned long>(channelHopMs),
                 static_cast<unsigned long>(pps),
@@ -8482,6 +8539,10 @@ static void serviceCore() {
   // 5. Channel hopping state machine (not while joined to home Wi-Fi)
   static uint32_t lastHopTime = 0;
   static bool extendedThisStop = false;
+  static bool onTrackStop = false;       // this stop is a tracking visit, not part of the sweep
+  static uint8_t refusedTrackCh = 0;     // a channel the radio refused for tracking: not tried again while wanted
+  static uint8_t lastWantedTrack = 0;
+  if (trackChannel != lastWantedTrack) { lastWantedTrack = trackChannel; refusedTrackCh = 0; }
   if (dwellExtendWanted) {
     dwellExtendWanted = false;
     if (!extendedThisStop) {             // once per stop: the other channels must not starve
@@ -8489,18 +8550,30 @@ static void serviceCore() {
       lastHopTime += DWELL_EXTEND_MS;
     }
   }
-  if (!maintActive && timeReached(now, lastHopTime + channelHopMs)) {
+  const uint32_t stopMs = onTrackStop ? TRACK_DWELL_MS : channelHopMs;
+  if (!maintActive && timeReached(now, lastHopTime + stopMs)) {
     const size_t nextIndex = (channelIndex + 1) % NUM_SCAN_CHANNELS;
-    const uint8_t nextChannel = SCAN_CHANNELS[nextIndex];
+    // After a sweep stop, visit the tracked target's channel first - unless the
+    // sweep is going there next anyway, or has just been there.
+    const bool track = !onTrackStop && trackChannel && trackChannel != SCAN_CHANNELS[nextIndex] &&
+                       trackChannel != currentChannel && trackChannel != refusedTrackCh;
+    const uint8_t nextChannel = track ? trackChannel : SCAN_CHANNELS[nextIndex];
 
     if (esp_wifi_set_channel(nextChannel, WIFI_SECOND_CHAN_NONE) == ESP_OK) {
-      channelIndex   = nextIndex;
+      if (!track) channelIndex = nextIndex;    // a tracking visit does not move the sweep on
       currentChannel = nextChannel;
       lastHopTime    = now;
       extendedThisStop = false;
+      onTrackStop    = track;
+      if (track) ++trackStops;
     } else {
       ++channelErrors;
-      lastHopTime = now - channelHopMs + CHANNEL_HOP_RETRY_MS;
+      if (track) {
+        refusedTrackCh = nextChannel;            // the sweep carries on at the next pass
+        lastHopTime = now - stopMs;
+      } else {
+        lastHopTime = now - stopMs + CHANNEL_HOP_RETRY_MS;
+      }
     }
   }
 

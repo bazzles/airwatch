@@ -39,7 +39,7 @@ enum LinkType : uint8_t {
   LINK_WIFI_FRAME = 0x20,   // LinkWifiHdr + the frame from its first byte
   LINK_UPD_REPLY  = 0x41,   // LinkUpdReply
   // main -> helper
-  LINK_CONFIG     = 0x81,   // LinkConfig: every 5 s
+  LINK_CONFIG     = 0x81,   // LinkConfig: every 5 s; at once when focus5g changes, every 1 s while set
   LINK_UPD_BEGIN  = 0xC0,   // LinkUpdBegin
   LINK_UPD_DATA   = 0xC1,   // LinkUpdData + up to LINK_UPD_CHUNK bytes
   LINK_UPD_END    = 0xC2,   // (empty): check the MD5, install, restart
@@ -140,8 +140,15 @@ struct __attribute__((packed)) LinkWifiHdr {
 
 struct __attribute__((packed)) LinkConfig {
   uint8_t flags;             // bit 0: Bluetooth long range (Coded PHY) on
-  uint8_t reserved[3];
+  // 5 GHz board: a channel to revisit between its other stops, for a target the
+  // main board is waiting on (its name) or alerting on; 0 = none. Sent at once
+  // when it changes and every second while set; the 5 GHz board drops it when
+  // not refreshed for LINK_FOCUS_TTL_MS. (Was reserved: older boards ignore it.)
+  uint8_t focus5g;
+  uint8_t reserved[2];
 };
+constexpr uint32_t LINK_FOCUS_TTL_MS = 2500;
+static_assert(sizeof(LinkConfig) == 4, "LinkConfig layout is shared with older boards");
 
 struct __attribute__((packed)) LinkUpdBegin {
   uint32_t size;
