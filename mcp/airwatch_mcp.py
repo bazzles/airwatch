@@ -178,8 +178,9 @@ def t_drive(drive):
     drives = get("api/drives")
     rows = drives.get("drives", drives) if isinstance(drives, dict) else drives
     info = next((r for r in rows if r.get("drive") == drive), None)
-    alerts = [a for a in get("api/journal")["alerts"] if a.get("drive") == drive]
-    marks = [m for m in get("api/marks") if m.get("drive") == drive]
+    # filtered by the server (newer ones); filtered here too, for older ones
+    alerts = [a for a in get("api/journal", drive=drive)["alerts"] if a.get("drive") == drive]
+    marks = [m for m in get("api/marks", drive=drive) if m.get("drive") == drive]
     health = [r for r in get("api/drops") if r.get("drive") == drive]
     homelog = [r for r in get("api/homelog") if f"drive={drive} " in r.get("line", "")]
     return {"drive": info, "alerts": sorted(alerts, key=lambda a: a.get("time") or ""), "marks": marks,
@@ -187,7 +188,8 @@ def t_drive(drive):
 
 
 def t_mark(drive, mark, everything=False, limit=150):
-    m = next((x for x in get("api/marks") if x.get("drive") == int(drive) and x.get("mark") == int(mark)), None)
+    m = next((x for x in get("api/marks", drive=int(drive), mark=int(mark))
+              if x.get("drive") == int(drive) and x.get("mark") == int(mark)), None)
     if not m:
         return {"error": f"no mark {mark} on drive {drive}"}
     full = get("api/mark", id=m["id"])
@@ -202,7 +204,8 @@ def t_mark(drive, mark, everything=False, limit=150):
 
 
 def t_alerts(drive=None, label=None, tier=None, mac=None, limit=100):
-    rows = get("api/journal")["alerts"]
+    rows = get("api/journal", drive=None if drive is None else int(drive), label=label or None,
+               tier=tier or None, mac=mac or None)["alerts"]
     if drive is not None:
         rows = [a for a in rows if a.get("drive") == int(drive)]
     if label:
