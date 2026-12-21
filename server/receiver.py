@@ -33,6 +33,7 @@ import json
 import os
 import re
 import threading
+import time
 import urllib.parse
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -207,6 +208,7 @@ def forget_write(macs):
         f.write("# Known police units to forget (review page buttons).\n")
         f.write("".join(m + "\n" for m in macs))
     os.replace(tmp, FORGET)
+    quiet_inputs_changed()
 
 
 def known_units_list():
@@ -220,6 +222,7 @@ def keep_write(macs):
         f.write("# Routers to keep alerting even when they look stationary (review page buttons).\n")
         f.write("".join(m + "\n" for m in macs))
     os.replace(tmp, KEEP)
+    quiet_inputs_changed()
 
 
 def auto_quiet_list():
@@ -229,6 +232,123 @@ def auto_quiet_list():
         return []
     manual = {e["mac"] for e in quiet_read()}
     return [e for e in STORE.auto_quiet(keep=keep_read()) if e["mac"] not in manual][:AUTO_QUIET_MAX]
+
+
+# ---- filters for api/journal and api/marks (the MCP server asks for one
+# drive / device instead of downloading everything; the page asks for all) ----
+def _q_int(q, name):
+    v = q.get(name, [""])[0].strip()
+    return int(v) if re.fullmatch(r"-?\d+", v) else None
+
+
+def journal_filtered(q):
+    out = STORE.journal()
+    drive, mac = _q_int(q, "drive"), q.get("mac", [""])[0].strip().upper()
+    label, tier = q.get("label", [""])[0].strip().lower(), q.get("tier", [""])[0].strip().upper()
+    if drive is not None or mac or label or tier:
+        out["alerts"] = [a for a in out["alerts"]
+                         if (drive is None or a.get("drive") == drive) and (not mac or (a.get("mac") or "").upper() == mac)
+                         and (not label or label in (a.get("label") or "").lower())
+                         and (not tier or (a.get("tier") or "").upper() == tier)]
+    return out
+
+
+def marks_filtered(q):
+    out = STORE.marks()
+    drive, mark = _q_int(q, "drive"), _q_int(q, "mark")
+    if drive is not None or mark is not None:
+        out = [m for m in out if (drive is None or m.get("drive") == drive) and (mark is None or m.get("mark") == mark)]
+    return out
+
+
+# ---- the board's quiet list, built off the request path ----
+# Building it runs the whole-history analyses (automatic quiet, LE sites, known
+# units, police spots), which an upload has just made out of date - and the
+# board asks for it right after uploading, with a 10 s timeout. So it is built
+# in the background once the board's uploads are indexed (and whenever the
+# review page changes one of its lists), and the board's request takes the
+# finished list: it waits for one being built, else gets the last one.
+_quiet_cv = threading.Condition()
+_quiet = {"key": None, "body": None, "summary": "", "building": False, "edits": 0}
+QUIET_SETTLE_S = 0.5      # no upload for this long: the board's set is in (debounce)
+QUIET_WAIT_S = 8          # the board gives up after 10 s
+
+
+def _quiet_key():
+    """What the list depends on: the database and the review page's own lists
+    (an edit counter, not file times: those can be too coarse to tell two
+    writes apart)."""
+    return (STORE.generation, _quiet["edits"], AUTO_QUIET)
+
+
+def quiet_inputs_changed():
+    with _quiet_cv:
+        _quiet["edits"] += 1
+    quiet_build_soon()
+
+
+def quiet_body():
+    manual, auto = quiet_read(), auto_quiet_list()
+    auto_macs = {e["mac"] for e in auto}
+    sites = [e for e in le_sites_list() if e["mac"] not in auto_macs]
+    # The board keeps the first ones that fit (after secrets.h's own), so the
+    # entries that make it MORE alert come first and quieting ones last.
+    # "=unit": a known police unit - POLICE wherever it is heard (the place is
+    # unused; older firmware takes it as a quiet router at 0,0, i.e. nowhere)
+    units = known_units_list()
+    body = "".join(f"{e['mac']}@0.00000,0.00000=unit;\n" for e in units)
+    # "=spot": a known police spot (no device; older firmware takes it as a
+    # quiet router with an address nothing has)
+    spots = STORE.police_spots()
+    body += "".join(f"00:00:00:00:00:00@{e['lat']:.5f},{e['lon']:.5f}=spot;\n" for e in spots)
+    body += "".join(f"{e['mac']}@{e['lat']:.5f},{e['lon']:.5f};\n" for e in manual + auto)
+    # "=site": the board may also silence a POLICE network-NAME match from it
+    # there (older firmware ignores the tag and treats it as a quiet router)
+    body += "".join(f"{e['mac']}@{e['lat']:.5f},{e['lon']:.5f}=site;\n" for e in sites)
+    summary = (f"{len(manual)} by hand + {len(auto)} automatic + {len(sites)} LE sites + "
+               f"{len(units)} known police units + {len(spots)} police spots")
+    return body, summary
+
+
+def quiet_build_soon():
+    """Start a build unless one is running (that one goes round again if its
+    inputs change under it). The flag is set here, before the thread runs, so
+    a waiting request never mistakes "about to build" for "nothing to build"."""
+    with _quiet_cv:
+        if _quiet["building"]:
+            return
+        _quiet["building"] = True
+    threading.Thread(target=_quiet_build, daemon=True).start()
+
+
+def _quiet_build():
+    try:
+        while True:
+            # wait for the board's set of uploads to be indexed: one build after
+            # the last one, not one per file
+            while True:
+                STORE.wait_idle(60)
+                gen = STORE.generation
+                time.sleep(QUIET_SETTLE_S)
+                if STORE.wait_idle(0) and STORE.generation == gen:
+                    break
+            with _quiet_cv:
+                key = _quiet_key()
+                if key == _quiet["key"]:             # current: done (atomic with clearing the flag)
+                    _quiet["building"] = False
+                    _quiet_cv.notify_all()
+                    return
+            t0 = time.monotonic()
+            body, summary = quiet_body()
+            with _quiet_cv:
+                _quiet.update(key=key, body=body, summary=summary)
+                _quiet_cv.notify_all()
+            log(f"quiet list rebuilt in {time.monotonic() - t0:.1f} s: {summary}")
+    except Exception as e:  # the last good list stays
+        log(f"quiet list: could not build it: {e}")
+        with _quiet_cv:
+            _quiet["building"] = False
+            _quiet_cv.notify_all()
 
 
 def le_sites_list():
@@ -255,6 +375,7 @@ def quiet_write(entries):
     with open(tmp, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     os.replace(tmp, QUIET)
+    quiet_inputs_changed()
 
 
 # /firmware?board=...: the main board (no board=), and the three-board build's
@@ -426,11 +547,21 @@ class Handler(BaseHTTPRequestHandler):
         crc = zlib.crc32(body) & 0xFFFFFFFF
         log(f"saved {path} ({length} bytes, crc {crc:08x}"
             + (f", sent compressed as {sent} bytes" if sent != length else "") + f") from {self.client_address[0]}")
-        self.reply(200, f"OK {length} {crc:08x}")
+        # Counted as waiting to be indexed BEFORE the reply: the board's next
+        # request may be the quiet list, which waits for it (quiet_get).
+        STORE.busy_enter()
         try:
-            STORE.ingest(path)
-        except Exception as e:  # the file is safe on disk either way
-            log(f"index: could not read {path}: {e}")
+            try:
+                self.reply(200, f"OK {length} {crc:08x}")
+            except OSError as e:            # the board hung up; the file is saved, index it anyway
+                log(f"upload reply not delivered to {self.client_address[0]}: {e}")
+            try:
+                STORE.ingest(path)
+            except Exception as e:          # the file is safe on disk either way
+                log(f"index: could not read {path}: {e}")
+        finally:
+            STORE.busy_exit()
+        quiet_build_soon()
 
     def save_upload(self, kind, drive, body):
         now = now_local()
@@ -500,6 +631,7 @@ class Handler(BaseHTTPRequestHandler):
             with open(path, "w", encoding="utf-8") as f:
                 f.write(line)
         STORE.ingest(path)
+        quiet_build_soon()
         log(f"mark {drive}-{mark} corrected from the review page")
         return self.json({"ok": True})
 
@@ -507,25 +639,20 @@ class Handler(BaseHTTPRequestHandler):
     def quiet_get(self):
         if not self.token_ok("quiet list"):
             return
-        manual, auto = quiet_read(), auto_quiet_list()
-        auto_macs = {e["mac"] for e in auto}
-        sites = [e for e in le_sites_list() if e["mac"] not in auto_macs]
-        # The board keeps the first ones that fit (after secrets.h's own), so the
-        # entries that make it MORE alert come first and quieting ones last.
-        # "=unit": a known police unit - POLICE wherever it is heard (the place is
-        # unused; older firmware takes it as a quiet router at 0,0, i.e. nowhere)
-        units = known_units_list()
-        body = "".join(f"{e['mac']}@0.00000,0.00000=unit;\n" for e in units)
-        # "=spot": a known police spot (no device; older firmware takes it as a
-        # quiet router with an address nothing has)
-        spots = STORE.police_spots()
-        body += "".join(f"00:00:00:00:00:00@{e['lat']:.5f},{e['lon']:.5f}=spot;\n" for e in spots)
-        body += "".join(f"{e['mac']}@{e['lat']:.5f},{e['lon']:.5f};\n" for e in manual + auto)
-        # "=site": the board may also silence a POLICE network-NAME match from it
-        # there (older firmware ignores the tag and treats it as a quiet router)
-        body += "".join(f"{e['mac']}@{e['lat']:.5f},{e['lon']:.5f}=site;\n" for e in sites)
-        log(f"quiet list sent to {self.client_address[0]}: {len(manual)} by hand + {len(auto)} automatic"
-            f" + {len(sites)} LE sites + {len(units)} known police units + {len(spots)} police spots")
+        # A build starts (unless running) and waits for the board's uploads to be
+        # indexed; this waits for it, within the board's 10 s.
+        deadline = time.monotonic() + QUIET_WAIT_S
+        quiet_build_soon()
+        with _quiet_cv:
+            while _quiet["building"] and time.monotonic() < deadline:
+                _quiet_cv.wait(min(0.25, max(0.0, deadline - time.monotonic())))
+            fresh = not _quiet["building"] and _quiet["key"] == _quiet_key()
+            body, summary = _quiet["body"], _quiet["summary"]
+        if body is None:                        # never built (just started, or it failed)
+            log(f"quiet list not ready for {self.client_address[0]}: it keeps its own")
+            return self.reply(503, "quiet list not ready")
+        log(f"quiet list sent to {self.client_address[0]}: {summary}"
+            + ("" if fresh else " (the previous list: the new one is still being built)"))
         self.reply(200, body)
 
     # ---- quiet list (review page buttons) ----
@@ -619,7 +746,7 @@ class Handler(BaseHTTPRequestHandler):
         q = urllib.parse.parse_qs(url.query)
         rel = urllib.parse.unquote(url.path).lstrip("/")
         api = {
-            "api/summary": STORE.summary, "api/marks": STORE.marks, "api/journal": STORE.journal,
+            "api/summary": STORE.summary, "api/marks": lambda: marks_filtered(q), "api/journal": lambda: journal_filtered(q),
             "api/repeat": STORE.repeat, "api/fixed": STORE.fixed, "api/police": STORE.police,
             "api/map": STORE.map, "api/drives": STORE.drives, "api/finder": STORE.finder,
             "api/drops": STORE.drops, "api/firmware": firmware_status, "api/quiet": quiet_read,
@@ -743,6 +870,7 @@ if __name__ == "__main__":
     vendors.load()
     STORE = Store(DATA, vendors, log)
     STORE.ingest_all()
+    quiet_build_soon()                      # the board's quiet list, ready before it asks
     # vendor lists: refresh in the background (monthly), never blocks uploads
     threading.Thread(target=vendors.refresh_forever, daemon=True).start()
     log(f"listening on port {PORT}, saving to {DATA} (token: {len(TOKEN)} characters, review page: "
