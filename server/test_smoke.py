@@ -242,6 +242,10 @@ with tempfile.TemporaryDirectory() as d:
     # the board's copy of the list (token, not the page)
     assert get("/quiet")[1] == b"D4:13:F8:00:00:01@40.10000,-75.10000;\n"
     assert get("/quiet", token="nope")[0] == 403
+    # journal / marks filters (the MCP server's): what matches, and nothing else
+    assert json.loads(get("/api/journal?drive=999999")[1])["alerts"] == []
+    assert json.loads(get("/api/marks?drive=999999")[1]) == []
+    assert get("/api/journal?drive=x")[0] == 200            # a bad number is no filter
 
     # compressed upload: the reply confirms the original size and CRC
     import zlib as _z
@@ -739,3 +743,92 @@ assert _st2.common_hint("Network name", "NextDVP-###") == (None, None)
 assert _st2.common_hint("Bluetooth maker data", "004C:1202")[0] == "consumer"
 print("finder hints: consumer / car, police names never consumer")
 
+
+# Review-server speed-ups keep the same answers: the grid finds every place /
+# police spot the brute-force search did, @cached computes once for callers
+# asking at the same time, and one "nothing there" press does not cancel a
+# police unit confirmed more often than that.
+import random as _rnd
+_rnd.seed(7)
+for _lat0 in (0.0, 40.0, 64.0, -45.0):
+    _pts = [(_lat0 + _rnd.uniform(-0.05, 0.05), -75 + _rnd.uniform(-0.05, 0.05)) for _ in range(1500)]
+    _pts += _pts[:300]                                   # repeats (lines sharing their mark's position)
+    _brute, _gridded, _g = [], [], _st._Grid(500, max(abs(p[0]) for p in _pts))
+    for la, lo in _pts:
+        if all(_st.dist_m(la, lo, q[0], q[1]) > 500 for q in _brute):
+            _brute.append((la, lo))
+        if all(_st.dist_m(la, lo, q[0], q[1]) > 500 for q in _g.near(la, lo)):
+            _gridded.append((la, lo)); _g.add(la, lo)
+    assert _brute == _gridded, (_lat0, len(_brute), len(_gridded))
+    for la, lo in _pts[:200]:                            # nearest within 500 m: the same
+        _b = min((d for d in (_st.dist_m(la, lo, q[0], q[1]) for q in _brute) if d <= 500), default=None)
+        _n = min((d for d in (_st.dist_m(la, lo, q[0], q[1]) for q in _g.near(la, lo)) if d <= 500), default=None)
+        assert _b == _n, (_lat0, _b, _n)
+
+
+class _SlowStore:
+    def __init__(self):
+        self._gen, self._cache, self._inflight, self._cache_lock, self.calls = 0, {}, {}, threading.Lock(), 0
+        self.vendors = None
+
+    @_st.cached
+    def slow(self):
+        self.calls += 1
+        time.sleep(0.3)
+        return {"n": self.calls}
+
+
+import time
+_ss = _SlowStore()
+_res = []
+_ths = [threading.Thread(target=lambda: _res.append(_ss.slow())) for _ in range(6)]
+[t.start() for t in _ths]; [t.join() for t in _ths]
+assert _ss.calls == 1 and all(r == {"n": 1} for r in _res), (_ss.calls, _res)
+_ss._gen += 1
+assert _ss.slow() == {"n": 2}
+
+
+class _FailStore(_SlowStore):
+    @_st.cached
+    def boom(self):
+        self.calls += 1
+        raise ValueError("no")
+
+
+_fs = _FailStore()
+for _ in range(2):                                       # an error leaves nothing stuck "in flight"
+    try:
+        _fs.boom()
+    except ValueError:
+        pass
+assert _fs.calls == 2 and not _fs._inflight
+
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "veto.db")
+    day = os.path.join(d, "2026-12-01")
+    os.makedirs(day)
+    _u = "00:30:44:67:00:07"
+    _lines = []
+    # confirmed twice (two drives), "nothing there" once (it was on the EARLIER lines of
+    # another press, and once alerting at one): still a unit; a second "nothing" press: not
+    for _drv, _saw, _kind in ((50, "POLICE", "ALERT"), (51, "POLICE", "ALERT"), (52, "NOTHING", "EARLIER"),
+                              (53, "NOTHING", "ALERT")):
+        _lines.append(f'#MARK drive={_drv} mark=1 saw={_saw} type=DURING_ALERT uptime=600s heard=1 obs_dropped=0 '
+                      f'time=2026-12-0{_drv - 49}T17:30:26Z lat=40.50000 lon=-75.50000 mph=0 alerting=LOW '
+                      f'lead="Cradlepoint R1900"\n{_kind} {_u} tier=LOW src=WIFI rssi=-61 ch=6 ago=500ms seen=9 '
+                      f'in_range_for=40s beeped=yes label="Cradlepoint R1900" ssid="R1900-007" best=-61 why=[PRF_LO|]\n')
+    with open(os.path.join(day, "1_drive50_marks.log"), "w") as f:
+        f.write("".join(_lines))
+    with open(os.path.join(day, "2_drive50_alerts.log"), "w") as f:
+        for _drv, _lat in ((50, 40.50000), (51, 40.58000)):
+            f.write(f'A drive={_drv} up=600 time=2026-12-0{_drv - 49}T17:30:00Z tier=LOW src=WIFI mac={_u} best=-60 ch=6 '
+                    f'dur=40 seen=9 label="Cradlepoint R1900" ssid="R1900-007" at={_lat:.5f},-75.50000 mph=20 why=[PRF_LO|]\n')
+    s9 = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    s9.ingest_all()
+    assert [u["mac"] for u in s9.known_units()] == [_u], s9.known_units()
+    with open(os.path.join(day, "3_drive54_marks.log"), "w") as f:
+        f.write(_lines[3].replace("drive=53", "drive=54").replace("2026-12-04", "2026-12-05"))
+    s9.ingest_all()
+    assert s9.known_units() == [], s9.known_units()
+    del os.environ["AIRWATCH_DB"]
+print("review server: grid = brute force, one computation per key, nothing-there weighed against confirmations")

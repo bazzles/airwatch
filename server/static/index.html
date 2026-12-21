@@ -559,7 +559,7 @@ async fixed(){
    ${help(`One exact device that was the alert when you saw police (it led that encounter, or alerted at two of them), and that has since been
    heard a mile or more away - so it travels, it is not a building's router near where police park. The board alerts on that exact device, and its
    other radios, as <b>POLICE</b> wherever it is heard, even when the signature it matches is only MAYBE. Never a device silenced as Fire/EMS, one
-   alerting at a "nothing there" mark, or a changing address. <b>forget</b> stops it for one; the board gets the list on its next arrival home.`)}
+   alerting at as many "nothing there" encounters as police ones (what was alerting when you pressed, not what ended earlier), or a changing address. <b>forget</b> stops it for one; the board gets the list on its next arrival home.`)}
    ${(aq.units||[]).length?`<div class="scroll"><table><thead><tr><th>Device</th><th>Vendor</th><th>Confirmed</th><th>Heard on drives</th><th>Farthest apart</th><th>Last heard</th><th></th></tr></thead><tbody>
    ${aq.units.map(e=>`<tr><td>${esc(e.label||"")} ${e.ssid?`"${esc(e.ssid)}"`:""}<div class="mac">${esc(e.mac)}</div></td><td>${vend(e.vendor)}</td>
     <td>${e.confirmed} <span class="msg">(drive ${e.confirmed_drives.join(", ")})</span></td><td>${e.drives.join(", ")}</td><td>${dist(e.span_m)}</td>

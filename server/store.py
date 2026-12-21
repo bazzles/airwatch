@@ -572,23 +572,72 @@ def cached(fn):
     quiet lists, the finder ...) are kept until the next ingest: the database
     only changes there. Each caller gets its own copy, so nothing it does to
     the result reaches the cache. The copy is a pickle round trip: the same as
-    a deep copy for this plain data, about 4x faster."""
+    a deep copy for this plain data, about 4x faster.
+
+    One computation per key at a time: the review page asks for several of
+    these at once, and after an upload every one of them is out of date - so
+    callers wanting the same thing wait for the one already computing it
+    rather than each repeating the same multi-second analysis."""
     @functools.wraps(fn)
     def wrapper(self, *args, **kwargs):
         key = (fn.__name__, repr(args), repr(sorted(kwargs.items())))
-        with self._cache_lock:
-            stamp = (self._gen, getattr(self.vendors, "version", 0))
-            hit = self._cache.get(key)
-        if hit and hit[0] == stamp:
-            return pickle.loads(hit[1])
-        value = fn(self, *args, **kwargs)
-        frozen = pickle.dumps(value, pickle.HIGHEST_PROTOCOL)
-        with self._cache_lock:
-            if len(self._cache) > 64:
-                self._cache.clear()
-            self._cache[key] = (stamp, frozen)
+        while True:
+            with self._cache_lock:
+                stamp = (self._gen, getattr(self.vendors, "version", 0))
+                hit = self._cache.get(key)
+                if hit and hit[0] == stamp:
+                    frozen = hit[1]
+                    break
+                busy = self._inflight.get(key)
+                if busy is None or busy[0] != stamp:
+                    done = threading.Event()
+                    self._inflight[key] = (stamp, done)
+                    busy = None
+            if busy is not None:              # someone is computing it: wait, then look again
+                busy[1].wait()
+                continue
+            try:
+                value = fn(self, *args, **kwargs)
+                frozen = pickle.dumps(value, pickle.HIGHEST_PROTOCOL)
+                with self._cache_lock:
+                    if len(self._cache) > 64:
+                        self._cache.clear()
+                    cur = self._cache.get(key)        # never replace a newer result with an older one
+                    if not cur or cur[0] != (self._gen, getattr(self.vendors, "version", 0)):
+                        self._cache[key] = (stamp, frozen)
+            finally:                          # an error wakes the waiters too (they compute it themselves)
+                with self._cache_lock:
+                    if self._inflight.get(key, (None, None))[1] is done:
+                        del self._inflight[key]
+                done.set()
+            break
         return pickle.loads(frozen)
     return wrapper
+
+
+class _Grid:
+    """Points bucketed into cells at least cell_m across, for "anything within
+    cell_m of here?" without measuring against every point. The longitude
+    cells are sized for the highest latitude given, where a degree is
+    narrowest, so the 3x3 cells around a point always hold everything within
+    cell_m of it - away from the poles (above ~84 degrees) and the 180th
+    meridian, where it would miss some: nowhere this board drives."""
+    def __init__(self, cell_m, max_abs_lat=60.0):
+        self.dlat = cell_m / 111000.0
+        self.dlon = cell_m / (111000.0 * max(0.05, math.cos(math.radians(min(85.0, abs(max_abs_lat) + 1.0)))))
+        self.cells = {}
+
+    def _cell(self, lat, lon):
+        return int(math.floor(lat / self.dlat)), int(math.floor(lon / self.dlon))
+
+    def add(self, lat, lon, item=None):
+        self.cells.setdefault(self._cell(lat, lon), []).append((lat, lon, item))
+
+    def near(self, lat, lon):
+        ci, cj = self._cell(lat, lon)
+        for i in (ci - 1, ci, ci + 1):
+            for j in (cj - 1, cj, cj + 1):
+                yield from self.cells.get((i, j), ())
 
 
 class Store:
@@ -596,7 +645,10 @@ class Store:
         self.data = data_dir
         self._gen = 0                     # +1 whenever the database changes (ingest)
         self._cache = {}
+        self._inflight = {}               # key -> (stamp, Event): being computed right now (cached)
         self._cache_lock = threading.Lock()
+        self._busy = 0                    # uploads accepted but not indexed yet (busy_enter/exit)
+        self._busy_cv = threading.Condition()
         # AIRWATCH_DB: keep the index on a local disk when data/ is on NFS or
         # SMB (SQLite's WAL mode needs local file locking). It is rebuilt from
         # the raw uploads whenever it is missing, so a plain Docker volume is fine.
@@ -649,6 +701,28 @@ class Store:
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", folder):
             return folder.replace("-", "") + name[:6] + name
         return "0" + name
+
+    # An upload is acknowledged to the board before it is indexed; the quiet
+    # list the board asks for next waits for that indexing (wait_idle), so it
+    # includes the drive just uploaded.
+    def busy_enter(self):
+        with self._busy_cv:
+            self._busy += 1
+
+    def busy_exit(self):
+        with self._busy_cv:
+            self._busy = max(0, self._busy - 1)
+            self._busy_cv.notify_all()
+
+    def wait_idle(self, timeout):
+        """True when nothing is waiting to be indexed (waits up to timeout s)."""
+        with self._busy_cv:
+            return self._busy_cv.wait_for(lambda: self._busy == 0, timeout)
+
+    @property
+    def generation(self):
+        with self._cache_lock:
+            return (self._gen, getattr(self.vendors, "version", 0))
 
     def ingest_all(self):
         n = 0
@@ -1091,6 +1165,7 @@ class Store:
                 if p:
                     l["sibling_of"] = {"mac": p["mac"], "ssid": p["ssid"]}
 
+    @cached
     def journal(self):
         with self.db() as c:
             rows = [_decode(dict(r)) for r in c.execute("SELECT * FROM alerts ORDER BY time DESC, drive DESC, up DESC")]
@@ -1293,9 +1368,16 @@ class Store:
             saw = self._saw(c)
             police_marks = {r["id"] for r in c.execute("SELECT id, drive, mark, saw FROM marks WHERE saw IS NOT 'AUTO'")
                             if saw.get((r["drive"], r["mark"]), r["saw"]) == "POLICE"}
-            at_police = {r["mac"] for r in c.execute("SELECT mark_id, mac FROM lines") if r["mark_id"] in police_marks}
-            police_spots = [(r["lat"], r["lon"]) for r in c.execute("SELECT id, lat, lon FROM marks WHERE lat IS NOT NULL")
-                            if r["id"] in police_marks]
+            # only the police marks' lines, through the mark index (not the whole table)
+            at_police = set()
+            ids = sorted(police_marks)
+            for i in range(0, len(ids), 500):
+                part = ids[i:i + 500]
+                at_police |= {r[0] for r in c.execute(
+                    f"SELECT DISTINCT mac FROM lines WHERE mark_id IN ({','.join('?' * len(part))})", part)}
+            police_spots = {(r["lat"], r["lon"])                         # the same spot pressed again: once
+                            for r in c.execute("SELECT id, lat, lon FROM marks WHERE lat IS NOT NULL")
+                            if r["id"] in police_marks}
             info = {}
             # newest label / network name (by time), not the alphabetically last
             for r in c.execute("SELECT mac, label, ssid, tier, time AS t FROM alerts UNION ALL SELECT l.mac, l.label, "
@@ -1307,6 +1389,11 @@ class Store:
                 e["tiers"].add(r["tier"])
             for e in info.values():
                 e["tier"] = strongest_tier(e["tiers"] & {"HIGH", "LOW", "ECHO"}) or strongest_tier(e["tiers"])
+        # near_police_m is only reported up to police_spot_m: the police spots
+        # within that of a device are all in the 3x3 cells around it
+        grid = _Grid(police_spot_m, max((abs(p[0]) for p in police_spots), default=0.0))
+        for la, lo in police_spots:
+            grid.add(la, lo)
         out = []
         for mac, pts in pos.items():
             if mac not in alerted:
@@ -1319,7 +1406,7 @@ class Store:
             spread = max(dist_m(lat, lon, p[1], p[2]) for p in pts)
             i = info.get(mac, {})
             quiet = f"{mac}@{lat:.5f},{lon:.5f};"     # one QUIET_ROUTERS entry (secrets.h)
-            near = min((dist_m(lat, lon, p[0], p[1]) for p in police_spots), default=None)
+            near = min((dist_m(lat, lon, p[0], p[1]) for p in grid.near(lat, lon)), default=None)
             out.append({"mac": mac, "label": i.get("label"), "ssid": i.get("ssid"), "tier": i.get("tier"),
                         "vendor": self.vendor(mac), "drives": drives, "lat": round(lat, 5), "lon": round(lon, 5),
                         "spread_m": round(spread), "stationary": spread <= radius_m and len(drives) >= min_drives,
@@ -1420,8 +1507,10 @@ class Store:
         where the owner saw police, and that has since been heard at least
         moved_m (a mile) away - it moves, so it is in a vehicle or carried, not
         a building's router that happens to sit near a spot where police park.
-        Never: a device silenced as Fire/EMS, one alerting at a "nothing there"
-        mark, a changing (random) address, or one on the forget list. The board
+        Never: a device silenced as Fire/EMS, one alerting at as many "nothing
+        there" encounters as confirmed ones (only what was alerting at the press
+        counts, not what ended up to 90 s before), a changing (random) address,
+        or one on the forget list. The board
         alerts on these exact addresses (and their other radios) as POLICE,
         whatever signature they match."""
         forget = {f.upper() for f in forget}
@@ -1430,14 +1519,18 @@ class Store:
             hit = {i for i, m in marks.items() if m["kind"] == "hit"}
             false = {i for i, m in marks.items() if m["kind"] == "false"}
             enc = encounters(marks.values())
-            seen, bad, label, at_hit = {}, set(), {}, {}
-            for r in c.execute("SELECT mark_id, mac, tier, label, best, rssi FROM lines WHERE kind IN ('ALERT','EARLIER')"):
+            seen, bad, label, at_hit, at_false = {}, set(), {}, {}, {}
+            for r in c.execute("SELECT mark_id, kind, mac, tier, label, best, rssi FROM lines WHERE kind IN ('ALERT','EARLIER')"):
                 if r["tier"] in ("HIGH", "LOW") and r["mark_id"] in hit:
                     seen.setdefault(r["mac"], set()).add(r["mark_id"])
                     label.setdefault(r["mac"], r["label"])
                     at_hit.setdefault(r["mark_id"], []).append(r)
-                if r["mark_id"] in false and r["tier"] in ("HIGH", "LOW", "ECHO"):
-                    bad.add(r["mac"])
+                # "Nothing there" is about what was alerting when it was pressed
+                # (ALERT), not what ended up to 90 s before (EARLIER: a camera
+                # passed a mile back); and one such press weighs against the
+                # confirmed encounters, it does not cancel them all (below).
+                if r["mark_id"] in false and r["kind"] == "ALERT" and r["tier"] in ("HIGH", "LOW", "ECHO"):
+                    at_false.setdefault(r["mac"], set()).add(enc[r["mark_id"]])
                 if r["tier"] == "IGNORED_FLEET":           # a Fire / EMS / transit fleet: never a police unit
                     bad.add(r["mac"])
             for r in c.execute("SELECT DISTINCT mac FROM lines WHERE alerted = 'IGNORED_FLEET'"):
@@ -1454,6 +1547,9 @@ class Store:
                 if len(cands) == 1:
                     led |= cands
             seen = {m: ids for m, ids in seen.items() if m in led or len({enc[i] for i in ids}) >= 2}
+            for m, encs in at_false.items():     # as many "nothing there" encounters as confirmed ones: not a unit
+                if m not in seen or len(encs) >= len({enc[i] for i in seen[m]}):
+                    bad.add(m)
             if not seen:
                 return []
             q = ",".join("?" * len(seen))
@@ -1543,13 +1639,19 @@ class Store:
         out.sort(key=lambda e: (-e["drives"], e["mac"]))
         return out
 
-    @cached
     def moves(self, place_m=500, min_places=3, with_you_m=1000):
         """Devices heard in several separate places: a vehicle, not a building.
         place_m apart counts as another place; min_places needed to be listed.
         'with you' = on one drive it was heard at places with_you_m or more apart
         (it travelled the same way you did, for a while). Randomised addresses
-        (phones) are left out unless they alerted. Review only: changes nothing."""
+        (phones) are left out unless they alerted. Review only: changes nothing.
+        The device page asks for 2 places, the rest for 3: both come from one
+        computation (for 2), filtered here."""
+        base = self._moves(place_m, min(min_places, 2), with_you_m)
+        return [e for e in base if e["places"] >= min_places][:300]
+
+    @cached
+    def _moves(self, place_m, min_places, with_you_m):
         with self.db() as c:
             pts = {}    # mac -> [(drive, time, lat, lon)]
             for r in c.execute("SELECT drive, time, mac, lat, lon, from_lat, from_lon, to_lat, to_lon FROM alerts"):
@@ -1569,15 +1671,24 @@ class Store:
             for r in c.execute("SELECT mac, tier FROM alerts WHERE tier IN ('HIGH','LOW','ECHO')"):
                 alerted[r["mac"]] = strongest_tier((alerted.get(r["mac"]), r["tier"]))
             # the ones that qualify (heard in enough places), before anything else is looked up
+            # Places: in order, a point more than place_m from every place so far
+            # starts a new one. The same as before, but only the places in the
+            # cells around a point are measured, and a position already seen
+            # (many lines share their mark's) is skipped: it can't start a place.
             keep = {}
             for mac, p in pts.items():
                 vendor = self.vendor(mac)
                 if vendor == "(random)" and mac not in alerted:
                     continue
+                spots = list(dict.fromkeys((la, lo) for _d, _t, la, lo in p))   # in order, once each
+                if len(spots) < min_places:
+                    continue
                 places = []
-                for _d, _t, la, lo in p:
-                    if all(dist_m(la, lo, q[0], q[1]) > place_m for q in places):
+                grid = _Grid(place_m, max(abs(x[0]) for x in spots))
+                for la, lo in spots:
+                    if all(dist_m(la, lo, q[0], q[1]) > place_m for q in grid.near(la, lo)):
                         places.append((la, lo))
+                        grid.add(la, lo)
                 if len(places) >= min_places:
                     keep[mac] = (vendor, places)
             # the newest label / name / network name each of those showed, and which radio
@@ -1618,7 +1729,7 @@ class Store:
                         "last": times[-1] if times else None,
                         "lat": places[0][0], "lon": places[0][1]})
         out.sort(key=lambda e: (not (e["alerted"] or e["hint"]), not e["with_you"], -e["places"]))
-        return out[:300]
+        return out
 
     @cached
     def police(self):
