@@ -1406,9 +1406,9 @@ class Store:
                     for k in ("label", "ssid", "name"):
                         if r[k]:
                             e[k] = r[k]
+                # every Bluetooth one, named or not (an unnamed beacon has no row above)
                 for r in c.execute(f"SELECT DISTINCT mac FROM lines WHERE mac IN ({qs}) AND (kind = 'BLE' OR src = 'BLE')", part):
-                    if r["mac"] in info:
-                        info[r["mac"]]["kind"] = "BLE"
+                    info.setdefault(r["mac"], {"mac": r["mac"], "label": None, "ssid": None, "name": None})["kind"] = "BLE"
         out = []
         for mac, (vendor, places) in keep.items():
             p = pts[mac]

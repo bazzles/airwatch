@@ -53,16 +53,8 @@ WORK = os.environ.get("AIRWATCH_WORK", "/work")
 SRC = os.path.join(WORK, "src")
 BUILD = os.path.join(WORK, "build")
 FQBN = "esp32:esp32:XIAO_ESP32S3:PSRAM=opi"
-# BLE 5 (extended adverts; long range is a switch on the board) without
-# patching NimBLE-Arduino's nimconfig.h: the define goes to every C / C++ file,
-# libraries included (the ESP32 core leaves these two properties empty).
-# NimBLE-Arduino 2.6.0 reads MYNEWT_VAL_BLE_EXT_ADV (and #undefs the older
-# CONFIG_BT_NIMBLE_EXT_ADV); both are passed so either version works.
-_BLE5 = "-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1"
-BLE5_FLAGS = (
-    "--build-property", f"compiler.c.extra_flags={_BLE5}",
-    "--build-property", f"compiler.cpp.extra_flags={_BLE5}",
-)
+# BLE 5 needs no flags here: build_opt.h in airwatch_v2/ and airwatch_bt/
+# switches it on for every file of the build (and a build without it stops).
 APP_SLOT = 0x200000          # partitions.csv: each firmware slot is 2 MB
 
 # The Bluetooth board's chips: board name and update slot (the S3's default
@@ -75,9 +67,9 @@ BT_CHIPS = {
 
 # What gets built. "out" names the files in <data>/firmware.
 TARGETS = (
-    {"name": "main", "sketch": "airwatch_v2", "fqbn": FQBN, "flags": BLE5_FLAGS,
+    {"name": "main", "sketch": "airwatch_v2", "fqbn": FQBN, "flags": (),
      "secrets": True, "out": "current", "slot": APP_SLOT, "chip": "s3"},
-    {"name": "Bluetooth board", "sketch": "airwatch_bt", "flags": BLE5_FLAGS,
+    {"name": "Bluetooth board", "sketch": "airwatch_bt", "flags": (),
      "secrets": False, "out": "bt", "chip": None},           # fqbn / slot: bt_chip()
     {"name": "5 GHz board", "sketch": "airwatch_c5", "fqbn": "esp32:esp32:XIAO_ESP32C5", "flags": (),
      "secrets": False, "out": "c5", "slot": 0x330000, "chip": "c5"},

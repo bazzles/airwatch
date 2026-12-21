@@ -545,6 +545,7 @@ with tempfile.TemporaryDirectory() as d:
 BLE  AA:BB:CC:00:00:01 addr=random rssi=-60 secs=3 ago=100ms first=900ms svc=FE2C
 EARLIER AA:BB:CC:00:00:02 tier=LOW src=BLE rssi=-70 ago=40000ms seen=3 in_range_for=5s beeped=yes label="Axon device?" why=[BLE_COMPANY]
 BLE  AA:BB:CC:00:00:02 addr=random rssi=-70 secs=3 ago=100ms first=900ms cid=0BE6
+BLE  00:1B:66:00:00:09 addr=public rssi=-65 secs=3 ago=100ms first=900ms cid=0BE6
 #NOTE drive=5 mark=1 saw=POLICE
 """)
     with open(os.path.join(day, "183000_drive5_samples.log"), "w") as f:
@@ -558,6 +559,7 @@ WIFI 11:22:33:44:55:66 frames=B ch=40 rssi=-70 secs=2 ago=100ms first=900ms ssid
     assert rows == {("NOTHING", "POLICE"), ("AUTO", "AUTO")}, rows     # same number and uptime: both kept, only the mark corrected
     mv = {m["mac"]: m for m in s5.moves(min_places=1)}
     assert all(m["radio"] == "BLE" for k, m in mv.items() if k.startswith("AA:BB:CC")), mv
+    assert mv["00:1B:66:00:00:09"]["radio"] == "BLE", mv     # unnamed (no label / name): still Bluetooth
     assert {"channel": 36, "band": "5", "devices": 1, "off_centre": 1} in s5.channels()
     s5.finder()                                     # runs with the phone-service check
 print("review fixes: local dates, corrections, radios, 5 GHz channels, rebuild order")

@@ -445,8 +445,7 @@ constexpr size_t NUM_SCAN_CHANNELS = sizeof(SCAN_CHANNELS) / sizeof(SCAN_CHANNEL
 // the airtime stays with the Wi-Fi sniffer (one shared 2.4 GHz radio).
 constexpr uint16_t BLE_SCAN_INTERVAL_MS       = 120;
 constexpr uint16_t BLE_SCAN_WINDOW_MS         = 30;
-// BLE 5 (built with -DMYNEWT_VAL_BLE_EXT_ADV=1 -DCONFIG_BT_NIMBLE_EXT_ADV=1,
-// as the builder and the GitHub check do): extended adverts are heard on the regular 1M radio mode
+// BLE 5 (always on, see build_opt.h): extended adverts are heard on the regular 1M radio mode
 // at the same timing. Long range (Coded PHY) is a switch ("ble coded on"):
 // scanning both modes splits the window between them, so it widens to
 // BLE_SCAN_WINDOW_CODED_MS - less time for regular Bluetooth and Wi-Fi.
@@ -1556,9 +1555,10 @@ constexpr uint32_t MAINT_LEAVE_MAGIC = 0xA17E1EA5UL;
 RTC_NOINIT_ATTR uint32_t maintRetryMagic;
 RTC_NOINIT_ATTR uint32_t maintRetryCount;
 constexpr uint32_t MAINT_RETRY_MAGIC = 0x5E77A1A1UL;
-// The listed access point the last join went to (valid with maintRetryMagic,
-// i.e. that join failed): the next try picks another one if several are listed.
-RTC_NOINIT_ATTR uint8_t  homeTriedBssid[6];
+// Failed tries in a row, for walking the HOME_WIFI_BSSID list (valid with
+// maintRetryMagic). Not capped like maintRetryCount (that one sets the back-off
+// and stops at 16), so the walk never stalls on one access point.
+RTC_NOINIT_ATTR uint32_t homeJoinTurn;
 uint32_t homeRetryAt               = 0;     // after a failed join: not before this (millis)
 // Set while the web page is up, so a crash there is recognised on reboot.
 RTC_NOINIT_ATTR uint32_t webActiveMagic;
@@ -6826,9 +6826,10 @@ static void maintExit(const char* why, uint8_t how) {
   maintLockMagic = (how == MAINT_EXIT_LOCK) ? MAINT_LOCK_MAGIC
                  : (how == MAINT_EXIT_LEAVE) ? MAINT_LEAVE_MAGIC : 0;
   if (how == MAINT_EXIT_RETRY) {
-    if (maintRetryMagic != MAINT_RETRY_MAGIC) maintRetryCount = 0;
+    if (maintRetryMagic != MAINT_RETRY_MAGIC) { maintRetryCount = 0; homeJoinTurn = 0; }
     maintRetryMagic = MAINT_RETRY_MAGIC;
     if (maintRetryCount < 16) ++maintRetryCount;
+    ++homeJoinTurn;
   } else {
     maintRetryMagic = 0;
   }
@@ -6875,28 +6876,22 @@ static void roadEnter(uint32_t now) {
 // handshake that can be cracked offline, so the name alone is never enough.
 // Returns false when there is nothing it may join (a HOME_WIFI_BSSID it could
 // not read): then it does not try at all.
-// Which listed access point to join (index into homeBssidList), given the one
-// heard most recently. Heard = it is beaconing, so normally that one. Not when
-// it is the one the last, failed join went to (beaconing but not taking us:
-// out of reach from the driveway, overloaded): then the next listed one, and
-// the next after that on the following try. A fallback inside one try (the
-// fast join to the heard one did not connect) goes to it again on every
-// channel the first time - usually only the channel was off - and to the next
-// one when that same one already failed the try before.
+// Which listed access point to join (index into homeBssidList). The first
+// try goes to the one heard most recently (it is beaconing), and so does that
+// try's fallback (on every channel: usually only the channel was off). Each
+// failed try after that moves one further down the list from it, wrapping
+// round: heard, heard + 1, heard + 2 ... so every listed one gets its turn
+// (one that is heard from the driveway but will not take us, one out of reach).
 static int homeListedIndex(const uint8_t* b) {
   for (uint8_t i = 0; i < homeBssidCount; ++i)
     if (memcmp(homeBssidList[i], b, 6) == 0) return i;
   return -1;
 }
 static uint8_t homeJoinPick(const uint8_t* heardBssid) {
-  const bool retry = maintRetryMagic == MAINT_RETRY_MAGIC && maintRetryCount > 0;
-  const int failed = retry ? homeListedIndex(homeTriedBssid) : -1;
+  const uint32_t turn = (maintRetryMagic == MAINT_RETRY_MAGIC) ? homeJoinTurn : 0;
   const int heard = homeListedIndex(heardBssid);
-  if (heard >= 0 && (heard != failed || homeBssidCount == 1)) return static_cast<uint8_t>(heard);
-  if (failed >= 0) return static_cast<uint8_t>((failed + 1) % homeBssidCount);
-  return static_cast<uint8_t>((retry ? maintRetryCount : 0) % homeBssidCount);
+  return static_cast<uint8_t>((static_cast<uint32_t>(heard >= 0 ? heard : 0) + turn) % homeBssidCount);
 }
-static void homeJoinTried(const uint8_t* b) { memcpy(homeTriedBssid, b, 6); }
 
 static bool homeJoinAnyChannel() {
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);   // finds it on whatever channel it is on
@@ -6914,7 +6909,6 @@ static bool homeJoinAnyChannel() {
   portEXIT_CRITICAL(&homeBestMux);
   const uint8_t pick = homeJoinPick(bssid);
   memcpy(bssid, homeBssidList[pick], 6);
-  homeJoinTried(bssid);
   Console.printf("[HOME] joining listed access point %u of %u (%02X:%02X:%02X:%02X:%02X:%02X)\n",
                  static_cast<unsigned>(pick + 1), static_cast<unsigned>(homeBssidCount),
                  bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5]);
@@ -7008,7 +7002,7 @@ static void maintEnter(uint32_t now, const char* why) {
   maintFastJoin = (ch >= 1 && ch <= 14 && (millis() - bestAt) < 10000UL);
   if (maintFastJoin && homeBssidFilter && homeBssidCount > 1 && homeListedIndex(bssid) >= 0 &&
       homeJoinPick(bssid) != homeListedIndex(bssid))
-    maintFastJoin = false;                     // that one failed the last try: another listed one, by scan
+    maintFastJoin = false;                     // this try's turn is another listed one: by scan
   // Parked at home: Bluetooth scanning shares the one radio with Wi-Fi, so it
   // pauses from the start of joining (it used to pause only once joined, for
   // the upload). Every way out of home mode reboots, which restarts it.
@@ -7021,7 +7015,6 @@ static void maintEnter(uint32_t now, const char* why) {
     // scan method the channel is only where the scan STARTS - it still swept
     // every channel first, which took ~5 s of every arrival (assoc_ms).
     WiFi.setScanMethod(WIFI_FAST_SCAN);
-    homeJoinTried(bssid);
     WiFi.begin(HOME_WIFI_SSID, HOME_WIFI_PASSWORD, ch, bssid);
   } else {
     homeJoinAnyChannel();
@@ -8281,9 +8274,10 @@ void setup() {
     // (20 s, 40 s ... 5 min) and try again. It used to lock home mode until
     // you drove away, so in the driveway only a power cycle got it back.
     if (crashedInWeb) {
-      if (maintRetryMagic != MAINT_RETRY_MAGIC) maintRetryCount = 0;
+      if (maintRetryMagic != MAINT_RETRY_MAGIC) { maintRetryCount = 0; homeJoinTurn = 0; }
       maintRetryMagic = MAINT_RETRY_MAGIC;
       if (maintRetryCount < 16) ++maintRetryCount;
+      ++homeJoinTurn;
       homeNoTxBoost = (esp_reset_reason() == ESP_RST_BROWNOUT);   // the supply sagged: no extra power
     }
     if ((sw || crashedInWeb) && maintRetryMagic == MAINT_RETRY_MAGIC && !homeLocked) {
@@ -8296,6 +8290,7 @@ void setup() {
     } else {
       maintRetryMagic = 0;               // power cut or a clean start: no back-off
       maintRetryCount = 0;
+      homeJoinTurn = 0;
     }
   }
   if (homeLocked) homeLog(millis(), "boot: locked (%s)", homeLockLeave ? "drove off" : "Exit / idle after a sync");

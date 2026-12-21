@@ -73,15 +73,7 @@ jobs:
           #define OLED_TALL          1
           H
 
-      - name: Compile (with BLE 5, as the builder does)
-        run: |
-          arduino-cli compile --fqbn "$FQBN" --warnings default \
-            --build-property "compiler.c.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
-            --build-property "compiler.cpp.extra_flags=-DCONFIG_BT_NIMBLE_EXT_ADV=1 -DMYNEWT_VAL_BLE_EXT_ADV=1" \
-            airwatch_v2
-
-      - name: Compile with no extra flags, as the Arduino IDE does (build_opt.h must switch BLE 5 on, or it stops)
-        if: matrix.config == 'no-secrets'
+      - name: Compile (no extra flags, as the builder and the Arduino IDE do; build_opt.h switches BLE 5 on, or it stops)
         run: arduino-cli compile --fqbn "$FQBN" --warnings default airwatch_v2
 
       - name: Link test (CRC and frame reader, with AddressSanitizer)
