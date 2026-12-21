@@ -279,6 +279,55 @@ def name_pattern(name):
     return m.group(1) + "###"
 
 
+# The finder's hints about what a candidate most likely is. Common consumer
+# things (phones and their hotspots, home ISP routers, printers, TVs, earbuds,
+# phone makers' Bluetooth) are everywhere, so with few police sightings they
+# can top the list by chance: tagged, and their score halved (still listed).
+# Car infotainment is tagged but keeps its score: police cars carry the same
+# systems (GM in a Tahoe, Ford SYNC in an Explorer), so it can be a real lead.
+_CONSUMER_NAME = re.compile(
+    r"IPHONE|IPAD|'S PHONE|ANDROIDAP|^ANDROID|GALAXY|PIXEL|^MOTO G|ONEPLUS|^DIRECT-|XFINITY|SPECTRUM|^ATT|^ATTWIFI|"
+    r"FIOS|VERIZON_|CENTURYLINK|^COX|NETGEAR|^TP-LINK|LINKSYS|^ORBI|^EERO|GOOGLE ?(NEST|WIFI|HOME)|STARBUCKS|"
+    r"MCDONALDS|^HP-|^HP |EPSON|CANON|BROTHER|ROKU|CHROMECAST|FIRETV|FIRE TV|BRAVIA|SAMSUNG|\[TV\]|^LG |"
+    r"^RING|^BLINK|^WYZE|^TESLA|GUEST", re.I)
+_CAR_NAME = re.compile(r"GMINFO|CHEVROLET|^MY ?CHEVY|ONSTAR|FORD|SYNC ?[0-9]?|UCONNECT|^MYSPIN|TOYOTA|HONDA|HYUNDAI|"
+                       r"\bKIA\b|NISSAN|SUBARU|AUDI|VOLKSWAGEN|\bVW\b|\bBMW\b|MERCEDES|CARPLAY|ANDROID AUTO", re.I)
+_CONSUMER_BT_NAME = re.compile(r"IPHONE|IPAD|GALAXY|AIRPODS|BEATS|PIXEL|JBL|BOSE|SONY|FITBIT|GARMIN|WATCH(?!GUARD)|BUDS|"
+                               r"\[TV\]|TILE|ROKU|ECHO|ALEXA|SAMSUNG|SKULLCANDY", re.I)
+_CONSUMER_CID = {"004C": "Apple", "0075": "Samsung", "00E0": "Google", "0006": "Microsoft", "0087": "Garmin",
+                 "0157": "Huami (fitness bands)", "038F": "Xiaomi", "02E5": "Espressif (smart plugs, IoT)"}
+_CONSUMER_VENDOR = re.compile(r"APPLE|SAMSUNG ELECTRONICS|GOOGLE|AMAZON|ROKU|SONOS|XIAOMI|HUAWEI|ONEPLUS|"
+                              r"LG ELECTRONICS|VIZIO|ECOBEE|ARLO|WYZE|RING", re.I)
+
+
+def common_hint(typ, val):
+    """("consumer" | "car", what it looks like) for a finder candidate, or (None, None)."""
+    v = str(val or "")
+    # anything the board's own name signatures call police / MAYBE is never "consumer"
+    if typ in ("Network name", "Searched-for name", "Name pattern", "Bluetooth name") and \
+            fleet.decide(v.replace("###", "000"))[0] in ("police", "maybe"):
+        return None, None
+    if re.search(r"AXON|TASER|WATCHGUARD|MOTOROLA SOL|GETAC|PANASONIC|CRADLEPOINT|SIERRA|PEPLINK|PEPWAVE", v, re.I):
+        return None, None
+    if typ in ("Network name", "Searched-for name", "Name pattern", "WPS device"):
+        if _CAR_NAME.search(v):
+            return "car", "car infotainment (police cars carry it too)"
+        if _CONSUMER_NAME.search(v):
+            return "consumer", "common consumer name (phone, home router, printer or TV)"
+    elif typ == "Bluetooth name":
+        if _CAR_NAME.search(v):
+            return "car", "car Bluetooth (police cars carry it too)"
+        if _CONSUMER_BT_NAME.search(v):
+            return "consumer", "common consumer gadget (phone, earbuds, watch, TV)"
+    elif typ in ("Bluetooth company", "Bluetooth maker data"):
+        cid = v.split(":")[0].upper()
+        if cid in _CONSUMER_CID:
+            return "consumer", f"{_CONSUMER_CID[cid]}: in most phones / gadgets"
+    elif typ == "Vendor" and _CONSUMER_VENDOR.search(v):
+        return "consumer", "consumer electronics maker"
+    return None, None
+
+
 def is_random(mac):
     h = (mac or "").replace(":", "")
     return len(h) >= 2 and h[1] in "2367ABEFabef"   # locally administered bit
@@ -1829,13 +1878,19 @@ class Store:
             # many places: something every car or house has (lift ~1) scores ~0
             # however many places it turns up in, instead of topping the list.
             # Fewer than 3 drives ranks lower: two can be a coincidence.
+            common, why_common = common_hint(typ, val)
             score = (max(0.0, math.log2(lift)) * math.log2(1 + len(places))
-                     * (1.0 if len(drives) >= 3 else 0.5 if len(drives) == 2 else 0.3))
+                     * (1.0 if len(drives) >= 3 else 0.5 if len(drives) == 2 else 0.3)
+                     * (0.5 if common == "consumer" else 1.0))
+            # randomized (locally administered) addresses: a phone or hotspot changes it
+            # now and then, so several of them can be one device; counted apart
+            rnd = sum(1 for m in e["macs"] if is_random(m))
             out.append({"type": typ, "value": val, "label": self._feature_label(typ, val),
                         "places": len(places), "drives": sorted(drives), "police_marks": len(pol_e),
                         "police_presses": len(e["police"]), "base_hits": len(base_e), "base_of": n_b,
                         "lift": round(lift, 1), "score": round(score, 2),
-                        "caught": e["caught"], "devices": len(e["macs"]), "examples": e["ex"],
+                        "caught": e["caught"], "devices": len(e["macs"]) - rnd, "random_addresses": rnd,
+                        "common": common, "common_why": why_common, "examples": e["ex"],
                         "early": len(drives) < 3,      # fewer than 3 drives: could be coincidence
                         "suggest": self._suggest(typ, val, e["macs"])})
         out.sort(key=lambda x: -x["score"])

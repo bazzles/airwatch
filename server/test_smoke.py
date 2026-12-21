@@ -180,6 +180,8 @@ with tempfile.TemporaryDirectory() as d:
     assert get("/firmware/current.bin")[1] == image
     assert get("/firmware?have=dev&bad=x1.beef")[0] == 200
     assert json.loads(get("/api/firmware")[1])["board"]["bad"] == "x1.beef"
+    assert get("/firmware?have=dev&bad=x1.beef&bad_why=no_home")[0] == 200     # a build that never reached home
+    assert json.loads(get("/api/firmware")[1])["board"]["bad_why"] == "no_home"
 
     # the three-board build's helpers: their own builds, and what each says it runs
     assert get("/firmware?board=bt&have=dev")[0] == 404          # none built yet
@@ -724,3 +726,16 @@ WIFI 3C:22:FB:00:00:01 frames=P ch=6 rssi=-50 secs=3 ago=100ms first=900ms ssid=
     assert "Engine 12" not in fn                # only searched for (a probe), never broadcast
     assert list(fn)[0] == "HenricoFire"         # what the board actually silenced comes first
 print("fleet rules: server copy = board code, cases and the silenced list")
+
+# Finder hints: common consumer names are tagged (score halved), car infotainment is tagged
+# only, and nothing that names police gear is ever called "consumer".
+import store as _st2
+assert _st2.common_hint("Network name", "iPhone")[0] == "consumer"
+assert _st2.common_hint("WPS device", "gm/gminfo36/gminfo36/full_gminfo36_ga")[0] == "car"
+assert _st2.common_hint("Bluetooth name", "WatchGuard 4RE") == (None, None)
+assert _st2.common_hint("Bluetooth name", "Apple Watch")[0] == "consumer"
+assert _st2.common_hint("Network name", "Sheriff Guest") == (None, None)       # a police name wins
+assert _st2.common_hint("Network name", "NextDVP-###") == (None, None)
+assert _st2.common_hint("Bluetooth maker data", "004C:1202")[0] == "consumer"
+print("finder hints: consumer / car, police names never consumer")
+

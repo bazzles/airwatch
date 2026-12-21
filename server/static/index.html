@@ -310,7 +310,7 @@ async board(){
    <div class="card"><b>Firmware</b><p class="msg">${cur
      ?`Newest build: <b>${esc(cur.build)}</b>${cur.message?" &ndash; "+esc(cur.message):""} (built ${esc(cur.built_at?when(cur.built_at):"?")}, ${(cur.size/1024|0)} KB, <a href="firmware/current.bin">download</a>).`
      :"No build yet: add the airwatch-builder service (README: Automatic firmware updates)."}
-     ${bd&&bd.bad?`<br><span class="t-HIGH">The board went back to its previous firmware: build ${esc(bd.bad)} crashed after installing, and it won't install that one again.</span><br>`:""}
+     ${bd&&bd.bad?`<br><span class="t-HIGH">The board went back to its previous firmware: build ${esc(bd.bad)} ${bd.bad_why==="no_home"?"never reached the receiver at home (the previous build did)":"crashed after installing"}, and it won't install that one again (a newer one installs as usual).</span><br>`:""}
      ${bd?` The board last checked in ${esc(when(bd.at))} running <b class="${cur&&bd.have===cur.build?"":"t-LOW"}">${esc(bd.have||"?")}</b>${cur&&bd.have===cur.build?" (current)":cur?" (updates on its next arrival)":""}.`:""}
      ${b?` Builder: ${esc(b.result)} at ${esc(when(b.at))}${b.error?`<br><span class="t-HIGH">${esc(b.error)}</span>`:""}.`:""}</p>
      ${[["bt","Bluetooth board"],["c5","5 GHz board"]].map(([k,name])=>{const c=fw[k],h=fw["board_"+k],r=fw["builder_"+k];if(!c&&!h&&!r)return"";
@@ -434,20 +434,24 @@ async finder(){
    since background samples leave it out. Fewer than 3 drives ranks lower.
    Top of the list = heard at police sightings in several places and rarely otherwise: a candidate signature.
    "Already caught" = it already makes the board alert (silenced Fire/EMS and quiet routers don't count). "Too early" = seen at police marks on fewer than
-   3 different drives: wait for more before trusting it. Wi-Fi fingerprints and Bluetooth maker data are recorded for discovery only; nothing alerts on them yet. Copy the suggested line and send it to Claude (or edit the firmware) to add it, at MAYBE first.`)}
+   3 different drives: wait for more before trusting it. Wi-Fi fingerprints and Bluetooth maker data are recorded for discovery only; nothing alerts on them yet. Copy the suggested line and send it to Claude (or edit the firmware) to add it, at MAYBE first.
+   <b>Common consumer</b> = phones and their hotspots, home routers, printers, TVs, earbuds, Apple / Samsung / Google Bluetooth: everywhere, so with
+   few police sightings they can rank high by chance; their score is halved (still listed). <b>Car</b> = car infotainment: tagged but not lowered,
+   since police cars carry the same systems. <b>Addresses</b> = how many different addresses showed it; "random" ones are made up by phones and
+   hotspots and change now and then, so several random addresses can be one device.`)}
    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><input type="search" class="tabq" id="fq">
    <select id="ft" style="max-width:220px"><option value="">All kinds</option>${types.map(t=>`<option>${esc(t)}</option>`).join("")}</select>
-   <label class="msg" style="margin:0"><input type="checkbox" id="fn"> hide already caught</label><label class="msg" style="margin:0"><input type="checkbox" id="fm"> only 2+ places</label></div>
+   <label class="msg" style="margin:0"><input type="checkbox" id="fn"> hide already caught</label><label class="msg" style="margin:0"><input type="checkbox" id="fm"> only 2+ places</label><label class="msg" style="margin:0"><input type="checkbox" id="fc"> hide common consumer</label></div>
    <div class="scroll"><table><thead><tr><th class="s">Score</th><th class="s">Kind</th><th class="s">Value</th><th class="s">Police places</th><th class="s">Police drives</th>
-   <th class="s">Elsewhere</th><th class="s">Lift</th><th class="s">Devices</th><th>Suggested signature</th></tr></thead><tbody id="fb"></tbody></table></div>`;
-  const draw=()=>{const q=$("#fq").value.toLowerCase(),t=$("#ft").value,hc=$("#fn").checked,mp=$("#fm").checked;
-   const rows=f.candidates.filter(c=>(!t||c.type===t)&&(!hc||!c.caught)&&(!mp||c.places>1)&&(!q||JSON.stringify(c).toLowerCase().includes(q)));
+   <th class="s">Elsewhere</th><th class="s">Lift</th><th class="s" title="Different addresses that showed it; random ones can be the same device">Addresses</th><th>Suggested signature</th></tr></thead><tbody id="fb"></tbody></table></div>`;
+  const draw=()=>{const q=$("#fq").value.toLowerCase(),t=$("#ft").value,hc=$("#fn").checked,mp=$("#fm").checked,nc=$("#fc").checked;
+   const rows=f.candidates.filter(c=>(!t||c.type===t)&&(!hc||!c.caught)&&(!mp||c.places>1)&&(!nc||c.common!=="consumer")&&(!q||JSON.stringify(c).toLowerCase().includes(q)));
    $("#fb").innerHTML=rows.map(c=>`<tr><td>${c.score}</td><td>${esc(c.type)}</td><td><b>${esc(c.value)}</b>${c.label?`<div class="msg">${esc(c.label)}</div>`:""}
-    ${c.caught?'<div class="t-LOW">already caught</div>':""}${c.early?'<div class="msg" title="Seen on fewer than 3 different drives: could still be coincidence">too early (fewer than 3 drives)</div>':""}<div class="mac">${c.examples.map(x=>`${esc(x.mac)} ${x.rssi??""} (D${x.drive}·${x.mark})`).join("<br>")}</div></td>
-    <td>${c.places}</td><td data-v="${c.drives.length}">${c.drives.join(", ")}</td><td data-v="${c.base_hits}" title="${c.base_of!=null&&c.base_of!==f.baseline_snapshots?"Phone-type Bluetooth: compared with other marks only (the board leaves phone adverts out of background samples)":""}">${c.base_hits} of ${c.base_of??f.baseline_snapshots}</td><td>${c.lift}</td><td>${c.devices}</td>
+    ${c.caught?'<div class="t-LOW">already caught</div>':""}${c.early?'<div class="msg" title="Seen on fewer than 3 different drives: could still be coincidence">too early (fewer than 3 drives)</div>':""}${c.common?`<div><span class="tag" style="background:${c.common==="car"?"var(--echo)":"var(--none)"}" title="${esc(c.common_why||"")}">${c.common==="car"?"car":"common consumer"}</span></div>`:""}<div class="mac">${c.examples.map(x=>`${esc(x.mac)} ${x.rssi??""} (D${x.drive}·${x.mark})`).join("<br>")}</div></td>
+    <td>${c.places}</td><td data-v="${c.drives.length}">${c.drives.join(", ")}</td><td data-v="${c.base_hits}" title="${c.base_of!=null&&c.base_of!==f.baseline_snapshots?"Phone-type Bluetooth: compared with other marks only (the board leaves phone adverts out of background samples)":""}">${c.base_hits} of ${c.base_of??f.baseline_snapshots}</td><td>${c.lift}</td><td data-v="${c.devices+(c.random_addresses||0)}">${c.devices}${c.random_addresses?` <span class="msg" title="Random addresses: phones and hotspots make these up and change them, so they can be fewer devices">+ ${c.random_addresses} random</span>`:""}</td>
     <td><code>${esc(c.suggest)}</code> <button class="b" data-copy="${esc(c.suggest)}">copy</button></td></tr>`).join("")
     ||'<tr><td colspan="9" class="msg">Nothing yet: needs marks where you saw police.</td></tr>'};
-  ["fq","ft","fn","fm"].forEach(id=>$("#"+id).oninput=draw);draw();
+  ["fq","ft","fn","fm","fc"].forEach(id=>$("#"+id).oninput=draw);draw();
   $("#fb").onclick=e=>{const b=e.target.closest("[data-copy]");if(!b)return;copyText(b.dataset.copy).then(()=>{b.textContent="copied";setTimeout(()=>b.textContent="copy",1200)},()=>{b.textContent="select & copy by hand"})};
 },
 async journal(){
@@ -693,7 +697,7 @@ function chipOff(k,c,h){
   return `the main board says it is a XIAO ${esc(h.chip.toUpperCase())}, the newest build is for the ${esc((c.chip||"s3").toUpperCase())}: the builder makes a ${esc(h.chip.toUpperCase())} build next, and it goes over at the next arrival.`}
 function boardProblems(fw,dr,rs,hl){
   const out=[],cur=fw.current,bd=fw.board,b=fw.builder,recent=s=>{const d=new Date((s||"").slice(0,10)+"T12:00:00");return !isNaN(d)&&(Date.now()-d)<7*864e5};
-  if(bd&&bd.bad)out.push({bad:1,html:`The board went back to its previous firmware (build ${esc(bd.bad)} crashed after installing).`});
+  if(bd&&bd.bad)out.push({bad:1,html:`The board went back to its previous firmware (build ${esc(bd.bad)} ${bd.bad_why==="no_home"?"never reached the receiver at home":"crashed after installing"}).`});
   if(b&&b.error)out.push({bad:1,html:`Builder error: ${esc(b.error)}`});
   if(cur&&bd&&bd.have!==cur.build)out.push({html:`Board runs ${esc(bd.have||"?")}; newest is ${esc(cur.build)} (installs on its next arrival home).`});
   // the three-board build's helpers: their builds, a build they would not keep, one waiting to go over
