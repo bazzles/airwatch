@@ -83,7 +83,7 @@ STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 STORE = None
 UPLOAD_LOCK = threading.Lock()   # one upload at a time: file names and all-*.log appends
 MAX_BYTES = 16 * 1024 * 1024
-KINDS = {"marks", "alerts", "samples", "resets", "arrival", "homelog"}
+KINDS = {"marks", "alerts", "samples", "seen", "resets", "arrival", "homelog"}
 FIRMWARE = os.path.join(DATA, "firmware")
 QUIET = os.path.join(DATA, "quiet_routers.txt")
 QUIET_LOCK = threading.Lock()
@@ -338,12 +338,12 @@ def zlog_unpack(data, limit):
 
 # ---- records in the uploaded logs, for deleting a drive or a mark ----
 def log_records(text):
-    """A log split into records, each a list of lines: a #MARK / #SAMPLE block
-    with the device lines under it, or any other line on its own (#NOTE, a
+    """A log split into records, each a list of lines: a #MARK / #SAMPLE / #SEEN
+    block with the device lines under it, or any other line on its own (#NOTE, a
     journal "A ..." line, a home Wi-Fi or arrival line)."""
     out, block = [], None
     for line in text.splitlines(keepends=True):
-        if line.startswith(("#MARK ", "#SAMPLE ")):
+        if line.startswith(("#MARK ", "#SAMPLE ", "#SEEN ")):
             block = [line]
             out.append(block)
         elif block is not None and not line.startswith(("#", "A ")):
@@ -954,7 +954,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         if url.path == "/healthz":          # before the password: Docker's health check has none
-            return self.reply(200, "ok zlib zblocks")  # the board may send compressed uploads / stored blocks
+            return self.reply(200, "ok zlib zblocks seen")  # compressed uploads, stored blocks, the full record
         if url.path == "/firmware":         # the board: token, not the page password
             return self.firmware(urllib.parse.parse_qs(url.query))
         if url.path == "/quiet":
@@ -979,6 +979,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, f.read(), "text/html; charset=utf-8")
         if rel in api:
             return self.json(api[rel]())
+        if rel == "api/seen":            # the full record, filtered (it is big: always a drive, a device or a search)
+            drive = _q_int(q, "drive")
+            mac = q.get("mac", [""])[0].strip()
+            text = q.get("q", [""])[0].strip()
+            if drive is None and not mac and not text:
+                return self.reply(400, "need drive=, mac= or q=")
+            return self.json(STORE.seen(drive=drive, mac=mac or None, q=text or None,
+                                        limit=_q_int(q, "limit") or 2000))
         if rel == "api/track":
             try:
                 return self.json(STORE.track(int(q.get("drive", ["0"])[0] or 0)))

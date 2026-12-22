@@ -9,6 +9,7 @@ Mark log:
 Alert journal:
   A drive=.. up=.. time=.. tier=.. src=.. mac=.. best=.. ... at=lat,lon mph=.. why=[..]
 """
+import datetime
 import re
 
 _KV = re.compile(r'(\w+)=("([^"]*)"|\[[^\]]*\]|\S+)')
@@ -120,6 +121,71 @@ def parse_marks(text):
                 "raw": line,
             })
     return marks, notes
+
+
+def _seconds(v):
+    """'845s' -> 845"""
+    if v is None:
+        return None
+    return _int(str(v).rstrip("s"))
+
+
+def parse_seen(text):
+    """The full record: #SEEN blocks, each a header (drive, uptime and, with a
+    clock, time= / lat= / lon=) and one line per device per stay in range:
+      WIFI <mac> frames=BP ch=6 rssi=<best> secs=<n> start=<s> dur=<s> best_at=<s>
+           [ssid= probes= joined= peer= wps= vie= fp= apch= hidden=] [at=lat,lon mph=] [from=lat,lon]
+           [ongoing=yes] [cut=yes]
+      BLE  <mac> addr=random rssi= secs= start= dur= best_at= [name= cid= svc= adv=] ... [phone=yes]
+    start / best_at are seconds since power-on; "t0" is the clock time of
+    power-on from the block header when it has one, so the reader can turn them
+    into times. ongoing = still in range when written (a later line for the same
+    stay replaces it)."""
+    out, hdr = [], None
+    for raw in text.splitlines():
+        line = raw.rstrip("\r")
+        if not line:
+            continue
+        if line.startswith("#SEEN"):
+            d = kv(line)
+            up = _seconds(d.get("uptime"))
+            t0 = None
+            if d.get("time") and up is not None:
+                try:
+                    t = datetime.datetime.fromisoformat(d["time"].replace("Z", "+00:00"))
+                    t0 = t.timestamp() - up
+                except ValueError:
+                    t0 = None
+            hdr = {"drive": _int(d.get("drive")), "t0": t0}
+            continue
+        if hdr is None or line.startswith("#"):
+            continue
+        parts = line.split(None, 2)
+        if len(parts) < 2 or parts[0] not in ("WIFI", "BLE"):
+            continue
+        d = kv(parts[2] if len(parts) > 2 else "")
+        start, dur = _seconds(d.get("start")), _seconds(d.get("dur"))
+        if start is None:
+            continue
+        lat, lon = _latlon(d.get("at"))
+        flat, flon = _latlon(d.get("from"))
+        out.append({
+            "drive": hdr["drive"], "kind": parts[0], "mac": parts[1].upper(),
+            "start": start, "dur": dur or 0, "best_at": _seconds(d.get("best_at")),
+            "t0": hdr["t0"], "best": _int(d.get("rssi")), "secs": _int(d.get("secs")),
+            "ch": _int(d.get("ch")), "apch": _int(d.get("apch")), "frames": d.get("frames"),
+            "ssid": d.get("ssid"), "name": d.get("name"), "addr": d.get("addr"),
+            "cid": d.get("cid"), "svc": d.get("svc"), "adv": d.get("adv"), "wps": d.get("wps"),
+            "vie": d.get("vie"), "fp": (d.get("fp") or "").upper() or None,
+            "peer": (d.get("peer") or "").upper() or None,
+            "probes": [x for x in (d.get("probes") or "").split("|") if x] or None,
+            "joined": [x for x in (d.get("joined") or "").split("|") if x] or None,
+            "hidden": d.get("hidden") == "yes", "phone": d.get("phone") == "yes",
+            "lat": lat, "lon": lon, "mph": _float(d.get("mph")) if d.get("at") else None,
+            "from_lat": flat, "from_lon": flon,
+            "ongoing": d.get("ongoing") == "yes", "cut": d.get("cut") == "yes",
+        })
+    return out
 
 
 def parse_alerts(text):

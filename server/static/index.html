@@ -428,7 +428,7 @@ async finder(){
   const types=[...new Set(f.candidates.map(c=>c.type))].sort();
   $("#finder").innerHTML=`${help(`Every detail the board logged about each device (network names, names it searched for, vendor, codes in its
    beacons, WPS model, Bluetooth company / services / name), counted where you saw police
-   (${f.police_snapshots} sightings) versus everywhere else (${f.baseline_snapshots} other marks and background samples). Several presses within
+   (${f.police_snapshots} sightings) versus everywhere else (${f.baseline_snapshots} other marks and background samples${f.baseline_windows?`, ${f.baseline_windows} of them 30-second stretches of the full record on ${f.baseline_record_drives} drive${f.baseline_record_drives===1?"":"s"}`:""}). Several presses within
    2 minutes on one drive count as one sighting. <b>Score</b> = how much more common at police sightings than elsewhere (lift), times how many
    places: something every house or phone has scores about 0. Phone-type Bluetooth (Apple, Microsoft, Samsung) is compared with other marks only,
    since background samples leave it out. Fewer than 3 drives ranks lower.
@@ -623,15 +623,22 @@ async function driveView(arg){
   driveOpen=null;const newest=ds.length?ds[0].drive:0,seen=+(store.get("aw_seen_drive")||0);
   const by=(arr,k)=>arr.reduce((o,x)=>((o[x[k]]=o[x[k]]||[]).push(x),o),{});
   const al=by(j.alerts,"drive"),mk=by(ms,"drive");
-  el.innerHTML=`<p class="msg">${ds.length} drives, newest first. Tap one for its map and everything that alerted, in order.</p>
-   <div class="scroll"><table><thead><tr><th class="s">Drive</th><th class="s">When</th><th class="s">How long</th><th class="s">POLICE</th><th class="s">MAYBE</th><th>Marks</th></tr></thead><tbody>
+  el.innerHTML=`<div class="card"><b>Find a device in the full record</b> <span class="msg">every drive: a whole address, its first bytes (one maker, e.g. 00:30:44), or part of a network / Bluetooth name</span><br>
+   <input id="seenq" placeholder="00:30:44 or AA:BB:CC:DD:EE:FF or a name" style="width:320px;max-width:100%;margin-top:6px"> <button class="b" id="seengo">find</button><div id="seenres"></div></div>
+   <p class="msg">${ds.length} drives, newest first. Tap one for its map and everything that alerted, in order.</p>
+   <div class="scroll"><table><thead><tr><th class="s">Drive</th><th class="s">When</th><th class="s">How long</th><th class="s">POLICE</th><th class="s">MAYBE</th><th class="s" title="Different devices the full record heard (newer boards)">Devices</th><th>Marks</th></tr></thead><tbody>
    ${ds.map(d=>{const a=al[d.drive]||[],m=mk[d.drive]||[],len=d.first&&d.last?(new Date(d.last)-new Date(d.first))/1000:null;
      const n=t=>a.filter(x=>x.tier===t).length;
      return `<tr class="click" data-d="${d.drive}"><td data-v="${d.drive}"><b>${d.drive}</b>${d.drive>seen&&seen?' <span class="tag" style="background:var(--acc)">new</span>':""}</td>
       <td data-v="${esc(d.first||"")}">${d.first?`${day(d.first)}, ${hm(d.first)}${d.last&&d.last!==d.first?"–"+hm(d.last):""}`:'<span class="msg">no GPS time</span>'}</td>
       <td data-v="${len??-1}">${len!=null?dur(len):""}</td><td data-v="${n("HIGH")}" class="${n("HIGH")?"t-HIGH":""}">${n("HIGH")||""}</td><td data-v="${n("LOW")}">${n("LOW")||""}</td>
-      <td>${m.map(x=>kindTag(x.kind)).join(" ")}</td></tr>`}).join("")||'<tr><td colspan="6" class="msg">No drives yet.</td></tr>'}</tbody></table></div>`;
+      <td data-v="${d.seen_devices??-1}">${d.seen_devices??""}</td><td>${m.map(x=>kindTag(x.kind)).join(" ")}</td></tr>`}).join("")||'<tr><td colspan="7" class="msg">No drives yet.</td></tr>'}</tbody></table></div>`;
   el.querySelector("tbody").onclick=e=>{const tr=e.target.closest("tr[data-d]");if(tr)show("drives",tr.dataset.d)};
+  const seenFind=async()=>{const v=$("#seenq").value.trim();if(!v)return;const mac=/^[0-9a-f]{2}(:[0-9a-f]{2}){0,5}:?$/i.test(v);
+    $("#seenres").innerHTML='<p class="msg">looking…</p>';
+    try{const rows=await get("api/seen?"+(mac?"mac=":"q=")+encodeURIComponent(mac?v.replace(/:$/,""):v)+"&limit=2000");$("#seenres").innerHTML=seenTable(rows,true)}
+    catch(err){$("#seenres").innerHTML=`<p class="msg">${esc(err.message)}</p>`}};
+  $("#seengo").onclick=seenFind;$("#seenq").onkeydown=e=>{if(e.key==="Enter")seenFind()};
   if(newest)store.set("aw_seen_drive",String(Math.max(seen,newest)));delete loaded.home;applySearch();
   }catch(e){el.innerHTML=`<p class="msg">${esc(e.message)}</p>`}}
 let driveSeq=0;   // the drive page opened last: a slower, older one's map must not land on it
@@ -648,15 +655,22 @@ async function driveDetail(n,ds,j,ms,dr){
    <div class="card"><b>Drive ${n}</b> <span class="msg">${d.first?`${day(d.first)}, ${hm(d.first)}–${hm(d.last)}${len!=null?" · "+dur(len):""}`:"no GPS time"}</span>
    <div class="msg" style="margin:6px 0 0">${cnt("HIGH")?`<span class="t-HIGH">${cnt("HIGH")} POLICE</span> · `:""}${cnt("LOW")} MAYBE${cnt("ECHO")?` · ${cnt("ECHO")} MINOR`:""}${cnt("QUIET")?` · ${cnt("QUIET")} quiet`:""}${cnt("IGNORED_FLEET")?` · ${cnt("IGNORED_FLEET")} silenced`:""}
     · ${marks.length} mark${marks.length===1?"":"s"} ${marks.map(m=>kindTag(m.kind)).join(" ")}
-    ${health?` · board: ${health.drops||health.ble_drops?`<span class="t-HIGH">${health.drops+health.ble_drops} target frames lost</span>`:"no frames lost"}${health.ble==="off"?' · <span class="t-HIGH">Bluetooth OFF</span>':""}${incompleteNote(health)?" · "+incompleteNote(health):""}${partialNote(health)?" · "+partialNote(health):""}`:""}</div>${driveSummary(alerts)}</div>
+    ${health?` · board: ${health.drops||health.ble_drops?`<span class="t-HIGH">${health.drops+health.ble_drops} target frames lost</span>`:"no frames lost"}${health.ble==="off"?' · <span class="t-HIGH">Bluetooth OFF</span>':""}${health.seen_lost?` · <span class="t-HIGH" title="The full record could not keep these (storage nearly full, or no memory)">${health.seen_lost} full-record lines not kept</span>`:""}${incompleteNote(health)?" · "+incompleteNote(health):""}${partialNote(health)?" · "+partialNote(health):""}`:""}</div>${driveSummary(alerts)}</div>
    <div class="card" style="padding:8px"><div class="legend msg" style="margin:0 0 6px">${legend()}<span><i class="dot" style="background:#5aa9ff"></i>route (from background samples, marks and alerts)</span></div><div id="dmap"></div></div>
    <div class="card"><b>What happened, in order</b><p class="msg">Alerts (tap one for its signal over time) and your marks (tap one for everything heard, or to fix it).</p>
    <div class="scroll"><table><thead><tr>${JHEAD.replace(/ class="s"/g,"")}</tr></thead><tbody id="dt">
    ${items.map(x=>x.a?journalRow(x.a,x.i):markLine(x.m)).join("")||'<tr><td colspan="9" class="msg">Nothing alerted and no marks.</td></tr>'}
    </tbody></table></div></div>
+   ${d.seen_stays?`<div class="card"><b>Every device heard</b> <span class="msg">the full record: ${d.seen_devices} different devices, ${d.seen_stays} stays in range</span>
+    <button class="b" id="seenload">show them</button> <input id="seenflt" placeholder="filter: address, maker, name" style="width:220px;max-width:100%;display:none"><div id="seenlist"></div></div>`:""}
    <div class="card"><b>Delete this drive</b> <button class="b" id="deldrive">delete drive ${n}</button>
     <span class="msg">For a bench test or a false start. Everything logged for it (marks, alerts, samples, notes, home Wi-Fi lines) moves to
     <code>deleted/</code> on the receiver, wherever it was uploaded; nothing is erased, and it leaves every list, map and analysis.</span></div>`;
+  if($("#seenload"))$("#seenload").onclick=async()=>{const b=$("#seenload");b.disabled=true;b.textContent="loading…";
+    try{const rows=await get(`api/seen?drive=${n}&limit=20000`);b.style.display="none";const f=$("#seenflt");f.style.display="";
+     const draw=()=>{const v=f.value.trim().toLowerCase();$("#seenlist").innerHTML=seenTable(v?rows.filter(r=>[r.mac,r.vendor,r.ssid,r.name,(r.probes||[]).join(" ")].join(" ").toLowerCase().includes(v)):rows,false)};
+     f.oninput=draw;draw()}
+    catch(err){b.disabled=false;b.textContent="show them";alert(err.message)}};
   $("#deldrive").onclick=async()=>{
     const v=prompt(`Delete drive ${n}? Its ${alerts.length} alert(s) and ${marks.length} mark(s) leave every list and analysis.\nType ${n} to confirm.`);
     if(v===null)return;
@@ -732,6 +746,17 @@ function boardProblems(fw,dr,rs,hl){
   return out}
 
 // Fix a mis-tap or add a note: saved on the server, survives a database rebuild.
+// The full record: one row per device per stay in range (api/seen).
+function seenTable(rows,showDrive){
+  if(!rows.length)return '<p class="msg">Nothing in the full record matches.</p>';
+  const shown=rows.slice(0,3000),mi=s=>s>=60?Math.round(s/60)+" min":s+" s";
+  return `<p class="msg">${rows.length} stay${rows.length===1?"":"s"}${rows.length>shown.length?`, the newest ${shown.length} shown`:""}. Strongest = closest; "still there" = in range when it was written.</p>
+   <div class="scroll"><table><thead><tr>${showDrive?"<th>Drive</th>":""}<th>When</th><th>For</th><th>Strongest</th><th>Radio</th><th>Address</th><th>Maker</th><th>Name / network</th></tr></thead><tbody>
+   ${shown.map(r=>`<tr>${showDrive?`<td><a href="#drives/${r.drive}">${r.drive}</a></td>`:""}<td>${r.time?`${day(r.time)}, ${hm(r.time)}`:`${mi(r.start)} in`}</td>
+    <td>${mi(r.dur||0)}${r.ongoing?' <span class="msg">still there</span>':""}${r.cut?' <span class="msg" title="Pushed out of the board\'s recent table by a crowd">cut short</span>':""}</td>
+    <td>${r.best!=null?r.best+" dBm":""}</td><td>${r.kind==="BLE"?"Bluetooth":"Wi-Fi"+(r.ch?` ch ${r.apch||r.ch}`:"")}</td><td><code>${esc(r.mac)}</code></td><td>${esc(r.vendor||"")}</td>
+    <td>${esc(r.ssid||r.name||"")}${(r.probes||[]).length?` <span class="msg">searched: ${esc(r.probes.join(", "))}</span>`:""}${(r.joined||[]).length?` <span class="msg">joined: ${esc(r.joined.join(", "))}</span>`:""}</td></tr>`).join("")}
+   </tbody></table></div>`}
 function markFix(m){
   const cur=m.saw_effective,b=(v,l)=>`<button class="b" data-fix="${v}" style="${cur===v?"outline:2px solid var(--acc)":""}">${l}</button>`;
   return `<div class="fix" data-drive="${m.drive}" data-mark="${m.mark}" style="margin:6px 0 10px">

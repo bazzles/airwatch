@@ -215,8 +215,33 @@ automatically. It gives two 2 MB firmware slots (for wireless updates) and about
   6 hours of background samples and some 90 presses between uploads, more
   presses on shorter trips. The console's `l` and the board's Marks page show them as text; the
   receiver unpacks them on upload (it needs to be as new as the board).
-- When room runs low, background samples stop first, then marks, and the alert
-  journal last. From 80% full the screen shows `LOG nn%`: get home to upload.
+- When room runs low, background samples stop first, then the full record, then
+  marks, and the alert journal last. From 80% full the screen shows `LOG nn%`:
+  get home to upload.
+
+**The full record.** Besides marks and samples (snapshots: the 30 s before a
+press, and 30 s every 3 minutes), the board writes one line for every device
+it hears, once per stay in range: when the stay began and how long it lasted,
+the strongest signal and where you were then, where it began, and everything
+that identifies the device (names, network names it searched for or joined,
+vendor codes, the Bluetooth advert). A stay ends after 30 s unheard; a long
+one also gets a progress line every 5 minutes, so a power cut loses at most
+the last minute of finished stays and 5 minutes of open ones. Lines are kept
+in PSRAM and stored as one compressed block a minute; on the way into home
+Wi-Fi (before the upload) everything still open is written. Not recorded while
+parked at home. Needs PSRAM, and a receiver as new as the board (until then it
+stays on the board).
+- On the review page: each drive shows how many devices it passed, its page
+  lists every one of them (with a filter), and the Drives tab can search all
+  drives for an address, a maker's first bytes (`00:30:44`) or a name.
+- The signature finder counts "everywhere else" in 30-second stretches of the
+  full record (leaving out 5 minutes either side of a police press and any
+  alert), so a candidate's false-alarm rate comes from whole drives, not one
+  sample every 3 minutes.
+- Writes no longer pause the detector: a block goes to flash 4 KB at a time
+  with listening, alerts and sound running in between, the mark beep plays
+  after the save without cutting off an alert sound, and background samples
+  wait while something is alerting (from PR #2).
 
 ### secrets.h (optional)
 

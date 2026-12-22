@@ -20,6 +20,7 @@ import fleet
 import logparse
 
 SCHEMA_VERSION = 13   # 13: rebuilt once so rows of records the first drive delete moved away (whole files) go too
+# (the full record's table, seen, is new in the same layout: created on start, nothing to rebuild)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, kind TEXT, size INTEGER, ingested REAL);
@@ -47,7 +48,19 @@ CREATE TABLE IF NOT EXISTS alerts(
 CREATE INDEX IF NOT EXISTS alerts_mac ON alerts(mac);
 CREATE INDEX IF NOT EXISTS alerts_drive ON alerts(drive);
 CREATE INDEX IF NOT EXISTS alerts_tier ON alerts(tier);
+CREATE TABLE IF NOT EXISTS seen(
+  id INTEGER PRIMARY KEY, drive INT, kind TEXT, mac TEXT, start INT, dur INT, best_at INT, t0 REAL,
+  best INT, secs INT, ch INT, apch INT, frames TEXT, ssid TEXT, name TEXT, addr TEXT, cid TEXT, svc TEXT,
+  adv TEXT, wps TEXT, vie TEXT, fp TEXT, peer TEXT, probes TEXT, joined TEXT, hidden INT, phone INT,
+  lat REAL, lon REAL, mph REAL, from_lat REAL, from_lon REAL, ongoing INT, cut INT,
+  UNIQUE(drive, kind, mac, start));
+CREATE INDEX IF NOT EXISTS seen_mac ON seen(mac);
+CREATE INDEX IF NOT EXISTS seen_drive ON seen(drive);
 """
+
+SEEN_COLS = ("drive", "kind", "mac", "start", "dur", "best_at", "t0", "best", "secs", "ch", "apch", "frames",
+             "ssid", "name", "addr", "cid", "svc", "adv", "wps", "vie", "fp", "peer", "probes", "joined",
+             "hidden", "phone", "lat", "lon", "mph", "from_lat", "from_lon", "ongoing", "cut")
 
 KINDS = {("POLICE", "DURING_ALERT"): "hit", ("POLICE", "NO_ALERT"): "miss",
          ("NOTHING", "DURING_ALERT"): "false", ("NOTHING", "NO_ALERT"): "none",
@@ -192,6 +205,8 @@ QUIET_PLACEHOLDER = "Cradlepoint E-series"
 # Something that joined you later and stayed (a car behind you) is not this.
 SINCE_START_S = 120
 SINCE_START_MIN_S = 300
+SEEN_WINDOW_S = 30        # the finder's baseline unit from the full record: as long as a press covers
+SEEN_PRESS_GAP_S = 300    # windows this close to a police / not-sure press are not "elsewhere"
 
 
 def since_start(first_ms, uptime):
@@ -784,6 +799,7 @@ class Store:
                 n += c.execute(f"DELETE FROM marks WHERE id IN ({q})", part).rowcount
             if alerts_where:
                 n += c.execute(f"DELETE FROM alerts WHERE {alerts_where}", args).rowcount
+                n += c.execute(f"DELETE FROM seen WHERE {alerts_where}", args).rowcount   # a whole drive: its full record
             n += c.execute(f"DELETE FROM notes WHERE {notes_where}", nargs).rowcount
             # a file the deletion left empty was removed: no longer counted as read
             c.executemany("DELETE FROM files WHERE path = ?", [(p,) for p in emptied])
@@ -841,7 +857,7 @@ class Store:
     def ingest(self, path):
         name = os.path.basename(path)
         kind = ("marks" if "_marks" in name else "alerts" if "_alerts" in name
-                else "samples" if "_samples" in name else None)
+                else "samples" if "_samples" in name else "seen" if "_seen" in name else None)
         if not kind:
             return 0
         with self.lock, self.db() as c:
@@ -849,7 +865,21 @@ class Store:
                 return 0
             with open(path, encoding="utf-8", errors="replace") as f:
                 text = f.read()
-            if kind in ("marks", "samples"):
+            if kind == "seen":
+                # A progress line (ongoing) is replaced by a later, longer one for the same stay.
+                rows = []
+                for r in logparse.parse_seen(text):
+                    r = dict(r, probes="|".join(r["probes"]) if r["probes"] else None,
+                             joined="|".join(r["joined"]) if r["joined"] else None,
+                             hidden=int(r["hidden"]), phone=int(r["phone"]),
+                             ongoing=int(r["ongoing"]), cut=int(r["cut"]))
+                    rows.append(tuple(r[k] for k in SEEN_COLS))
+                cols = ",".join(SEEN_COLS)
+                upd = ",".join(f"{k}=excluded.{k}" for k in SEEN_COLS if k not in ("drive", "kind", "mac", "start"))
+                c.executemany(f"INSERT INTO seen({cols}) VALUES({','.join('?' * len(SEEN_COLS))}) "
+                              f"ON CONFLICT(drive, kind, mac, start) DO UPDATE SET {upd} "
+                              f"WHERE excluded.dur >= seen.dur", rows)
+            elif kind in ("marks", "samples"):
                 marks, notes = logparse.parse_marks(text)
                 for m in marks:
                     cur = c.execute(
@@ -1041,14 +1071,14 @@ class Store:
                 d = logparse.kv(r["header"] or "")
                 e = per.setdefault(r["drive"], {"drive": r["drive"], "drops": 0, "ble_drops": 0, "obs_dropped": 0,
                                                 "phone_shed": 0, "ie_over": 0, "evicted": 0, "recent_evicted": 0,
-                                                "queues": {}, "health": False,
+                                                "seen_lost": 0, "queues": {}, "health": False,
                                                 "ble": None, "ble_ext": 0, "ble_coded": 0})
                 if d.get("ble"):                 # newer firmware: was Bluetooth running at all?
                     e["health"] = True
                     if e["ble"] != "off":        # any mark with it off flags the drive
                         e["ble"] = d["ble"]
                 for k in ("drops", "ble_drops", "obs_dropped", "phone_shed", "ie_over", "evicted", "recent_evicted",
-                          "ble_ext", "ble_coded"):
+                          "seen_lost", "ble_ext", "ble_coded"):
                     try:
                         e[k] = max(e[k], int(d.get(k, 0)))
                     except ValueError:
@@ -1382,7 +1412,44 @@ class Store:
         fixed = next((f for f in self.fixed() if f["mac"] == mac), None)
         moving = next((m for m in self.moves(min_places=2) if m["mac"] == mac), None)
         return {"mac": mac, "vendor": self.vendor(mac), "alerts": alerts, "heard_in": heard,
-                "fixed": fixed, "moves": moving}
+                "fixed": fixed, "moves": moving, "seen": self.seen(mac=mac, limit=1000)}
+
+    def seen(self, drive=None, mac=None, q=None, limit=2000):
+        """The full record: one row per device per stay in range, newest first.
+        time = when the stay began (from the board's clock; None without one),
+        lat / lon = where its signal was strongest, from_* = where it began."""
+        where, args = [], []
+        if drive is not None:
+            where.append("drive = ?")
+            args.append(drive)
+        if mac:
+            m = mac.upper().strip()
+            if len(m) == 17:
+                where.append("mac = ?")
+                args.append(m)
+            else:                                   # a prefix: "00:30:44" (a maker), or part of one
+                where.append("mac LIKE ?")
+                args.append(m + "%")
+        if q:
+            where.append("(ssid LIKE ? OR name LIKE ? OR probes LIKE ? OR joined LIKE ? OR wps LIKE ?)")
+            args += [f"%{q}%"] * 5
+        sql = ("SELECT * FROM seen" + (" WHERE " + " AND ".join(where) if where else "")
+               + " ORDER BY drive DESC, start DESC LIMIT ?")
+        with self.db() as c:
+            rows = [dict(r) for r in c.execute(sql, (*args, max(1, min(int(limit), 20000))))]
+        for r in rows:
+            r["time"] = (datetime.datetime.fromtimestamp(r["t0"] + r["start"], datetime.timezone.utc)
+                         .strftime("%Y-%m-%dT%H:%M:%SZ") if r["t0"] is not None else None)
+            r["vendor"] = self.vendor(r["mac"])
+            r["probes"] = r["probes"].split("|") if r["probes"] else None
+            r["joined"] = r["joined"].split("|") if r["joined"] else None
+        return rows
+
+    def seen_counts(self):
+        """Per drive: stays in the full record and distinct addresses."""
+        with self.db() as c:
+            return {r["drive"]: {"stays": r["n"], "devices": r["d"]} for r in c.execute(
+                "SELECT drive, COUNT(*) AS n, COUNT(DISTINCT mac || kind) AS d FROM seen GROUP BY drive")}
 
     @cached
     def repeat(self):
@@ -1993,12 +2060,17 @@ class Store:
         """One row per drive: first / last time anything was logged (marks, background
         samples, alerts), and how many marks, alerts and samples."""
         with self.db() as c:
-            return [dict(r) for r in c.execute(
+            rows = [dict(r) for r in c.execute(
                 "SELECT drive, MIN(time) AS first, MAX(time) AS last, COUNT(*) AS n, SUM(kind='m') AS marks, "
                 "SUM(kind='a') AS alerts, SUM(kind='s') AS samples FROM ("
                 " SELECT drive, time, CASE WHEN saw IS 'AUTO' THEN 's' ELSE 'm' END AS kind FROM marks"
                 " UNION ALL SELECT drive, time, 'a' FROM alerts"
                 ") GROUP BY drive HAVING SUM(kind IN ('m','a')) > 0 ORDER BY drive DESC")]
+        seen = self.seen_counts()
+        for r in rows:            # the full record (newer boards): how many devices the drive passed
+            s = seen.get(r["drive"])
+            r["seen_stays"], r["seen_devices"] = (s["stays"], s["devices"]) if s else (None, None)
+        return rows
 
     def track(self, drive):
         """Where one drive went, as far as the logs tell: background samples (every
@@ -2019,6 +2091,81 @@ class Store:
         pts.sort(key=lambda p: p["time"] or "")
         return pts
 
+    def _feature_keys(self, l, joins_logged):
+        """Every detail of one heard device the finder counts: (type, value) pairs.
+        l: a mark / sample line row, or a full-record row (same field names)."""
+        keys = []
+        ssid, frames = l["ssid"], l["frames"] or ""
+        if l["kind"] == "WIFI":
+            joined, searched = wifi_names(ssid, frames, l["probes"], l["joined"], joins_logged)
+            keys += [("Network name", x) for x in joined]
+            keys += [("Searched-for name", x) for x in searched]
+            for nm in ({ssid} if ssid else set()) | searched | joined:
+                pat = name_pattern(nm)
+                if pat:
+                    keys.append(("Name pattern", pat))
+            if l["wps"] and l["wps"].strip(" /"):
+                keys.append(("WPS device", l["wps"].strip()))
+            for o in (l["vie"] or "").split(","):
+                if len(o) == 6:
+                    keys.append(("Beacon vendor code", o.upper()))
+            if l["fp"]:
+                keys.append(("Wi-Fi fingerprint", l["fp"]))
+        else:
+            if l["name"] and len(re.sub(r"[^0-9A-Za-z]", "", l["name"])) >= 3:   # not "." junk
+                keys.append(("Bluetooth name", l["name"]))
+            if l["cid"] and l["cid"].upper() not in ("FFFF", "0000"):   # placeholder IDs
+                keys.append(("Bluetooth company", l["cid"].upper()))
+            keys += [("Bluetooth service", f"{u:04X}") for u in ble_services(l["adv"])]
+            keys += [("Bluetooth maker data", x) for x in ble_maker_data(l["adv"])]
+            if (l["cid"] or "").upper() == "0006" and ble_ms_device(l["adv"]):
+                keys.append(("Microsoft device", ble_ms_device(l["adv"])))
+        v = self.vendors.for_mac(l["mac"])
+        if v and v != "(random)":
+            keys.append(("Vendor", v))
+        return keys
+
+    def _seen_baseline(self, c, snaps, police, unsure):
+        """The finder's "everywhere else" from the full record: each 30 s window of
+        a drive the board was listening in (any stay overlaps it), leaving out the
+        5 minutes either side of a police or not-sure press, and alerts (with 15 s
+        either side): the same span a press covers, on drives that have a record.
+        Stays that began in the first 2 minutes came with you and are left out.
+        Returns (drives with a record, windows counted, {feature key: set(windows)})."""
+        drives = {r[0] for r in c.execute("SELECT DISTINCT drive FROM seen")}
+        if not drives:
+            return set(), 0, {}
+        W = SEEN_WINDOW_S
+        bad = {}                     # drive -> set of windows left out
+        for i in police | unsure:
+            m = snaps[i]
+            if m["drive"] in drives and m["uptime"] is not None:
+                bad.setdefault(m["drive"], set()).update(
+                    range((m["uptime"] - SEEN_PRESS_GAP_S) // W, (m["uptime"] + SEEN_PRESS_GAP_S) // W + 1))
+        for a in c.execute("SELECT drive, up, dur FROM alerts WHERE tier IN ('HIGH','LOW','ECHO') AND up IS NOT NULL"):
+            if a["drive"] in drives:
+                bad.setdefault(a["drive"], set()).update(
+                    range((a["up"] - 15) // W, (a["up"] + (a["dur"] or 0) + 15) // W + 1))
+        windows, feats, memo = set(), {}, {}
+        for r in c.execute("SELECT drive, kind, mac, start, dur, ssid, name, cid, svc, adv, wps, vie, fp, frames, "
+                           "probes, joined, phone, addr FROM seen"):
+            if r["start"] < SINCE_START_S:
+                continue                                   # with you from the start (or the driveway)
+            skip = bad.get(r["drive"], ())
+            ws = [(r["drive"], w) for w in range(r["start"] // W, (r["start"] + (r["dur"] or 0)) // W + 1)
+                  if w not in skip]
+            if not ws:
+                continue
+            windows.update(ws)
+            sig = (r["kind"], r["mac"], r["ssid"], r["name"], r["cid"], r["adv"], r["wps"], r["vie"], r["fp"],
+                   r["frames"], r["probes"], r["joined"])
+            keys = memo.get(sig)
+            if keys is None:                 # probes / joined stay "|"-joined, as in lines
+                keys = memo[sig] = self._feature_keys(r, True)
+            for k in keys:
+                feats.setdefault(k, set()).update(ws)
+        return drives, len(windows), feats
+
     @cached
     def finder(self):
         """Signature finder: every detail logged about the devices in each
@@ -2033,44 +2180,20 @@ class Store:
             during = {i for i, m in snaps.items() if m["saw"] == "AUTO" and m["type"] == "DURING_ALERT"}
             unsure = {i for i, m in snaps.items() if m["saw_effective"] == "UNSURE"}
             base = set(snaps) - police - during - unsure      # "not sure" is not evidence either way
+            # Drives with a full record: their baseline is its 30 s windows instead of
+            # their samples and "nothing" presses (the record covers those moments too).
+            seen_drives, n_seen_w, seen_feats = self._seen_baseline(c, snaps, police, unsure)
+            base = {i for i in base if snaps[i]["drive"] not in seen_drives}
             logs_joins = {i for i, m in snaps.items() if "phone_shed=" in (m["header"] or "")}
             feats = {}   # (type, value) -> {"police": set(mark ids), "base": set(mark ids), "ex": [...], "caught": bool}
             for l in c.execute("SELECT mark_id, kind, mac, rssi, ssid, name, cid, svc, adv, wps, vie, frames, probes, "
                                "joined, fp, alerted, addr, first_ms FROM lines WHERE kind IN ('WIFI','BLE')"):
                 mid = l["mark_id"]
-                if mid not in snaps or mid in during:
+                if mid not in snaps or mid in during or (mid not in police and mid not in base):
                     continue
                 if not l["alerted"] and since_start(l["first_ms"], snaps[mid]["uptime"]):
                     continue                     # it came with you: says nothing about this place
-                keys = []
-                ssid, frames = l["ssid"], l["frames"] or ""
-                if l["kind"] == "WIFI":
-                    joined, searched = wifi_names(ssid, frames, l["probes"], l["joined"], mid in logs_joins)
-                    keys += [("Network name", x) for x in joined]
-                    keys += [("Searched-for name", x) for x in searched]
-                    for nm in ({ssid} if ssid else set()) | searched | joined:
-                        pat = name_pattern(nm)
-                        if pat:
-                            keys.append(("Name pattern", pat))
-                    if l["wps"] and l["wps"].strip(" /"):
-                        keys.append(("WPS device", l["wps"].strip()))
-                    for o in (l["vie"] or "").split(","):
-                        if len(o) == 6:
-                            keys.append(("Beacon vendor code", o.upper()))
-                    if l["fp"]:
-                        keys.append(("Wi-Fi fingerprint", l["fp"]))
-                else:
-                    if l["name"] and len(re.sub(r"[^0-9A-Za-z]", "", l["name"])) >= 3:   # not "." junk
-                        keys.append(("Bluetooth name", l["name"]))
-                    if l["cid"] and l["cid"].upper() not in ("FFFF", "0000"):   # placeholder IDs
-                        keys.append(("Bluetooth company", l["cid"].upper()))
-                    keys += [("Bluetooth service", f"{u:04X}") for u in ble_services(l["adv"])]
-                    keys += [("Bluetooth maker data", x) for x in ble_maker_data(l["adv"])]
-                    if (l["cid"] or "").upper() == "0006" and ble_ms_device(l["adv"]):
-                        keys.append(("Microsoft device", ble_ms_device(l["adv"])))
-                v = self.vendors.for_mac(l["mac"])
-                if v and v != "(random)":
-                    keys.append(("Vendor", v))
+                keys = self._feature_keys(l, mid in logs_joins)
                 for k in keys:
                     e = feats.setdefault(k, {"police": set(), "base": set(), "ex": [], "caught": False, "macs": set(),
                                              "phone": False})
@@ -2095,10 +2218,13 @@ class Store:
             if not e["police"]:
                 continue
             pol_e = {enc[i] for i in e["police"]}
-            if e["phone"]:                     # marks only: samples never hold these
+            if e["phone"]:                     # marks only: samples never hold these (the full record does)
                 base_e, n_b = {enc[i] for i in e["base"] & base_marks}, n_base_marks
             else:
                 base_e, n_b = {enc[i] for i in e["base"]}, n_base
+            sw = seen_feats.get((typ, val), ())
+            base_e = base_e | {("w",) + w for w in sw}   # the record's windows, counted with the snapshots
+            n_b += n_seen_w
             # separate places (500 m apart) among the police sightings it was heard at
             # (marks without a GPS fix count together as at most one extra place)
             places, no_fix = [], False
@@ -2134,7 +2260,8 @@ class Store:
                         "early": len(drives) < 3,      # fewer than 3 drives: could be coincidence
                         "suggest": self._suggest(typ, val, e["macs"])})
         out.sort(key=lambda x: -x["score"])
-        return {"candidates": out[:1000], "police_snapshots": n_pol, "baseline_snapshots": n_base}
+        return {"candidates": out[:1000], "police_snapshots": n_pol, "baseline_snapshots": n_base + n_seen_w,
+                "baseline_windows": n_seen_w, "baseline_record_drives": len(seen_drives)}
 
     def _feature_label(self, typ, val):
         if typ == "Bluetooth company":

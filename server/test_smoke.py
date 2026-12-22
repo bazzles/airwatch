@@ -260,7 +260,7 @@ with tempfile.TemporaryDirectory() as d:
 
     # compressed upload: the reply confirms the original size and CRC
     import zlib as _z
-    assert get("/healthz")[1] == b"ok zlib zblocks"
+    assert get("/healthz")[1] == b"ok zlib zblocks seen"
     raw = SAMPLES.encode() * 20
     req = urllib.request.Request(base + "/upload?kind=samples&drive=8", data=_z.compress(raw), method="POST",
                                  headers={"X-AirWatch-Token": "t0ken", "X-AirWatch-Encoding": "zlib"})
@@ -1041,3 +1041,98 @@ with tempfile.TemporaryDirectory() as d:
     _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
 print("delete a drive or a mark: by the drive number in each record, moved aside, index updated")
+
+# The full record (kind=seen): uploaded as stored compressed blocks, one row per
+# stay (a progress line replaced by the later one), times from the block header,
+# lookups by drive / address prefix / name, per-drive counts, the finder's
+# baseline in 30 s windows (not near police presses, not what came with you),
+# and a drive delete takes it too.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "seen.db")
+    import receiver as _rx
+    import zlib as _z
+    _rx.DATA, _rx.FIRMWARE = d, os.path.join(d, "firmware")
+    _day = os.path.join(d, "2026-12-23")
+    os.makedirs(_day)
+    open(os.path.join(_day, "010000_drive300_marks.log"), "w").write(
+        "#MARK drive=300 mark=1 saw=POLICE type=NO_ALERT uptime=600s heard=1 obs_dropped=0 phone_shed=0 seen=10 seen_lost=0 "
+        "time=2026-12-23T00:43:20Z lat=40.50000 lon=-75.50000 mph=40 alerting=NONE\n"
+        'WIFI 00:30:44:AA:BB:09 frames=B ch=6 rssi=-55 secs=9 ago=500ms first=9000ms ssid="ZZTEST-1234"\n')
+    _rx.STORE = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _rx.STORE.ingest_all()
+    _srv = _rx.ThreadingHTTPServer(("127.0.0.1", 0), _rx.Handler)
+    threading.Thread(target=_srv.serve_forever, daemon=True).start()
+    _rx.UI_OPEN = True
+    _rx.TOKEN = "t0ken"
+    _base = f"http://127.0.0.1:{_srv.server_port}"
+    def _blk(t):
+        z = _z.compress(t.encode())
+        return b"AZ\x01\x00" + len(z).to_bytes(4, "little") + z
+    _b1 = ("#SEEN drive=300 n=1 uptime=1900s lines=4 total=4 lost=0 time=2026-12-23T01:05:00Z lat=40.6 lon=-75.6 mph=40\n"
+           'WIFI 00:30:44:AA:BB:01 frames=B ch=6 rssi=-60 secs=20 start=1500s dur=40s best_at=1510s ssid="ZZTEST-1234" '
+           "apch=6 at=40.55000,-75.55000 mph=41 from=40.54000,-75.54000\n"
+           'BLE  11:22:33:44:55:66 addr=random rssi=-70 secs=5 start=700s dur=10s best_at=702s name="Gizmo" cid=004C\n'
+           "BLE  AA:AA:AA:AA:AA:01 addr=random rssi=-40 secs=900 start=50s dur=1840s best_at=60s cid=004C ongoing=yes\n"
+           "WIFI 00:30:44:AA:BB:02 frames=P ch=1 rssi=-80 secs=3 start=1800s dur=100s best_at=1850s probes=\"govt|HomeNet\" ongoing=yes\n")
+    _b2 = ("#SEEN drive=300 n=2 uptime=2000s lines=1 total=5 lost=0 time=2026-12-23T01:06:40Z lat=40.6 lon=-75.6 mph=40\n"
+           "WIFI 00:30:44:AA:BB:02 frames=P ch=1 rssi=-75 secs=6 start=1800s dur=180s best_at=1900s probes=\"govt|HomeNet\"\n")
+    _body = _blk(_b1) + _blk(_b2)
+    with urllib.request.urlopen(urllib.request.Request(_base + "/healthz")) as r:
+        assert b"seen" in r.read().split()
+    _req = urllib.request.Request(_base + "/upload?kind=seen&drive=300", data=_body, method="POST",
+                                  headers={"X-AirWatch-Token": "t0ken", "X-AirWatch-Encoding": "zblocks"})
+    assert urllib.request.urlopen(_req).read().decode() == f"OK {len(_body)} {_z.crc32(_body) & 0xFFFFFFFF:08x}"
+    _saved = glob.glob(os.path.join(d, "*", "*_drive300_seen.log"))
+    assert len(_saved) == 1 and open(_saved[0]).read() == _b1 + _b2
+    import time as _time
+    for _i in range(100):                    # the reply goes before the upload is indexed
+        _rows = _rx.STORE.seen(drive=300)
+        if len(_rows) == 4:
+            break
+        _time.sleep(0.05)
+    assert sorted(r["mac"] for r in _rows) == ["00:30:44:AA:BB:01", "00:30:44:AA:BB:02", "11:22:33:44:55:66", "AA:AA:AA:AA:AA:01"]
+    _p2 = next(r for r in _rows if r["mac"] == "00:30:44:AA:BB:02")
+    assert _p2["dur"] == 180 and _p2["ongoing"] == 0 and _p2["best"] == -75 and _p2["probes"] == ["govt", "HomeNet"]
+    _p1 = next(r for r in _rows if r["mac"] == "00:30:44:AA:BB:01")
+    # power-on = 01:05:00 - 1900 s = 00:33:20, so start 1500 s is 00:58:20
+    assert _p1["time"] == "2026-12-23T00:58:20Z" and (_p1["lat"], _p1["lon"]) == (40.55, -75.55) and _p1["from_lat"] == 40.54
+    assert [r["mac"] for r in _rx.STORE.seen(mac="00:30:44")] == ["00:30:44:AA:BB:02", "00:30:44:AA:BB:01"]
+    assert [r["mac"] for r in _rx.STORE.seen(q="Gizmo")] == ["11:22:33:44:55:66"]
+    assert [r["mac"] for r in _rx.STORE.seen(q="govt")] == ["00:30:44:AA:BB:02"]
+    _dr = next(x for x in _rx.STORE.drives() if x["drive"] == 300)
+    assert (_dr["seen_stays"], _dr["seen_devices"]) == (4, 4)
+    assert len(_rx.STORE.device("00:30:44:AA:BB:01")["seen"]) == 1
+    def _api(path):
+        req = urllib.request.Request(_base + path, headers={"X-AirWatch": "1"})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, None
+    assert _api("/api/seen")[0] == 400                       # unfiltered: it is too big
+    assert len(_api("/api/seen?drive=300")[1]) == 4
+    # the finder: ZZTEST at the police press, and in 2 of the 30 s windows away from it.
+    # Windows counted: 1500-1540 s (2) and 1800-1980 s (7); the Gizmo stay (700 s) is within
+    # 5 min of the press, and the one from 50 s came with you.
+    _f = _rx.STORE.finder()
+    assert _f["baseline_windows"] == 9 and _f["baseline_record_drives"] == 1, _f
+    _c = next(c for c in _f["candidates"] if c["type"] == "Network name" and c["value"] == "ZZTEST-1234")
+    assert (_c["police_marks"], _c["base_hits"], _c["base_of"]) == (1, 2, 9), _c
+    # the MCP tool
+    import importlib.util as _ilu2
+    os.environ["AIRWATCH_URL"] = _base
+    _ms = _ilu2.spec_from_file_location("aw_mcp_seen", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mcp", "airwatch_mcp.py"))
+    _mm = _ilu2.module_from_spec(_ms)
+    _ms.loader.exec_module(_mm)
+    assert _mm.t_seen(mac="00:30:44:AA:BB:01")["count"] == 1
+    assert _mm.t_device("00:30:44:AA:BB:02")["seen_total"] == 1
+    del os.environ["AIRWATCH_URL"]
+    # a drive delete takes the full record too
+    _dl = urllib.request.Request(_base + "/api/drive/delete", data=json.dumps({"drive": 300, "confirm": 300}).encode(),
+                                 headers={"Content-Type": "application/json", "X-AirWatch": "1"})
+    _r = json.loads(urllib.request.urlopen(_dl).read())
+    assert _r["records"] == 3 and _r["rows"] == 6, _r          # the mark and both #SEEN blocks; 1 mark + 1 line + 4 stays
+    assert _rx.STORE.seen(drive=300) == [] and not os.path.exists(_saved[0])
+    _srv.shutdown()
+    del os.environ["AIRWATCH_DB"]
+print("full record: stored blocks, one row per stay, lookups, counts, finder windows, MCP, delete")

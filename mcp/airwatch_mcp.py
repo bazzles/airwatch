@@ -219,8 +219,21 @@ def t_alerts(drive=None, label=None, tier=None, mac=None, limit=100):
     return {"count": len(rows), "alerts": rows[:limit]}
 
 
-def t_device(mac):
-    return get("api/device", mac=mac.upper())
+def t_device(mac, seen_limit=100):
+    d = get("api/device", mac=mac.upper())
+    stays = d.get("seen") or []
+    d["seen_total"] = len(stays)
+    d["seen_drives"] = sorted({s["drive"] for s in stays})
+    d["seen"] = stays[:seen_limit]          # newest first
+    return d
+
+
+def t_seen(drive=None, mac=None, q=None, limit=300):
+    """The full record, filtered: a drive, an address or its first bytes (a maker), or a name."""
+    if drive is None and not mac and not q:
+        raise ValueError("give drive, mac (or the start of one) or q (a network / Bluetooth name)")
+    rows = get("api/seen", drive=drive, mac=mac, q=q, limit=max(1, min(int(limit), 5000)))
+    return {"count": len(rows), "drives": sorted({r["drive"] for r in rows}), "stays": rows}
 
 
 def t_scorecard():
@@ -286,7 +299,13 @@ TOOLS = [
      {"drive": INT, "label": {"type": "string"}, "tier": {"type": "string"}, "mac": {"type": "string"},
       "limit": INT}),
     ("get_device", t_device, "Everything about one address (AA:BB:CC:DD:EE:FF): its alerts, every mark it was "
-     "heard in, and whether it looks fixed or moving.", {"mac": {"type": "string"}}, ["mac"]),
+     "heard in, whether it looks fixed or moving, and each time the full record heard it (seen, newest first; "
+     "seen_total / seen_drives count them all).", {"mac": {"type": "string"}, "seen_limit": INT}, ["mac"]),
+    ("search_seen", t_seen, "The full record (newer boards): every device heard, one row per stay in range - "
+     "start time, how long, strongest signal and where, name / network names / Bluetooth details. Filter by "
+     "drive, mac (a whole address, or its first bytes for one maker, e.g. 00:30:44) or q (part of a network or "
+     "Bluetooth name). ongoing = still in range when written; cut = pushed out of a crowded table early.",
+     {"drive": INT, "mac": {"type": "string"}, "q": {"type": "string"}, "limit": INT}),
     ("scorecard", t_scorecard, "Every signature that alerted, split by what it rested on, with confirmed / "
      "false-alarm encounters and hit rate.", {}),
     ("signature_finder", t_finder, "Details heard at police sightings far more than elsewhere: candidate new "

@@ -564,6 +564,17 @@ constexpr size_t   JOURNAL_FILE_MAX           = 128 * 1024;
 #define LFS_ROOT        "/littlefs"       // LittleFS.begin()'s mount point, for truncate()
 constexpr int      ZLOG_PROBES                = 64;     // compression effort (as the uploads used)
 constexpr size_t   ZLOG_SPARE_BYTES           = 16 * 1024;   // left free after appending a block
+constexpr size_t   LOG_WRITE_CHUNK            = 4096;   // a block goes to flash this much at a time
+// The full record (SEEN LOG): one line per device per stay in range.
+#define SEEN_PATH       "/seen.log"       // plain: never written (the record needs PSRAM), read if present
+#define SEEN_Z_PATH     "/seen.z"
+#define SEEN_Z_PENDING_PATH "/seen.z.pending"
+constexpr uint32_t SEEN_SWEEP_MS              = 2000;    // how often ended stays are looked for
+constexpr uint32_t SEEN_FLUSH_MS              = 60000;   // a block a minute (or sooner, see below)
+constexpr size_t   SEEN_FLUSH_BYTES           = 96 * 1024;    // ... or once this much text is waiting
+constexpr size_t   SEEN_PENDING_MAX           = 512 * 1024;   // waiting text past this is counted, not kept
+constexpr uint32_t SEEN_ONGOING_MS            = 5UL * 60UL * 1000UL;   // a long stay: a progress line this often
+constexpr size_t   SEEN_FLOOR_BYTES           = 2 * MARK_LOG_RESERVE_BYTES;   // stops after samples, before marks
 // What stops first when storage runs low: samples, then marks, then alerts.
 constexpr size_t   SAMPLES_FLOOR_BYTES        = 3 * MARK_LOG_RESERVE_BYTES;  // samples stop: room kept for marks
 constexpr size_t   JOURNAL_FLOOR_BYTES        = 32 * 1024;   // the alert journal (a few KB a drive) goes on until here
@@ -882,6 +893,15 @@ struct RecentEntry {
   bool     phone;          // BLE: phone-type advert: written in marks, left out of samples
   bool     hidden;         // Wi-Fi: a hidden network's beacon / probe answer
   uint8_t  apChannel;      // Wi-Fi: its own channel (DS element) - vs ch= the board was tuned to
+  // The full record (see "SEEN LOG"): where this stay began and where its
+  // signal was strongest, and when it was last written.
+  float    fromLat, fromLon;    // position when the stay began (hasFrom)
+  float    bestLat, bestLon;    // position at bestRssi (hasBestPos)
+  uint32_t bestAt;              // millis() of bestRssi
+  uint32_t seenWrittenAt;       // millis() of its last SEEN line (0 = none yet this stay)
+  uint8_t  bestMph;
+  bool     hasFrom, hasBestPos;
+  bool     seenDone;            // this stay's final SEEN line is written
 };
 
 // Small always-in-RAM companion of recentTable[], one per slot, holding
@@ -2597,14 +2617,18 @@ static void alertTick(uint32_t now) {
   uint8_t freshCount = 0;
   uint8_t clusterRoles = 0;     // GEAR_* roles of MAYBE devices in range right now
 
+#if ENABLE_MARK_LOG
+  // An alert that has ended goes into the journal once. One per pass, and
+  // after this pass's new alerts have been announced (below): a flash write
+  // must never hold up the beep for something that has just appeared (PR #2).
+  TrackedDevice* toJournal = nullptr;
+#endif
   for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
     TrackedDevice& d = deviceCache[i];
 #if ENABLE_MARK_LOG
-    // An alert that has ended goes into the journal once.
-    if (d.valid && !d.journaled && !d.suppressed && d.announcedTier != TIER_NONE &&
+    if (!toJournal && d.valid && !d.journaled && !d.suppressed && d.announcedTier != TIER_NONE &&
         (now - d.lastSeen) >= PRESENCE_TIMEOUT_MS) {
-      d.journaled = true;
-      journalAlert(d, now);
+      toJournal = &d;
     }
 #endif
     if (!d.valid || d.suppressed || d.tier == TIER_NONE) continue;
@@ -2626,6 +2650,13 @@ static void alertTick(uint32_t now) {
       audioLeadLingering = lingering;
     }
   }
+
+#if ENABLE_MARK_LOG
+  if (toJournal) {
+    toJournal->journaled = true;
+    journalAlert(*toJournal, now);
+  }
+#endif
 
   // Cruiser cluster: two or more roles at once bring the MAYBE heartbeat back.
   if (__builtin_popcount(clusterRoles) >= 2) {
@@ -2883,6 +2914,18 @@ static void observeWifiFrame(const HeaderEvent& h, const uint8_t* ssid, size_t s
 #endif
 }
 
+// The full record (SEEN LOG, below): how a stay's line came to be written.
+enum : uint8_t {
+  SEEN_ENDED   = 0,   // not heard for MARK_WINDOW_MS: the stay is over
+  SEEN_CUT     = 1,   // pushed out of a crowded table while still in range
+  SEEN_ONGOING = 2,   // a long stay, still in range: a progress line (a later one replaces it)
+  SEEN_LAST    = 3,   // still in range when the record was closed (home, road access, a reboot)
+};
+#if ENABLE_MARK_LOG
+static void seenRecord(size_t slot, uint32_t now, uint8_t why);
+static void seenFlushAll(uint32_t now, const char* why);
+#endif
+
 // loop(): fold one observation into the table of recently heard transmitters.
 static void recentNote(const Observation& o, uint32_t now) {
   const bool ble = (o.kind & OBS_RADIO_BLE) != 0;
@@ -2913,23 +2956,44 @@ static void recentNote(const Observation& o, uint32_t now) {
   const size_t slot = isNew ? spare : found;   // new transmitter: the free or stalest slot
   // A new one pushing out a device still inside the mark window: the table is
   // too crowded for this place (recent_evicted= in the marks).
-  if (isNew && recentIndex[slot].key && (now - recentIndex[slot].lastSeen) < MARK_WINDOW_MS) ++recentEvictions;
+  const bool pushedOut = isNew && recentIndex[slot].key && (now - recentIndex[slot].lastSeen) < MARK_WINDOW_MS;
+  if (pushedOut) ++recentEvictions;
   RecentEntry* e = &recentTable[slot];
   RecentIndex& x = recentIndex[slot];
   if (isNew || (now - x.lastSeen) >= MARK_WINDOW_MS) {   // new, or stale: start over
+    // the stay this slot held ends here: into the full record first
+#if ENABLE_MARK_LOG
+    if (x.key && e->valid && !e->seenDone && !maintActive) seenRecord(slot, now, pushedOut ? SEEN_CUT : SEEN_ENDED);
+#endif
     memset(e, 0, sizeof(*e));
     if (recentProbes) memset(recentProbes[slot], 0, sizeof(ProbeNames));
     e->valid     = true;
     memcpy(e->mac, o.mac, 6);
     e->bestRssi  = o.rssi;
     e->firstSeen = now;
+    e->bestAt    = now;
     x.key        = key;
+    if (gpsFixFresh(now)) {
+      e->fromLat = e->bestLat = static_cast<float>(gps.lat);
+      e->fromLon = e->bestLon = static_cast<float>(gps.lon);
+      e->bestMph = static_cast<uint8_t>(std::min(255.0f, gps.speedMph + 0.5f));
+      e->hasFrom = e->hasBestPos = true;
+    }
   }
 
   e->lastSeen = now;
   x.lastSeen  = now;
   e->kinds   |= o.kind;
-  if (o.rssi > e->bestRssi) e->bestRssi = o.rssi;
+  if (o.rssi > e->bestRssi) {
+    e->bestRssi = o.rssi;
+    e->bestAt   = now;
+    if (gpsFixFresh(now)) {
+      e->bestLat = static_cast<float>(gps.lat);
+      e->bestLon = static_cast<float>(gps.lon);
+      e->bestMph = static_cast<uint8_t>(std::min(255.0f, gps.speedMph + 0.5f));
+      e->hasBestPos = true;
+    }
+  }
   x.bestRssi  = e->bestRssi;
   if (o.channel) e->channel = o.channel;
   // Count each clock second once, however many reports arrive in it. The
@@ -3257,12 +3321,41 @@ static size_t markLogFreeBytes() {
   return (total > used) ? (total - used) : 0;
 }
 
+// LittleFS.usedBytes() walks the whole file system. The alert journal, which
+// writes a line whenever an alert ends (inside the detection loop), uses an
+// estimate instead: the last real figure plus what has been appended since,
+// re-measured at most every MARK_LOG_USAGE_REFRESH_MS (from PR #2).
+constexpr uint32_t MARK_LOG_USAGE_REFRESH_MS = 60000;
+static size_t   markLogUsedAtRefresh = 0;
+static size_t   markLogAppendedSince = 0;
+static uint32_t markLogRefreshedAt   = 0;
+static void markLogSetPercent(size_t used);
+
 // Refreshes the "LOG:nn%" figure. 100% means no further marks will be saved.
 static void markLogRefreshUsage() {
   if (!markLogReady) { markLogPercent = 0; return; }
+  const size_t used = LittleFS.usedBytes();
+  markLogUsedAtRefresh = used;
+  markLogAppendedSince = 0;
+  markLogRefreshedAt   = millis();
+  markLogSetPercent(used);
+}
+
+static size_t markLogFreeEstimate() {
+  if (!markLogRefreshedAt || (millis() - markLogRefreshedAt) >= MARK_LOG_USAGE_REFRESH_MS) markLogRefreshUsage();
+  const size_t total = LittleFS.totalBytes();
+  const size_t used  = markLogUsedAtRefresh + markLogAppendedSince;
+  return (total > used) ? (total - used) : 0;
+}
+
+static void markLogNoteAppended(size_t bytes) {
+  markLogAppendedSince += bytes;
+  markLogSetPercent(markLogUsedAtRefresh + markLogAppendedSince);
+}
+
+static void markLogSetPercent(size_t used) {
   const size_t total = LittleFS.totalBytes();
   const size_t usable = (total > MARK_LOG_RESERVE_BYTES) ? (total - MARK_LOG_RESERVE_BYTES) : 0;
-  const size_t used  = LittleFS.usedBytes();
   const uint8_t was = markLogPercent;
   if (usable == 0 || used >= usable) markLogPercent = 100;
   else markLogPercent = static_cast<uint8_t>((static_cast<uint64_t>(used) * 100ULL) / usable);
@@ -3449,9 +3542,20 @@ class LogWriter : public Print {
     File f = LittleFS.open(path_, FILE_APPEND);
     if (!f) return false;
     const size_t before = f.size();
-    const size_t wrote = f.write(buf_.p, buf_.len);
+    // In LOG_WRITE_CHUNK pieces with the detector running in between (PR #2):
+    // hopping, the queues, alerts and sound keep going through a crowded mark.
+    // serviceCore() never writes a block itself (marks, samples, notes and the
+    // full record are all written from loop() or the web handlers), so this
+    // cannot nest; what it adds to the full record goes to a fresh buffer.
+    size_t wrote = 0;
+    while (wrote < buf_.len) {
+      const size_t n = std::min(LOG_WRITE_CHUNK, buf_.len - wrote);
+      if (f.write(buf_.p + wrote, n) != n) break;
+      wrote += n;
+      if (wrote < buf_.len) serviceCore();
+    }
     f.close();
-    if (wrote == buf_.len) { stored_ = buf_.len; return true; }
+    if (wrote == buf_.len) { stored_ = buf_.len; markLogNoteAppended(buf_.len); return true; }
     char full[48];
     snprintf(full, sizeof(full), LFS_ROOT "%s", path_);
     if (truncate(full, static_cast<off_t>(before)) != 0)
@@ -3475,6 +3579,213 @@ class LogWriter : public Print {
 ZlogEncoder LogWriter::enc_;
 bool LogWriter::busy_ = false;
 
+// One heard transmitter, as a mark / sample line (seen = false: ago= and
+// first= before now) or a full-record line (seen = true: start=, dur= and
+// best_at= in seconds since power-on). Everything but the newline.
+static void printRecentDevice(Print& f, const RecentEntry& r, uint32_t now, bool seen) {
+  const bool ble = (r.kinds & (OBS_BLE | OBS_BLE_PUBLIC)) != 0;
+  f.printf("%s %02X:%02X:%02X:%02X:%02X:%02X ", ble ? "BLE " : "WIFI",
+           r.mac[0], r.mac[1], r.mac[2], r.mac[3], r.mac[4], r.mac[5]);
+  if (ble) {
+    f.print((r.kinds & OBS_BLE_PUBLIC) ? "addr=public " : "addr=random ");
+  } else {
+    f.print("frames=");
+    if (r.kinds & OBS_BEACON)     f.print("B");   // beacon
+    if (r.kinds & OBS_PROBE_REQ)  f.print("P");   // probe request
+    if (r.kinds & OBS_PROBE_RESP) f.print("R");   // probe response
+    if (r.kinds & OBS_DATA)       f.print("D");   // data
+    if (r.kinds & OBS_MGMT_OTHER) f.print("M");   // other management
+    f.printf(" ch=%u ", r.channel);
+  }
+  if (!seen) {
+    f.printf("rssi=%d secs=%u ago=%lums first=%lums", r.bestRssi, static_cast<unsigned>(r.reports),
+             static_cast<unsigned long>(now - r.lastSeen),
+             static_cast<unsigned long>(now - r.firstSeen));
+  } else {         // the full record: when the stay began and how long it lasted (seconds since power-on)
+    f.printf("rssi=%d secs=%u start=%lus dur=%lus best_at=%lus", r.bestRssi, static_cast<unsigned>(r.reports),
+             static_cast<unsigned long>(r.firstSeen / 1000UL),
+             static_cast<unsigned long>((r.lastSeen - r.firstSeen) / 1000UL),
+             static_cast<unsigned long>(r.bestAt / 1000UL));
+  }
+  if (r.text[0])             f.printf(" %s=\"%s\"", ble ? "name" : "ssid", r.text);
+  if (!ble && r.probeCount && recentProbes) {           // every name it searched for / asked to join
+    const ProbeNames& pn = recentProbes[&r - recentTable];
+    for (uint8_t pass = 0; pass < 2; ++pass) {          // 0: probes="..."  1: joined="..."
+      bool first = true;
+      for (uint8_t i = 0; i < r.probeCount; ++i) {
+        // a name it both searched for and joined is in both lists
+        if (!(((pass ? r.joinedMask : r.probedMask) >> i) & 1U)) continue;
+        f.print(first ? (pass ? " joined=\"" : " probes=\"") : "|");
+        first = false;
+        for (const char* c = pn[i]; *c; ++c) f.print(*c == '|' ? '/' : *c);
+      }
+      if (!first) f.print('"');
+    }
+  }
+  if (r.kinds & OBS_HAS_CID) f.printf(" cid=%04X", r.bleCompany);
+  if (r.bleService)          f.printf(" svc=%04X", r.bleService);
+  if (ble) {
+    if (r.detailLen) {                                   // the whole raw advert
+      f.print(" adv=");
+      for (uint8_t i = 0; i < r.detailLen && i < OBS_DETAIL_LEN; ++i) f.printf("%02X", r.detail[i]);
+    }
+  } else {
+    if (r.mac[0] & 0x02) f.print(" mac=private");        // randomised, not a vendor address
+    if (r.hasPeer) f.printf(" peer=%02X:%02X:%02X:%02X:%02X:%02X",
+                            r.peer[0], r.peer[1], r.peer[2], r.peer[3], r.peer[4], r.peer[5]);
+    if (r.detail[0]) f.printf(" wps=\"%s\"", reinterpret_cast<const char*>(r.detail));
+    if (r.ouiCount) {
+      f.print(" vie=");
+      for (uint8_t i = 0; i < r.ouiCount && i < OBS_MAX_VENDOR_OUIS; ++i) {
+        f.printf("%s%02X%02X%02X", i ? "," : "", r.ouis[i * 3], r.ouis[i * 3 + 1], r.ouis[i * 3 + 2]);
+      }
+    }
+    if (r.fp) f.printf(" fp=%08lX", static_cast<unsigned long>(r.fp));
+    if (r.apChannel) f.printf(" apch=%u", static_cast<unsigned>(r.apChannel));   // its own channel
+    if (r.hidden) f.print(" hidden=yes");
+  }
+}
+
+// ============================================================
+// SEEN LOG: the full record
+// ============================================================
+// Marks and background samples are snapshots (the 30 s before a press, and
+// 30 s every 3 minutes). The full record is every transmitter heard: one line
+// per device per stay in range, written when it has not been heard for
+// MARK_WINDOW_MS (or pushed out of a crowded table), with a progress line every
+// SEEN_ONGOING_MS while it stays. Lines wait in PSRAM and go to flash as one
+// compressed block a minute (#SEEN header + lines; airwatch_zlog.h). Not while
+// parked at home or in road access: what is still open is written on the way in.
+// Needs PSRAM (the table, the compressor and the waiting text).
+class SeenBuf : public Print {
+ public:
+  size_t write(uint8_t c) override { return write(&c, 1); }
+  size_t write(const uint8_t* b, size_t n) override {
+    if (len_ + n > cap_) {
+      size_t want = cap_ ? cap_ : 65536;
+      while (want < len_ + n) want *= 2;
+      void* q = ps_realloc(p_, want);
+      if (!q) { failed_ = true; return 0; }
+      p_ = static_cast<uint8_t*>(q);
+      cap_ = want;
+    }
+    memcpy(p_ + len_, b, n);
+    len_ += n;
+    return n;
+  }
+  size_t size() const { return len_; }
+  const uint8_t* data() const { return p_; }
+  void clear() { len_ = 0; lines = 0; failed_ = false; }
+  void cutBack(size_t n) { if (n < len_) len_ = n; failed_ = false; }   // drop a half-written line
+  void swap(SeenBuf& o) {
+    std::swap(p_, o.p_); std::swap(len_, o.len_); std::swap(cap_, o.cap_);
+    std::swap(failed_, o.failed_); std::swap(lines, o.lines);
+  }
+  bool failed() const { return failed_; }
+  uint32_t lines = 0;
+ private:
+  uint8_t* p_ = nullptr;
+  size_t len_ = 0, cap_ = 0;
+  bool failed_ = false;
+};
+static SeenBuf  seenPending, seenWriting;
+static uint32_t seenLinesTotal  = 0;   // stays this drive (kept or not)
+static uint32_t seenLinesLost   = 0;   // of those, not kept (storage nearly full, no memory)
+static uint32_t seenBlocks      = 0;
+static size_t   seenStoredBytes = 0;   // compressed bytes written this drive
+
+static bool seenReady() { return markLogReady && recentInPsram && zlogComp != nullptr; }
+
+static void seenRecord(size_t slot, uint32_t now, uint8_t why) {
+  RecentEntry& r = recentTable[slot];
+  if (why == SEEN_ONGOING) r.seenWrittenAt = now;
+  else                     r.seenDone = true;
+  if (!seenReady()) return;
+  ++seenLinesTotal;                         // every stay counts; lost = the ones not kept
+  if (seenPending.size() >= SEEN_PENDING_MAX) { ++seenLinesLost; return; }
+  const size_t before = seenPending.size();
+  printRecentDevice(seenPending, r, now, true);
+  if (r.hasBestPos) seenPending.printf(" at=%.5f,%.5f mph=%u", static_cast<double>(r.bestLat),
+                                       static_cast<double>(r.bestLon), static_cast<unsigned>(r.bestMph));
+  if (r.hasFrom)    seenPending.printf(" from=%.5f,%.5f", static_cast<double>(r.fromLat), static_cast<double>(r.fromLon));
+  if (r.phone)      seenPending.print(" phone=yes");
+  if (why == SEEN_ONGOING || why == SEEN_LAST) seenPending.print(" ongoing=yes");
+  if (why == SEEN_CUT) seenPending.print(" cut=yes");
+  seenPending.print("\n");
+  if (seenPending.failed()) {               // no PSRAM left for it: drop the half line only
+    seenPending.cutBack(before);
+    ++seenLinesLost;
+    return;
+  }
+  ++seenPending.lines;
+}
+
+// Ended stays (and progress lines for long ones); all = everything still open too.
+static void seenSweep(uint32_t now, bool all) {
+  if (!recentIndex || !recentTable) return;
+  for (size_t i = 0; i < recentCap; ++i) {
+    const RecentIndex& x = recentIndex[i];
+    if (!x.key) continue;
+    RecentEntry& r = recentTable[i];
+    if (!r.valid || r.seenDone) continue;
+    const bool gone = (now - x.lastSeen) >= MARK_WINDOW_MS;
+    if (gone)      seenRecord(i, now, SEEN_ENDED);
+    else if (all)  seenRecord(i, now, SEEN_LAST);
+    else if ((now - (r.seenWrittenAt ? r.seenWrittenAt : r.firstSeen)) >= SEEN_ONGOING_MS)
+      seenRecord(i, now, SEEN_ONGOING);
+  }
+}
+
+// One block: what is waiting goes to flash (it is swapped out first, so lines
+// that end during the write wait for the next block).
+static void seenWriteBlock(uint32_t now) {
+  if (!seenPending.size()) return;
+  seenWriting.swap(seenPending);
+  seenPending.clear();
+  const uint32_t lines = seenWriting.lines;
+  bool stored = false;
+  if (markLogFreeBytes() > SEEN_FLOOR_BYTES) {           // room is kept for marks and alerts
+    LogWriter f(SEEN_PATH, SEEN_Z_PATH);
+    if (f.ok() && f.compressed()) {
+      char tag[100];
+      gpsTag(tag, sizeof(tag), now, 0, true);
+      f.printf("#SEEN drive=%lu n=%lu uptime=%lus lines=%lu total=%lu lost=%lu%s\n",
+               static_cast<unsigned long>(bootCount), static_cast<unsigned long>(seenBlocks + 1),
+               static_cast<unsigned long>(now / 1000UL), static_cast<unsigned long>(lines),
+               static_cast<unsigned long>(seenLinesTotal), static_cast<unsigned long>(seenLinesLost), tag);
+      f.write(seenWriting.data(), seenWriting.size());
+      stored = f.close();
+      if (stored) { ++seenBlocks; seenStoredBytes += f.storedBytes(); }
+    }
+  }
+  if (!stored) seenLinesLost += lines;
+  seenWriting.clear();
+}
+
+static void seenTick(uint32_t now) {
+  if (!seenReady() || maintActive) return;
+  static uint32_t lastSweep = 0, lastBlock = 0;
+  if (!timeReached(now, lastSweep + SEEN_SWEEP_MS)) return;
+  lastSweep = now;
+  seenSweep(now, false);
+  if (seenPending.size() && (seenPending.size() >= SEEN_FLUSH_BYTES || timeReached(now, lastBlock + SEEN_FLUSH_MS))) {
+    lastBlock = now;
+    seenWriteBlock(now);
+  }
+}
+
+// Closing the record: on the way into home or road mode (before uploading),
+// and before a deliberate reboot while listening.
+static void seenFlushAll(uint32_t now, const char* why) {
+  if (!seenReady()) return;
+  seenSweep(now, true);
+  seenWriteBlock(now);
+  Console.printf("[LOG] full record closed (%s): %lu devices this drive in %lu blocks, %lu KB stored%s\n", why,
+                 static_cast<unsigned long>(seenLinesTotal), static_cast<unsigned long>(seenBlocks),
+                 static_cast<unsigned long>(seenStoredBytes / 1024),
+                 seenLinesLost ? " (some lines could not be kept: see lost= in the record)" : "");
+}
+
 static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
                      uint16_t& heard, uint16_t& written, bool& logFull) {
   heard = 0;
@@ -3488,14 +3799,15 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
     return false;
   }
 
-  audioStop();   // the write below blocks loop() (the mark jingle plays after)
-
   if (sample) {        // samples stop first: past their cap, or when room is getting short for marks
     if (logFileSize(SAMPLES_PATH) + logFileSize(SAMPLES_Z_PATH) >= SAMPLES_FILE_MAX ||
         markLogFreeBytes() <= SAMPLES_FLOOR_BYTES) return false;   // until uploaded
   }
   LogWriter f(sample ? SAMPLES_PATH : MARK_LOG_PATH, sample ? SAMPLES_Z_PATH : MARKS_Z_PATH);
   if (!f.ok()) return false;
+  // Plain (no PSRAM): the write blocks loop(), so the sound stops first (the
+  // mark jingle plays after). Compressed: the detector and sound keep running.
+  if (!f.compressed()) audioStop();
 
   // Strongest signal first: whatever you just drove past is near the top.
   // (Collect, then one O(n log n) sort: a full 2048-entry table stays quick.
@@ -3545,6 +3857,8 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
            static_cast<unsigned long>(cacheEvictions));
   f.printf(" recent_evicted=%lu", static_cast<unsigned long>(recentEvictions));
   f.printf(" phone_shed=%lu build=%s", static_cast<unsigned long>(phoneShed), AIRWATCH_BUILD);
+  if (seenReady()) f.printf(" seen=%lu seen_lost=%lu", static_cast<unsigned long>(seenLinesTotal),
+                            static_cast<unsigned long>(seenLinesLost));
 #if ENABLE_LINK
   // Helper boards: their build while connected, "off" when not (or never) heard.
   {
@@ -3627,60 +3941,7 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
     // confirmation keeps everything that was heard).
     ++written;
 
-    const bool ble = (r.kinds & (OBS_BLE | OBS_BLE_PUBLIC)) != 0;
-    f.printf("%s %02X:%02X:%02X:%02X:%02X:%02X ", ble ? "BLE " : "WIFI",
-             r.mac[0], r.mac[1], r.mac[2], r.mac[3], r.mac[4], r.mac[5]);
-    if (ble) {
-      f.print((r.kinds & OBS_BLE_PUBLIC) ? "addr=public " : "addr=random ");
-    } else {
-      f.print("frames=");
-      if (r.kinds & OBS_BEACON)     f.print("B");   // beacon
-      if (r.kinds & OBS_PROBE_REQ)  f.print("P");   // probe request
-      if (r.kinds & OBS_PROBE_RESP) f.print("R");   // probe response
-      if (r.kinds & OBS_DATA)       f.print("D");   // data
-      if (r.kinds & OBS_MGMT_OTHER) f.print("M");   // other management
-      f.printf(" ch=%u ", r.channel);
-    }
-    f.printf("rssi=%d secs=%u ago=%lums first=%lums", r.bestRssi, static_cast<unsigned>(r.reports),
-             static_cast<unsigned long>(now - r.lastSeen),
-             static_cast<unsigned long>(now - r.firstSeen));
-    if (r.text[0])             f.printf(" %s=\"%s\"", ble ? "name" : "ssid", r.text);
-    if (!ble && r.probeCount && recentProbes) {           // every name it searched for / asked to join
-      const ProbeNames& pn = recentProbes[&r - recentTable];
-      for (uint8_t pass = 0; pass < 2; ++pass) {          // 0: probes="..."  1: joined="..."
-        bool first = true;
-        for (uint8_t i = 0; i < r.probeCount; ++i) {
-          // a name it both searched for and joined is in both lists
-          if (!(((pass ? r.joinedMask : r.probedMask) >> i) & 1U)) continue;
-          f.print(first ? (pass ? " joined=\"" : " probes=\"") : "|");
-          first = false;
-          for (const char* c = pn[i]; *c; ++c) f.print(*c == '|' ? '/' : *c);
-        }
-        if (!first) f.print('"');
-      }
-    }
-    if (r.kinds & OBS_HAS_CID) f.printf(" cid=%04X", r.bleCompany);
-    if (r.bleService)          f.printf(" svc=%04X", r.bleService);
-    if (ble) {
-      if (r.detailLen) {                                   // the whole raw advert
-        f.print(" adv=");
-        for (uint8_t i = 0; i < r.detailLen && i < OBS_DETAIL_LEN; ++i) f.printf("%02X", r.detail[i]);
-      }
-    } else {
-      if (r.mac[0] & 0x02) f.print(" mac=private");        // randomised, not a vendor address
-      if (r.hasPeer) f.printf(" peer=%02X:%02X:%02X:%02X:%02X:%02X",
-                              r.peer[0], r.peer[1], r.peer[2], r.peer[3], r.peer[4], r.peer[5]);
-      if (r.detail[0]) f.printf(" wps=\"%s\"", reinterpret_cast<const char*>(r.detail));
-      if (r.ouiCount) {
-        f.print(" vie=");
-        for (uint8_t i = 0; i < r.ouiCount && i < OBS_MAX_VENDOR_OUIS; ++i) {
-          f.printf("%s%02X%02X%02X", i ? "," : "", r.ouis[i * 3], r.ouis[i * 3 + 1], r.ouis[i * 3 + 2]);
-        }
-      }
-      if (r.fp) f.printf(" fp=%08lX", static_cast<unsigned long>(r.fp));
-      if (r.apChannel) f.printf(" apch=%u", static_cast<unsigned>(r.apChannel));   // its own channel
-      if (r.hidden) f.print(" hidden=yes");
-    }
+    printRecentDevice(f, r, now, false);
 
     for (size_t k = 0; k < DEVICE_CACHE_SIZE; ++k) {      // did the detector already know it?
       const TrackedDevice& d = deviceCache[k];
@@ -3790,11 +4051,15 @@ static void eraseMarkLog() {
   LittleFS.remove(SAMPLES_PATH);
   LittleFS.remove(MARKS_Z_PATH);
   LittleFS.remove(SAMPLES_Z_PATH);
+  LittleFS.remove(SEEN_PATH);
+  LittleFS.remove(SEEN_Z_PATH);
+  seenPending.clear();
   for (const char* p : {MARKS_PENDING_PATH, ALERTS_PENDING_OLD_PATH, ALERTS_PENDING_PATH, SAMPLES_PENDING_PATH,
-                        MARKS_Z_PENDING_PATH, SAMPLES_Z_PENDING_PATH, RESETS_PENDING_PATH, HOME_LOG_PENDING_PATH})
+                        MARKS_Z_PENDING_PATH, SAMPLES_Z_PENDING_PATH, SEEN_Z_PENDING_PATH,
+                        RESETS_PENDING_PATH, HOME_LOG_PENDING_PATH})
     LittleFS.remove(p);   // copies left by a failed upload
   markLogRefreshUsage();
-  Console.println(F("[LOG] mark log, alert journal and background samples erased"));
+  Console.println(F("[LOG] mark log, alert journal, background samples and the full record erased"));
 }
 
 // One line per finished alert:
@@ -3803,16 +4068,20 @@ static void eraseMarkLog() {
 // time = when it started; at = where its signal was strongest, mph = our
 // speed right there.
 static void journalAlert(const TrackedDevice& d, uint32_t now, bool ongoing, const char* ended) {
-  if (!markLogReady || markLogFreeBytes() <= JOURNAL_FLOOR_BYTES) return;   // last to stop: a few KB a drive
+  // Runs in the detection loop: the free-space check is an estimate
+  // (markLogFreeEstimate), not a walk of the whole file system per line.
+  if (!markLogReady || markLogFreeEstimate() <= JOURNAL_FLOOR_BYTES) return;   // last to stop: a few KB a drive
   File f = LittleFS.open(JOURNAL_PATH, FILE_APPEND);
   if (!f) return;
   if (f.size() >= JOURNAL_FILE_MAX) {          // full: the older half goes
     f.close();
     LittleFS.remove(JOURNAL_OLD_PATH);
     LittleFS.rename(JOURNAL_PATH, JOURNAL_OLD_PATH);
+    markLogRefreshUsage();                     // space was freed: a fresh figure to add to
     f = LittleFS.open(JOURNAL_PATH, FILE_APPEND);
     if (!f) return;
   }
+  const size_t sizeBefore = f.size();
   BufferedFileWriter w(f);                      // one write instead of ~10 small ones
   char tag[100];
   gpsTag(tag, sizeof(tag), now, now - d.firstSeen, false);
@@ -3840,14 +4109,17 @@ static void journalAlert(const TrackedDevice& d, uint32_t now, bool ongoing, con
   if (d.hushed)   w.print(" hushed=stopped");   // its beep was held back: stopped where it beeped already
   printTimeline(w, d);
   w.printf(" why=%s\n", why);
+  w.flush();
+  const size_t sizeAfter = f.size();
   w.close();
-  markLogRefreshUsage();
+  markLogNoteAppended(sizeAfter > sizeBefore ? sizeAfter - sizeBefore : 0);
 }
 
 // Before a deliberate reboot: alerts still in range would otherwise never
 // reach the journal (they are written once they have gone quiet).
 [[maybe_unused]] static void journalFlushOngoing() {
   const uint32_t now = millis();
+  if (!maintActive) seenFlushAll(now, "reboot");   // home / road mode closed it on the way in
   for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
     TrackedDevice& d = deviceCache[i];
     if (d.valid && !d.journaled && !d.suppressed && d.announcedTier != TIER_NONE) {
@@ -3897,16 +4169,23 @@ static void takeMark(uint32_t now, bool sawNothing) {
              sawNothing ? "NOTHING" : "POLICE");
     if (followUp) snprintf(line2, sizeof(line2), "saved again: %u", static_cast<unsigned>(written));
     else          snprintf(line2, sizeof(line2), "saved: %u devices", static_cast<unsigned>(written));
-    if (sawNothing) {
-      audioPlay(JINGLE_MARK_NOTHING, sizeof(JINGLE_MARK_NOTHING) / sizeof(Note), AUDIO_PRIO_BOOT, now);
+    // The save keeps the detector running, so it takes real time: the beep is
+    // timed from now, not from the press. A new-alert sound that started
+    // meanwhile is not cut off; the notice shows the mark (PR #2).
+    const uint32_t after = millis();
+    const bool alertSound = audio.active && audio.priority >= AUDIO_PRIO_LOW && audio.priority < AUDIO_PRIO_BOOT;
+    if (alertSound) {
+      // leave it playing
+    } else if (sawNothing) {
+      audioPlay(JINGLE_MARK_NOTHING, sizeof(JINGLE_MARK_NOTHING) / sizeof(Note), AUDIO_PRIO_BOOT, after);
     } else {
-      audioPlay(JINGLE_MARK, sizeof(JINGLE_MARK) / sizeof(Note), AUDIO_PRIO_BOOT, now);
+      audioPlay(JINGLE_MARK, sizeof(JINGLE_MARK) / sizeof(Note), AUDIO_PRIO_BOOT, after);
     }
   } else {
     snprintf(line1, sizeof(line1), "NOT SAVED");
     snprintf(line2, sizeof(line2), logFull ? "LOG FULL: then ERASE" : "flash storage failed");
   }
-  showNotice(line1, line2, now);
+  showNotice(line1, line2, millis());
 }
 
 // Background sample every SAMPLE_INTERVAL_MS: not in the first 2 minutes
@@ -3917,6 +4196,10 @@ static void sampleTick(uint32_t now) {
   if (maintActive || now < 120000UL) return;
   if (lastSample && !timeReached(now, lastSample + SAMPLE_INTERVAL_MS)) return;
   if (gpsFixFresh(now) && gps.speedMph < SAMPLE_MIN_MPH) return;   // stopped: wait until moving
+  // Not while something is alerting, nor in the MARK_ALERT_RECENT_MS after
+  // (PR #2): those samples are typed DURING_ALERT, which the review server's
+  // signature finder leaves out of its baseline anyway. Marks still save.
+  if (alertView.active || (lastAlertValid && (now - lastAlertAt) < MARK_ALERT_RECENT_MS)) return;
   lastSample = now;
   uint16_t heard = 0, written = 0;
   bool full = false;
@@ -6170,7 +6453,7 @@ async function status(){try{const j=await (await fetch('/status.json')).json();i
  $('#mute').textContent=j.muted?'Turn sound on':'Mute sounds';
  if(j.dim&&document.activeElement!==$('#dim'))$('#dim').value=j.dim;
  const gp=j.gps||{};const gpsTxt=!gp.seen?'Not connected':gp.fix?'Fix · '+gp.sats+' sats'+(gp.spd!=null?' · '+gp.spd+' mph':''):'Searching · '+gp.sats+' sats';
- const c=[['Sound',j.muted?'Muted':'On'],['Brightness',(j.night?'Dimmed':'Full')+' ('+(j.dim||'auto')+')'],['GPS',gpsTxt],['Clock',j.clock?new Date(j.clock).toLocaleString('en-US', {timeZone:TZ,dateStyle:'medium',timeStyle:'short'})+' Eastern':'Not set (needs a GPS fix)'],['Drive','#'+j.drive],['Marks this drive',j.marks],['Mark storage',j.logPct+'% · '+Math.round(j.logBytes/1024)+' KB'],
+ const c=[['Sound',j.muted?'Muted':'On'],['Brightness',(j.night?'Dimmed':'Full')+' ('+(j.dim||'auto')+')'],['GPS',gpsTxt],['Clock',j.clock?new Date(j.clock).toLocaleString('en-US', {timeZone:TZ,dateStyle:'medium',timeStyle:'short'})+' Eastern':'Not set (needs a GPS fix)'],['Drive','#'+j.drive],['Marks this drive',j.marks],['Mark storage',j.logPct+'% · '+Math.round(j.logBytes/1024)+' KB'],['Full record',(j.seen||0)+' devices this drive'+(j.seenLost?' ('+j.seenLost+' not kept)':'')],
  ['Alert now',a],['Last alert',l],['Heard (30 s)','Wi-Fi '+j.wifi+' · BLE '+j.ble],['Uptime',fmtS(j.uptime)],
  ['Back to listening in',fmtS(j.idleLeft)+' idle'],['Address',j.ip],['Free memory',Math.round(j.heap/1024)+' KB'],
  ['BLE adverts',j.bleAdverts],['Target frames dropped',(j.drops??0)+' Wi-Fi · '+(j.bleDrops??0)+' Bluetooth',(j.drops||j.bleDrops)?1:0],['Obs dropped',j.obsDrops],['Phone adverts held back',j.phoneShed??0],['Last restart',j.lastReset||'?',j.lastResetBad]];
@@ -6419,6 +6702,8 @@ static void webStatus() {
   j += ",\"marks\":"; j += static_cast<int>(markCount);
   j += ",\"logPct\":"; j += static_cast<int>(markLogPercent);
   j += ",\"logBytes\":"; j += static_cast<unsigned long>(logBytes);
+  j += ",\"seen\":"; j += static_cast<unsigned long>(seenLinesTotal);        // full record: devices this drive
+  j += ",\"seenLost\":"; j += static_cast<unsigned long>(seenLinesLost);
   j += ",\"uptime\":"; j += now / 1000UL;
   j += ",\"idleLeft\":"; j += (idle < MAINT_IDLE_MS) ? (MAINT_IDLE_MS - idle) / 1000UL : 0;
   j += ",\"wifi\":"; j += static_cast<int>(wifi);
@@ -6821,6 +7106,9 @@ static void roadEnter(uint32_t now) {
     return;
   }
   loopWatchdog(LOOP_WDT_WEB_MS);
+#if ENABLE_MARK_LOG
+  seenFlushAll(now, "road access");
+#endif
   Console.printf("[WEB] road access: join Wi-Fi \"%s\" (password = ROAD_AP_PASSWORD), then tap \"Sign in\" or open http://192.168.4.1\n", ROAD_AP_SSID);
   webActiveMagic = WEB_ACTIVE_MAGIC;
   esp_wifi_set_promiscuous(false);
@@ -6915,6 +7203,9 @@ static void maintEnter(uint32_t now, const char* why) {
   }
 #endif
   loopWatchdog(LOOP_WDT_WEB_MS);         // uploads / updates can legitimately take a while
+#if ENABLE_MARK_LOG
+  if (!maintActive) seenFlushAll(now, "home");   // before the upload: everything still open goes in
+#endif
   homeGuardArrival();                    // an unproven new build: one more arrival (may go back)
 #if HOME_SYNC
   {
@@ -7091,11 +7382,13 @@ static bool fileCrc(const char* path, size_t& size, uint32_t& crc) {
 static String serverUrl(const char* path);
 static bool uploadCompress = false;
 static bool uploadZblocks  = false;   // the receiver unpacks the stored compressed logs (airwatch_zlog.h)
+static bool uploadSeen     = false;   // ... and takes the full record (kind=seen)
 constexpr size_t COMPRESS_MIN_BYTES = 2048;
 
 static void uploadProbeCompression() {
   uploadCompress = false;
   uploadZblocks  = false;
+  uploadSeen     = false;
   HTTPClient http;
   http.setTimeout(5000);
   if (!http.begin(serverUrl("/healthz"))) return;
@@ -7104,6 +7397,7 @@ static void uploadProbeCompression() {
   http.end();
   uploadCompress = psramFound() && reply.indexOf("zlib") >= 0;   // the compressor needs ~170 KB
   uploadZblocks  = reply.indexOf("zblocks") >= 0;
+  uploadSeen     = reply.indexOf("seen") >= 0;
 }
 
 // The whole file, deflated into a PSRAM buffer; nullptr on any trouble (the
@@ -7247,6 +7541,11 @@ static void uploadOnArrival(uint32_t now) {
          uploadLog(SAMPLES_PATH, SAMPLES_PENDING_PATH, "samples") &&
          uploadLog(SAMPLES_Z_PATH, SAMPLES_Z_PENDING_PATH, "samples", true);
   }
+  // The full record: on its own, so a receiver too old for it never makes the
+  // main upload look failed. It stays on the board until one takes it.
+  if (ok && uploadSeen) ok = uploadLog(SEEN_Z_PATH, SEEN_Z_PENDING_PATH, "seen", true);
+  else if (ok && (LittleFS.exists(SEEN_Z_PATH) || LittleFS.exists(SEEN_Z_PENDING_PATH)))
+    Console.println(F("[UPLOAD] seen: the receiver is too old for the full record - kept on the board; update the receiver"));
   // Crash / brownout history: on its own, so a receiver too old to accept it
   // never makes the main upload look failed.
   if (ok) uploadLog(RESET_LOG_PATH, RESETS_PENDING_PATH, "resets");
@@ -8683,6 +8982,7 @@ void loop() {
 #if ENABLE_MARK_LOG
   markButtonTick(now);
   sampleTick(now);
+  seenTick(now);
 #endif
 
   // 6. Display state machine
