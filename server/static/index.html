@@ -523,7 +523,7 @@ async fixed(){
     ||'<tr><td colspan="7" class="msg">Nothing has alerted in the same place on two drives yet.</td></tr>'}</tbody></table></div></div>
    <div class="card"><b>Automatic quiet</b> <span class="msg">(${aq.enabled?`${aq.auto.length} now`:"switched off on the server (AIRWATCH_AUTO_QUIET=0)"})</span>
    ${help(`MAYBE routers that quiet themselves, so you don't need the NOTHING button in the dark. All of these must hold: a generic router
-   (Cradlepoint, Sierra AirLink, Peplink - never Axon, Motorola Solutions, docks, ALPR or a police-type name); never POLICE; the same spot (within 1,000 ft) on
+   (Cradlepoint, Sierra AirLink, Peplink - never Axon, Motorola Solutions, docks, ALPR or a police-type name), or a home cable modem known for certain (a Surfboard gateway's factory name and a consumer modem maker's address, matched only on its "Motorola" WPS); never POLICE; the same spot (within 1,000 ft) on
    3+ drives on 2+ different days; heard on 80% or more of the drives that passed that spot (a car that only sometimes parks there doesn't qualify); never at
    or within a third of a mile of a place you marked police; never seen moving. Like the Quiet button it is silent only within 1,000 ft of that spot and stays in the logs,
    and it drops off by itself if any of that changes. <b>keep alerting</b> stops it for one router.`)}

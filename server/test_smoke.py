@@ -869,3 +869,25 @@ with tempfile.TemporaryDirectory() as d:
                                  'quiet=router why=[PRF_LO|]')[0]["label"] == "Cradlepoint GW"
     del os.environ["AIRWATCH_DB"]
 print("quiet labels: old placeholder rows get the device's own label back")
+# Automatic quiet for a home cable modem matched only on its "Motorola" WPS:
+# only when it is certainly a Surfboard gateway (factory name, consumer modem
+# maker, WPS the only evidence) and passes the same tests as a router.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "cm.db")
+    day = os.path.join(d, "2026-12-10")
+    os.makedirs(day)
+    _ok, _addr, _name, _maker = "1C:49:7B:00:00:01", "1C:49:7B:00:00:21", "1C:49:7B:00:00:41", "00:11:22:00:00:61"
+    _cm = [(_ok, "SBG6700AC-CBA9A", "[WPS_LO|]", 40.70), (_addr, "SBG6700AC-11111", "[PRF_LO|WPS_LO|]", 40.75),
+           (_name, "Smith Family", "[WPS_LO|]", 40.80), (_maker, "SBG6900AC-AD08A", "[WPS_LO|]", 40.85)]
+    with open(os.path.join(day, "1_drive70_alerts.log"), "w") as f:
+        for drive, date in ((70, "2026-12-10"), (71, "2026-12-11"), (72, "2026-12-12")):
+            for mac, ssid, why, lat in _cm:
+                f.write(f'A drive={drive} up=100 time={date}T12:00:00Z tier=LOW src=WIFI mac={mac} best=-70 ch=6 dur=3 '
+                        f'seen=3 label="Motorola Device HW" ssid="{ssid}" wps="Motorola" at={lat:.5f},-75.40000 mph=30 '
+                        f'why={why}\n')
+    sc = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    sc.vendors.for_mac = lambda m: "Some Radio Maker" if m.upper() == _maker else "Gemtek Technology Co., Ltd."
+    sc.ingest_all()
+    assert [e["mac"] for e in sc.auto_quiet()] == [_ok], sc.auto_quiet()
+    del os.environ["AIRWATCH_DB"]
+print("automatic quiet: certain Surfboard cable modems only")

@@ -156,6 +156,19 @@ TIER_RANK = {"HIGH": 5, "LOW": 4, "ECHO": 3, "QUIET": 2, "SILENCED": 1}
 # every name rule (GRTC, VSP, COVA-, govt, Sheriff ...) keep alerting.
 GENERIC_ROUTER_LABELS = ("Cradlepoint", "Sierra AirLink", "Peplink", "Pepwave")
 
+# A home cable modem whose WPS says "Motorola" (Surfboard gateways) matches the
+# LOW "Motorola Device HW" rule, which is there for Motorola radios. It may
+# quiet itself like a generic router, but only when it is certainly one: every
+# alert came from that WPS rule alone (never its address, a name rule or
+# Bluetooth), its network name is a Surfboard gateway's factory name
+# ("SBG6700AC-043B6", its 5 GHz "-5G" too) and its address belongs to a
+# consumer modem maker. The rest of auto_quiet() applies as for routers:
+# stationary on 3+ drives over 2+ days, heard on 80% of the passes, never seen
+# moving, nowhere near a police mark, silent only within 1,000 ft of its spot.
+CABLE_MODEM_LABEL = "Motorola Device HW"
+CABLE_MODEM_SSID = re.compile(r"^SBG\d{4}(?:AC2?|AX\d?)?-[0-9A-F]{5}(?:-5G)?$")
+CABLE_MODEM_VENDORS = ("commscope", "arris", "gemtek")
+
 # Agency network names (a State Police office, a campus police building, a
 # "govt" building): when one is stationary and always there it is an LE site,
 # silent at its spot. "LE site" is what the board labels one it has silenced.
@@ -1469,7 +1482,8 @@ class Store:
     def auto_quiet(self, keep=(), min_days=2, min_ratio=0.8, radius_m=300):
         """Stationary MAYBE routers that quiet themselves (the owner's choice: it is
         often too dark to confirm "nothing there" with the button). All of:
-        generic router family only (GENERIC_ROUTER_LABELS, its other radios too);
+        generic router family only (GENERIC_ROUTER_LABELS, its other radios too),
+        or a home cable modem known for certain (CABLE_MODEM_*);
         never POLICE; stationary (fixed(): 3+ drives within radius_m); on
         min_days different days; heard on min_ratio of the drives that passed its
         spot (a car that parks there only sometimes fails this); not heard at or
@@ -1480,13 +1494,17 @@ class Store:
         fx = self.fixed()
         movers = {m["mac"] for m in self.moves(min_places=3)}
         with self.db() as c:
-            labels, days, track = {}, {}, {}
-            for r in c.execute("SELECT mac, label, time FROM alerts"):
+            labels, whys, ssids, days, track = {}, {}, {}, {}, {}
+            for r in c.execute("SELECT mac, label, why, ssid, time FROM alerts"):
                 labels.setdefault(r["mac"], set()).add(r["label"] or "")
+                whys.setdefault(r["mac"], set()).add(r["why"] or "")
+                ssids.setdefault(r["mac"], set()).add(r["ssid"] or "")
                 if r["time"]:
                     days.setdefault(r["mac"], set()).add(local_day(r["time"]))
-            for r in c.execute("SELECT mac, label FROM lines WHERE kind IN ('ALERT','EARLIER')"):
+            for r in c.execute("SELECT mac, label, why, ssid FROM lines WHERE kind IN ('ALERT','EARLIER')"):
                 labels.setdefault(r["mac"], set()).add(r["label"] or "")
+                whys.setdefault(r["mac"], set()).add(r["why"] or "")
+                ssids.setdefault(r["mac"], set()).add(r["ssid"] or "")
             # where each drive went: everything with a position on it
             for r in c.execute("SELECT drive, lat, lon, from_lat, from_lon, to_lat, to_lon FROM alerts"):
                 for la, lo in ((r["lat"], r["lon"]), (r["from_lat"], r["from_lon"]), (r["to_lat"], r["to_lon"])):
@@ -1495,9 +1513,17 @@ class Store:
             for r in c.execute("SELECT drive, lat, lon FROM marks WHERE lat IS NOT NULL"):
                 track.setdefault(r["drive"], []).append((r["lat"], r["lon"]))
         risky = [f for f in fx if f["at_police"] or f["near_police_m"] is not None or f["tier"] == "HIGH"]
+        def cable_modem(mac):
+            ls, ws, ns = labels.get(mac, set()), whys.get(mac, set()), ssids.get(mac, set()) - {""}
+            return (ls == {CABLE_MODEM_LABEL}
+                    and all("WPS_LO" in w and not any(t in w for t in ("PRF_", "SSID_", "BLE_", "PROBE", "_HI"))
+                            for w in ws)
+                    and bool(ns) and all(CABLE_MODEM_SSID.match(n) for n in ns)
+                    and (self.vendor(mac) or "").lower().startswith(CABLE_MODEM_VENDORS))
+
         def generic(mac):
             ls = labels.get(mac, set())
-            return bool(ls) and all(l.startswith(GENERIC_ROUTER_LABELS) for l in ls)
+            return (bool(ls) and all(l.startswith(GENERIC_ROUTER_LABELS) for l in ls)) or cable_modem(mac)
         out = []
         for f in fx:
             mac = f["mac"]
