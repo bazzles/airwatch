@@ -489,8 +489,17 @@ constexpr uint32_t MARK_HISTORY_MS            = 15UL * 60UL * 1000UL;
 // If "Heap" in the t telemetry ever gets low (under ~20000) on a board
 // without PSRAM, drop RECENT_TABLE_SIZE_RAM to 384.
 constexpr size_t   RECENT_TABLE_SIZE_RAM      = 512;
-constexpr size_t   RECENT_WAYS                = 8;      // slots per set (both sizes divide by it)
-constexpr size_t   RECENT_TABLE_SIZE_PSRAM    = 2048;
+constexpr size_t   RECENT_WAYS                = 16;     // slots per set (both sizes divide by it)
+// 4096 x 16-way: with three boards a press hears 500-900 devices, and the old
+// 2048 x 8 pushed out devices still inside the mark window (290 and 518 on
+// drives 271 / 272, "Table full" in capture health) when one set of 8 got a
+// ninth. A 16-way set of a 4096 table overflows about once in a thousand
+// windows at 1200 devices. ~1.7 MB of the 8 MB PSRAM; its index and sort
+// scratch live there too (the table already did), so internal RAM goes down.
+constexpr size_t   RECENT_TABLE_SIZE_PSRAM    = 4096;
+static_assert(RECENT_TABLE_SIZE_RAM % RECENT_WAYS == 0 && RECENT_TABLE_SIZE_PSRAM % RECENT_WAYS == 0,
+              "the recent table is split into sets of RECENT_WAYS");
+static_assert(RECENT_TABLE_SIZE_PSRAM <= 65535, "recentOrder holds slot numbers in 16 bits");
 constexpr size_t   OBS_QUEUE_SIZE             = 64;      // without PSRAM (internal memory)
 // With PSRAM: 4x the room. The queue fills while loop() is busy writing the log
 // (flash), and the three-board build sends more (Bluetooth full time, 5 GHz).
@@ -532,7 +541,7 @@ constexpr uint32_t MARK_NOTICE_MS             = 3000;    // how long the OLED co
 // Marks are refused once the flash file system has less than this free, so a
 // mark is never cut off half-written. The usable size follows the partition
 // scheme automatically (about 2 MB with "No OTA", about 1.4 MB by default).
-constexpr size_t   MARK_LOG_RESERVE_BYTES     = 256 * 1024;   // a crowded mark (2048 devices, long adverts) can pass 200 KB
+constexpr size_t   MARK_LOG_RESERVE_BYTES     = 256 * 1024;   // a crowded mark (2048 devices, long adverts) can pass 200 KB; presses so far hear under 900
 #define MARK_LOG_PATH   "/marks.log"
 #define JOURNAL_PATH    "/alerts.log"
 #define JOURNAL_OLD_PATH "/alerts.1.log"
@@ -2864,9 +2873,9 @@ static void recentNote(const Observation& o, uint32_t now) {
   key = (key << 1) | (ble ? 1U : 0U);
   if (key == 0) key = 2;
 
-  // 8-way sets: an address can only sit in the 8 slots of its set, so each
-  // report checks 8 entries, not the whole table (2048 with PSRAM); a new
-  // address takes the free or stalest of its 8. Same memory as before.
+  // 16-way sets: an address can only sit in the 16 slots of its set, so each
+  // report checks 16 entries, not the whole table (4096 with PSRAM); a new
+  // address takes the free or stalest of its 16.
   const size_t base = static_cast<size_t>(((key * 2654435761UL) >> 8) % (recentCap / RECENT_WAYS)) * RECENT_WAYS;
   size_t found = recentCap;
   size_t spare = base;
@@ -8176,8 +8185,14 @@ void setup() {
     recentTable = static_cast<RecentEntry*>(calloc(RECENT_TABLE_SIZE_RAM, sizeof(RecentEntry)));
     recentCap   = RECENT_TABLE_SIZE_RAM;
   }
-  recentIndex = static_cast<RecentIndex*>(calloc(recentCap, sizeof(RecentIndex)));
-  recentOrder = static_cast<uint16_t*>(calloc(recentCap, sizeof(uint16_t)));
+  // Index and sort scratch beside the table: only loop() touches them, as it
+  // does the table, so PSRAM is as safe here as there.
+  if (recentInPsram) {
+    recentIndex = static_cast<RecentIndex*>(ps_calloc(recentCap, sizeof(RecentIndex)));
+    recentOrder = static_cast<uint16_t*>(ps_calloc(recentCap, sizeof(uint16_t)));
+  }
+  if (!recentIndex) recentIndex = static_cast<RecentIndex*>(calloc(recentCap, sizeof(RecentIndex)));
+  if (!recentOrder) recentOrder = static_cast<uint16_t*>(calloc(recentCap, sizeof(uint16_t)));
   if (recentInPsram) recentProbes = static_cast<ProbeNames*>(ps_calloc(recentCap, sizeof(ProbeNames)));
   // Signal timelines (optional: without them alerts are logged as before)
   if (psramFound()) deviceTimeline = static_cast<int8_t*>(ps_calloc(DEVICE_CACHE_SIZE, TIMELINE_SECONDS));
