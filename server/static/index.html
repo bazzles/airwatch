@@ -655,14 +655,14 @@ async function driveDetail(n,ds,j,ms,dr){
    ${items.map(x=>x.a?journalRow(x.a,x.i):markLine(x.m)).join("")||'<tr><td colspan="9" class="msg">Nothing alerted and no marks.</td></tr>'}
    </tbody></table></div></div>
    <div class="card"><b>Delete this drive</b> <button class="b" id="deldrive">delete drive ${n}</button>
-    <span class="msg">For a bench test or a false start. Its files move to <code>deleted/</code> on the receiver (nothing is erased),
-    and it leaves every list, map and analysis. To undo: move them back into their date folder and restart the receiver.</span></div>`;
+    <span class="msg">For a bench test or a false start. Everything logged for it (marks, alerts, samples, notes, home Wi-Fi lines) moves to
+    <code>deleted/</code> on the receiver, wherever it was uploaded; nothing is erased, and it leaves every list, map and analysis.</span></div>`;
   $("#deldrive").onclick=async()=>{
     const v=prompt(`Delete drive ${n}? Its ${alerts.length} alert(s) and ${marks.length} mark(s) leave every list and analysis.\nType ${n} to confirm.`);
     if(v===null)return;
     if(+v!==n){alert("Not deleted: that is not the drive number.");return}
     try{const r=await post("api/drive/delete",{drive:n,confirm:+v});
-      alert(`Drive ${n} deleted: ${r.files} file(s) moved to ${r.moved_to} on the receiver.`);
+      alert(`Drive ${n} deleted: ${r.records} record(s) moved to ${r.moved_to} on the receiver.`);
       for(const k of Object.keys(loaded))delete loaded[k];location.hash="#drives";location.reload()}
     catch(e){alert("Not deleted: "+e.message)}};
   const tb=$("#dt");tb.onclick=e=>{const tr=e.target.closest("tr.click[data-i]");if(!tr||e.target.tagName==="A")return;const nx=tr.nextElementSibling;
@@ -738,7 +738,15 @@ function markFix(m){
    <b>You said:</b> ${cur==="POLICE"?"police were there":cur==="NOTHING"?"nothing was there":cur==="UNSURE"?"not sure (counted as neither)":esc(cur||"?")}${cur!==m.saw?` <span class="msg">(corrected; board said ${esc(m.saw)})</span>`:""}
    &nbsp; ${b("POLICE","Police")} ${b("NOTHING","Nothing")} <span title="Keep the press, but count it as neither police nor nothing anywhere">${b("UNSURE","Unsure")}</span>
    <input class="fixtext" placeholder="note (optional)" maxlength="200" style="width:220px;max-width:100%"> <button class="b" data-fix="">save note</button>
-   ${(m.notes||[]).filter(n=>n.text).map(n=>`<div class="msg">note: ${esc(n.text)}</div>`).join("")}</div>`}
+   ${(m.notes||[]).filter(n=>n.text).map(n=>`<div class="msg">note: ${esc(n.text)}</div>`).join("")}
+   <div style="margin-top:6px"><button class="b" data-delmark="1" data-uptime="${m.uptime??""}">delete this mark</button>
+    <span class="msg">a mistaken press: it and its notes move to <code>deleted/</code> on the receiver (nothing is erased) and leave every list and analysis</span></div></div>`}
+document.addEventListener("click",async ev=>{const b=ev.target.closest("[data-delmark]");if(!b)return;const box=b.closest(".fix");
+  const drive=+box.dataset.drive,mark=+box.dataset.mark,up=b.dataset.uptime;
+  if(!confirm(`Delete mark ${mark} of drive ${drive}? It leaves every list and analysis.`))return;b.disabled=true;
+  try{const r=await post("api/mark/delete",{drive,mark,uptime:up===""?null:+up});for(const k in loaded)delete loaded[k];DRV=null;
+   alert(`Mark ${mark} of drive ${drive} deleted: ${r.records} record(s) moved to ${r.moved_to} on the receiver.`);route()}
+  catch(err){b.disabled=false;alert("Not deleted: "+err.message)}});
 document.addEventListener("click",async ev=>{const b=ev.target.closest("[data-fix]");if(!b)return;const box=b.closest(".fix");
   const text=box.querySelector(".fixtext").value.trim(),saw=b.dataset.fix;if(!saw&&!text)return;b.disabled=true;
   try{await post("api/note",{drive:+box.dataset.drive,mark:+box.dataset.mark,saw,text});for(const k in loaded)delete loaded[k];DRV=null;

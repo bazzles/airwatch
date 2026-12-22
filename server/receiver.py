@@ -300,6 +300,64 @@ def drive_last():
     return last, at
 
 
+# ---- records in the uploaded logs, for deleting a drive or a mark ----
+def log_records(text):
+    """A log split into records, each a list of lines: a #MARK / #SAMPLE block
+    with the device lines under it, or any other line on its own (#NOTE, a
+    journal "A ..." line, a home Wi-Fi or arrival line)."""
+    out, block = [], None
+    for line in text.splitlines(keepends=True):
+        if line.startswith(("#MARK ", "#SAMPLE ")):
+            block = [line]
+            out.append(block)
+        elif block is not None and not line.startswith(("#", "A ")):
+            block.append(line)                   # a device line of the mark / sample above
+        else:
+            block = None
+            out.append([line])
+    return out
+
+
+def record_field(first, name):
+    m = re.search(rf"(?:^|\s){name}=(\d+)", first)
+    return int(m.group(1)) if m else None
+
+
+def record_drive(first):
+    return record_field(first, "drive")
+
+
+def move_records(hit, dest):
+    """Moves every record whose first line hit() accepts out of the uploaded
+    logs (the date folders and notes/) into dest, at the same relative path.
+    A file left empty is removed. Returns (records moved, files emptied)."""
+    moved, emptied = 0, []
+    folders = [d for d in os.listdir(DATA) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) or d == "notes"]
+    for folder in sorted(folders):
+        for name in sorted(os.listdir(os.path.join(DATA, folder))):
+            if not name.endswith(".log"):
+                continue
+            path = os.path.join(DATA, folder, name)
+            with open(path, encoding="utf-8", errors="replace", newline="") as f:
+                recs = log_records(f.read())
+            gone = [r for r in recs if hit(r[0])]
+            if not gone:
+                continue
+            os.makedirs(os.path.join(dest, folder), exist_ok=True)
+            with open(os.path.join(dest, folder, name), "a", encoding="utf-8", newline="") as f:
+                f.write("".join("".join(r) for r in gone))
+            keep = "".join("".join(r) for r in recs if not hit(r[0]))
+            if keep.strip():
+                with open(path + ".tmp", "w", encoding="utf-8", newline="") as f:
+                    f.write(keep)
+                os.replace(path + ".tmp", path)
+            else:
+                os.remove(path)
+                emptied.append(path)
+            moved += len(gone)
+    return moved, emptied
+
+
 def quiet_inputs_changed():
     with _quiet_cv:
         _quiet["edits"] += 1
@@ -537,6 +595,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.note_post()
         if url.path == "/api/drive/delete":
             return self.drive_delete_post()
+        if url.path == "/api/mark/delete":
+            return self.mark_delete_post()
         if url.path != "/upload":
             return self.reply(404, "not found")
         if not self.token_ok("upload"):
@@ -668,11 +728,13 @@ class Handler(BaseHTTPRequestHandler):
         log(f"mark {drive}-{mark} corrected from the review page")
         return self.json({"ok": True})
 
-    # ---- delete a drive (review page: a bench test, a false start) ----
+    # ---- delete a drive or a mark (review page: a bench test, a false start) ----
     def drive_delete_post(self):
-        """Moves the drive's uploaded files to <data>/deleted/<when>-drive<n>/<day>/
-        (nothing is erased: move them back and restart the receiver to undo) and
-        takes it out of the index. The review page asks you to type the number."""
+        """Every record of the drive (its marks with their device lines, samples,
+        notes, journal lines, home Wi-Fi and arrival lines) moves to
+        <data>/deleted/<when>-drive<n>/, wherever it was uploaded: a drive that
+        ended without a sync goes up during the next one, in a file named after
+        that one. Nothing is erased. The review page asks you to type the number."""
         req = self.page_post_body()
         if req is None:
             return
@@ -683,24 +745,43 @@ class Handler(BaseHTTPRequestHandler):
         if drive <= 0 or confirm != drive:
             return self.reply(400, "confirm must be the same drive number")
         stamp = now_local().strftime("%Y%m%d-%H%M%S")
-        dest = os.path.join(DATA, "deleted", f"{stamp}-drive{drive}")
-        moved = []
+        where = f"deleted/{stamp}-drive{drive}"
         with UPLOAD_LOCK:
-            for path in sorted(glob.glob(os.path.join(DATA, "*", f"*_drive{drive}_*.log"))):
-                m = DRIVE_FILE.search(os.path.basename(path))
-                day = os.path.basename(os.path.dirname(path))
-                if not m or int(m.group(1)) != drive or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
-                    continue
-                os.makedirs(os.path.join(dest, day), exist_ok=True)
-                os.replace(path, os.path.join(dest, day, os.path.basename(path)))
-                moved.append(path)
-        if not moved:
-            return self.reply(404, f"no files for drive {drive}")
-        rows = STORE.forget_drive(drive, moved)
+            n, emptied = move_records(lambda first: record_drive(first) == drive, os.path.join(DATA, where))
+        if not n:
+            return self.reply(404, f"nothing logged for drive {drive}")
+        rows = STORE.forget_drive(drive, emptied)
         quiet_inputs_changed()
-        log(f"drive {drive} deleted from the review page: {len(moved)} file(s) moved to "
-            f"deleted/{stamp}-drive{drive}, {rows} indexed row(s) removed")
-        return self.json({"ok": True, "files": len(moved), "rows": rows, "moved_to": f"deleted/{stamp}-drive{drive}"})
+        log(f"drive {drive} deleted from the review page: {n} record(s) moved to {where}, {rows} indexed row(s) removed")
+        return self.json({"ok": True, "records": n, "rows": rows, "moved_to": where})
+
+    def mark_delete_post(self):
+        """One mark (a press: its header and device lines, and its notes)."""
+        req = self.page_post_body()
+        if req is None:
+            return
+        try:
+            drive, mark = int(req["drive"]), int(req["mark"])
+            uptime = None if req.get("uptime") is None else int(req["uptime"])
+        except (KeyError, TypeError, ValueError):
+            return self.reply(400, "need drive and mark")
+        stamp = now_local().strftime("%Y%m%d-%H%M%S")
+        where = f"deleted/{stamp}-drive{drive}-mark{mark}"
+
+        def hit(first):
+            if record_drive(first) != drive or record_field(first, "mark") != mark:
+                return False
+            if first.startswith("#NOTE "):
+                return True
+            return first.startswith("#MARK ") and (uptime is None or record_field(first, "uptime") == uptime)
+        with UPLOAD_LOCK:
+            n, emptied = move_records(hit, os.path.join(DATA, where))
+        if not n:
+            return self.reply(404, f"no mark {mark} on drive {drive}")
+        rows = STORE.forget_mark(drive, mark, uptime, emptied)
+        quiet_inputs_changed()
+        log(f"mark {drive}-{mark} deleted from the review page: {n} record(s) moved to {where}, {rows} indexed row(s) removed")
+        return self.json({"ok": True, "records": n, "rows": rows, "moved_to": where})
 
     # ---- quiet list for the board (token) ----
     def quiet_get(self):

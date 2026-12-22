@@ -773,22 +773,37 @@ class Store:
             with self._cache_lock:
                 self._gen += 1
 
-    def forget_drive(self, drive, paths):
-        """A drive deleted from the review page: its marks (with their lines) and
-        alerts leave the index, and its files are no longer counted as read (they
-        were moved out of the data folders). Returns how many rows went."""
+    def _forget(self, mark_where, args, alerts_where, notes_where, nargs, emptied):
         with self.lock, self.db() as c:
-            ids = [r[0] for r in c.execute("SELECT id FROM marks WHERE drive = ?", (drive,))]
+            ids = [r[0] for r in c.execute(f"SELECT id FROM marks WHERE {mark_where}", args)]
             n = 0
             for i in range(0, len(ids), 500):
                 part = ids[i:i + 500]
-                n += c.execute(f"DELETE FROM lines WHERE mark_id IN ({','.join('?' * len(part))})", part).rowcount
-            n += c.execute("DELETE FROM marks WHERE drive = ?", (drive,)).rowcount
-            n += c.execute("DELETE FROM alerts WHERE drive = ?", (drive,)).rowcount
-            c.executemany("DELETE FROM files WHERE path = ?", [(p,) for p in paths])
+                q = ",".join("?" * len(part))
+                n += c.execute(f"DELETE FROM lines WHERE mark_id IN ({q})", part).rowcount
+                n += c.execute(f"DELETE FROM marks WHERE id IN ({q})", part).rowcount
+            if alerts_where:
+                n += c.execute(f"DELETE FROM alerts WHERE {alerts_where}", args).rowcount
+            n += c.execute(f"DELETE FROM notes WHERE {notes_where}", nargs).rowcount
+            # a file the deletion left empty was removed: no longer counted as read
+            c.executemany("DELETE FROM files WHERE path = ?", [(p,) for p in emptied])
         with self._cache_lock:
             self._gen += 1
         return n
+
+    def forget_drive(self, drive, emptied=()):
+        """A drive deleted from the review page (its records were moved out of the
+        logs): its marks with their lines, its alerts and notes leave the index.
+        Returns how many rows went."""
+        return self._forget("drive = ?", (drive,), "drive = ?", "drive = ?", (drive,), emptied)
+
+    def forget_mark(self, drive, mark, uptime=None, emptied=()):
+        """One mark deleted from the review page: it, its lines and its notes."""
+        if uptime is None:
+            return self._forget("drive = ? AND mark = ?", (drive, mark), None,
+                                "drive = ? AND mark = ?", (drive, mark), emptied)
+        return self._forget("drive = ? AND mark = ? AND uptime = ?", (drive, mark, uptime), None,
+                            "drive = ? AND mark = ?", (drive, mark), emptied)
 
     def repair_quiet_labels(self, c):
         """Rows the board labelled QUIET_PLACEHOLDER: the device's own newest label

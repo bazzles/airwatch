@@ -942,48 +942,68 @@ with tempfile.TemporaryDirectory() as d:
     assert sorted(a["hushed"] for a in sh.journal()["alerts"]) == [False, True]
     del os.environ["AIRWATCH_DB"]
 print("journal: a beep held back while stopped is flagged")
-# Deleting a drive from the review page: its files move to deleted/ (not
-# erased), it leaves the index and every list, the number must be typed to
-# confirm, and a restart does not read it back in.
+# Deleting a drive or a mark from the review page. A drive that ended without
+# a sync is uploaded during the next one, in a file named after that one, so
+# deletion goes by the drive number in each record, not by file name: drive
+# 264's mark and journal line sit in drive 265's files, next to 265's own.
 with tempfile.TemporaryDirectory() as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "dd.db")
     import receiver as _rx
     _rx.DATA, _rx.FIRMWARE = d, os.path.join(d, "firmware")
     day = os.path.join(d, "2026-12-22")
     os.makedirs(day)
-    with open(os.path.join(day, "144944_drive250_marks.log"), "w") as f:
-        f.write('#MARK drive=250 mark=1 saw=POLICE type=NO_ALERT uptime=300s heard=1 obs_dropped=0 '
-                'time=2026-12-22T19:49:00Z lat=40.50000 lon=-75.50000 mph=0 alerting=NONE\n'
-                'WIFI 00:11:22:33:44:55 frames=BR ch=6 rssi=-60 secs=8 ago=500ms first=9000ms ssid="Bench"\n')
-    open(os.path.join(day, "144944_drive250_homelog.log"), "w").write("drive=250 joined\n")
-    open(os.path.join(day, "144944_drive25_homelog.log"), "w").write("drive=25 joined\n")   # 25 is not 250
-    open(os.path.join(day, "150000_drive251_homelog.log"), "w").write("drive=251 joined\n")
+    def _mark(drv, mk, up, mac):
+        return (f'#MARK drive={drv} mark={mk} saw=POLICE type=NO_ALERT uptime={up}s heard=1 obs_dropped=0 '
+                f'time=2026-12-22T19:{mk:02d}:00Z lat=40.50000 lon=-75.50000 mph=0 alerting=NONE\n'
+                f'WIFI {mac} frames=BR ch=6 rssi=-60 secs=8 ago=500ms first=9000ms ssid="Bench{drv}"\n')
+    _marks = _mark(264, 1, 300, "00:11:22:33:44:01") + _mark(265, 1, 120, "00:11:22:33:44:02") + _mark(265, 2, 150, "00:11:22:33:44:03")
+    open(os.path.join(day, "150000_drive265_marks.log"), "w").write(_marks)
+    open(os.path.join(day, "150000_drive265_alerts.log"), "w").write(
+        'A drive=264 up=200 time=2026-12-22T19:00:00Z tier=LOW src=WIFI mac=00:30:44:00:00:01 best=-70 ch=6 dur=3 seen=3 label="Cradlepoint GW" why=[PRF_LO|]\n'
+        'A drive=265 up=100 time=2026-12-22T19:30:00Z tier=LOW src=WIFI mac=00:30:44:00:00:02 best=-70 ch=6 dur=3 seen=3 label="Cradlepoint GW" why=[PRF_LO|]\n')
+    open(os.path.join(day, "150000_drive265_homelog.log"), "w").write("drive=264 joined\ndrive=265 joined\n")
+    open(os.path.join(day, "150500_drive2640_homelog.log"), "w").write("drive=2640 joined\n")        # 2640 is not 264
+    os.makedirs(os.path.join(d, "notes"))
+    open(os.path.join(d, "notes", "20261222-150000-000000_review_marks.log"), "w").write(
+        "#NOTE drive=264 mark=1 saw=NOTHING at=2026-12-22T15:00:00\n#NOTE drive=265 mark=2 saw=NOTHING at=2026-12-22T15:00:00\n")
     _rx.STORE = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
     _rx.STORE.ingest_all()
-    assert [m["drive"] for m in _rx.STORE.marks()] == [250]
+    assert sorted((m["drive"], m["mark"]) for m in _rx.STORE.marks()) == [(264, 1), (265, 1), (265, 2)]
     _srv = _rx.ThreadingHTTPServer(("127.0.0.1", 0), _rx.Handler)
     threading.Thread(target=_srv.serve_forever, daemon=True).start()
     _rx.UI_OPEN = True
-    def _del(body, hdr=True):
-        req = urllib.request.Request(f"http://127.0.0.1:{_srv.server_port}/api/drive/delete", data=json.dumps(body).encode(),
+    def _post(path, body, hdr=True):
+        req = urllib.request.Request(f"http://127.0.0.1:{_srv.server_port}{path}", data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json", **({"X-AirWatch": "1"} if hdr else {})})
         try:
             with urllib.request.urlopen(req) as r:
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
             return e.code, e.read()
-    assert _del({"drive": 250, "confirm": 25})[0] == 400                  # the typed number must match
-    assert _del({"drive": 250, "confirm": 250}, hdr=False)[0] == 403      # not from another web page
-    code, r = _del({"drive": 250, "confirm": 250})
-    assert code == 200 and r["files"] == 2 and r["rows"] == 2, (code, r)   # the mark and its one line
-    assert sorted(os.listdir(day)) == ["144944_drive25_homelog.log", "150000_drive251_homelog.log"]
-    assert _rx.STORE.marks() == [] and _rx.drive_last()[0] == 251
-    _gone = os.path.join(d, r["moved_to"], "2026-12-22")
-    assert sorted(os.listdir(_gone)) == ["144944_drive250_homelog.log", "144944_drive250_marks.log"]
-    _again = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)   # a restart reads the folders again
+    assert _post("/api/drive/delete", {"drive": 264, "confirm": 26})[0] == 400        # the typed number must match
+    assert _post("/api/drive/delete", {"drive": 264, "confirm": 264}, hdr=False)[0] == 403   # not from another page
+    code, r = _post("/api/drive/delete", {"drive": 264, "confirm": 264})
+    # its mark, journal line, home Wi-Fi line and note: 4 records; rows: the mark, its line, the alert, the note
+    assert code == 200 and r["records"] == 4 and r["rows"] == 4, (code, r)
+    assert sorted((m["drive"], m["mark"]) for m in _rx.STORE.marks()) == [(265, 1), (265, 2)]
+    assert [a["drive"] for a in _rx.STORE.journal()["alerts"]] == [265]
+    assert open(os.path.join(day, "150000_drive265_marks.log")).read() == _mark(265, 1, 120, "00:11:22:33:44:02") + _mark(265, 2, 150, "00:11:22:33:44:03")
+    assert open(os.path.join(day, "150000_drive265_homelog.log")).read() == "drive=265 joined\n"
+    assert open(os.path.join(day, "150500_drive2640_homelog.log")).read() == "drive=2640 joined\n"
+    _gone = os.path.join(d, r["moved_to"])
+    assert open(os.path.join(_gone, "2026-12-22", "150000_drive265_marks.log")).read() == _mark(264, 1, 300, "00:11:22:33:44:01")
+    assert open(os.path.join(_gone, "notes", "20261222-150000-000000_review_marks.log")).read().startswith("#NOTE drive=264 mark=1")
+    # one mark: its block and its note go, the drive's other mark stays
+    code, r = _post("/api/mark/delete", {"drive": 265, "mark": 2, "uptime": 150})
+    assert code == 200 and r["records"] == 2, (code, r)
+    assert [(m["drive"], m["mark"]) for m in _rx.STORE.marks()] == [(265, 1)]
+    assert open(os.path.join(day, "150000_drive265_marks.log")).read() == _mark(265, 1, 120, "00:11:22:33:44:02")
+    assert not os.path.exists(os.path.join(d, "notes", "20261222-150000-000000_review_marks.log"))   # emptied: removed
+    assert _post("/api/mark/delete", {"drive": 265, "mark": 2})[0] == 404              # nothing left of it
+    _again = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)              # a rebuild reads the logs again
     _again.ingest_all()
-    assert _again.marks() == []
-    assert _del({"drive": 250, "confirm": 250})[0] == 404                 # nothing left to delete
+    assert [(m["drive"], m["mark"]) for m in _again.marks()] == [(265, 1)]
+    assert _post("/api/drive/delete", {"drive": 264, "confirm": 264})[0] == 404
     _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
-print("delete a drive: files moved aside, index and lists updated, typed confirmation")
+print("delete a drive or a mark: by the drive number in each record, moved aside, index updated")
