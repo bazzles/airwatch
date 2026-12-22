@@ -204,7 +204,7 @@ static void summary(uint32_t now) {
                 static_cast<unsigned long>(hShed), static_cast<unsigned long>(hDropped),
                 static_cast<unsigned long>(hCut), linkSetupName(hSetup), static_cast<unsigned long>(hChFail),
                 hListening ? (lockedCh ? "staying" : "cycling") : "NOT listening", static_cast<unsigned>(curCh),
-                hConfigAt && now - hConfigAt < 12000 ? "connected" : "not heard",
+                hConfigAt && static_cast<int32_t>(now - hConfigAt) < 12000 ? "connected" : "not heard",
                 AIRWATCH_BUILD, static_cast<unsigned>(ESP.getFreeHeap() / 1024));
   Serial.print(F("[5G] frames per channel:"));
   for (size_t c = 0; c < sizeof(perCh) / sizeof(perCh[0]); ++c)

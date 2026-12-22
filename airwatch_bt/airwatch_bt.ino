@@ -203,7 +203,7 @@ static void summary(uint32_t now) {
                 hListening ? (bothModes() ? "listening (regular + long range, half each)"
                                           : longRange ? "listening (regular only: long range refused)" : "listening")
                            : "NOT listening",
-                hConfigAt && now - hConfigAt < 12000 ? "connected" : "not heard",
+                hConfigAt && static_cast<int32_t>(now - hConfigAt) < 12000 ? "connected" : "not heard",
                 AIRWATCH_BUILD, static_cast<unsigned>(ESP.getFreeHeap() / 1024));
   lastHeard = heard; lastSent = sent; lastAt = now;
 }

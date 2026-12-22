@@ -339,7 +339,13 @@ static void helperTick(uint32_t now) {
   while (avail-- > 0) {
     hParser.feed(static_cast<uint8_t>(Serial1.read()), [](const LinkParser& f) { helperHandle(f); });
   }
-  if (hUpdating && now - hUpdLastAt > 15000) helperUpdStop("nothing from the main board for 15 s");
+  // A fresh clock, and signed: a frame handled just above (the update's BEGIN
+  // or a piece) stamps hUpdLastAt with a later millis() than `now`, and
+  // now - hUpdLastAt would wrap round to ~49 days and stop the update at once.
+  // (Until Dec 2026 it did: every update over the link stopped on its first
+  // pieces, at 0 bytes on the Bluetooth board, at 1,024 on the 5 GHz board.)
+  if (hUpdating && static_cast<int32_t>(millis() - hUpdLastAt) > 15000)
+    helperUpdStop("nothing from the main board for 15 s");
   if (!hUpdating) helperDrain();
   helperGuardTick(now);
   static uint32_t lastStatus = 0, lastHello = 0;
