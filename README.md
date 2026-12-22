@@ -67,6 +67,16 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
 - **Proximity heartbeat.** For POLICE targets it ticks faster as the signal
   gets stronger. MAYBE targets beep once when they appear, then stay quiet
   (set `HEARTBEAT_MIN_TIER = TIER_LOW` to give them ticks too).
+- **No repeat beeps while stopped.** Sitting still (GPS under 3 mph), a MAYBE
+  that already beeped on this drive within 1,000 ft of here in the last 15
+  minutes - the same device, or another radio of the same router - does not
+  beep again: a faint network at the edge of range drops in and out while you
+  wait. It still shows on the screen and LED and is logged; the journal marks
+  it `hushed=stopped` and the review page says "no beep". It beeps anyway when
+  it comes back 10 dB stronger than before (getting closer), when it beeped
+  somewhere else, and whenever you are moving or there is no GPS fix. POLICE
+  is never held back: its beep and its heartbeat work as always. The rule is
+  in `airwatch_v2/airwatch_hush.h`, tested on a PC by `tools/hush_test.cpp`.
 - **Cruiser cluster.** MAYBE devices from two or more different roles in range
   at once (an in-vehicle router, a Motorola/Harris radio, a Toughbook or dock,
   a camera or radar) bring the MAYBE heartbeat back while they're around, and

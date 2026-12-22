@@ -656,6 +656,7 @@ enum SourceRadio : uint8_t {
 };
 
 #include "airwatch_sigs.h"   // address / WPS / Bluetooth signatures and their matchers (also tested on a PC)
+#include "airwatch_hush.h"   // no repeat MAYBE beeps while stopped (also tested on a PC)
 
 
 
@@ -920,6 +921,7 @@ struct TrackedDevice {
   bool        suppressed;      // true if identified as Fire/EMS/non-police
   bool        quietCap;        // quiet-list router: LOW evidence counts as one tick only
   bool        quietSite;       // ... and it is quiet as an LE site (an agency network at its spot)
+  bool        hushed;          // its new-alert beep was held back: stopped, it beeped here already (journal hushed=stopped)
   uint8_t     mac[6];
   uint8_t     src;             // radio of the most recent direct sighting
   uint8_t     tier;            // best tier this encounter
@@ -2062,7 +2064,15 @@ static void printTimeline(Print& out, const TrackedDevice& d) {
                              static_cast<unsigned long>(d.movedM));
 }
 
+// No repeat MAYBE beeps while stopped: airwatch_hush.h (tested on a PC).
+BeepMemory beepMemory{};
+uint32_t   hushedBeeps = 0;                     // beeps held back since power-on (telemetry)
+
+static bool stoppedWithFix(uint32_t now) { return gpsFixFresh(now) && gps.speedMph < HOME_STOPPED_MPH; }
+
 static void startEncounter(TrackedDevice& d, const uint8_t mac[6], uint32_t now) {
+  // the slot's last encounter, before it is cleared: its strongest signal counts as "before"
+  if (d.valid && d.announcedTier != TIER_NONE) beepEncounterBest(beepMemory, d.mac, d.bestRssi);
 #if ENABLE_MARK_LOG
   // The slot is being reused (evicted from a full cache, or after a long
   // stall): an alert in it that never reached the journal goes there now.
@@ -2367,6 +2377,13 @@ static void announceDevice(TrackedDevice& d, uint32_t now) {
   // At a known police spot a MAYBE gets the POLICE sound (only the sound:
   // the journal still says what it matched).
   const uint8_t sound = (tier == TIER_LOW && atPoliceSpot) ? static_cast<uint8_t>(TIER_HIGH) : tier;
+  if (sound < TIER_HIGH && beepHush(beepMemory, d.mac, now, stoppedWithFix(now), static_cast<float>(gps.lat),
+                                     static_cast<float>(gps.lon), d.bestRssi)) {   // stopped where it beeped already
+    d.hushed = true;
+    ++hushedBeeps;
+    if (detLogReady()) printDeviceLine("[DET] HUSHED (stopped, beeped here already)", d, now);
+    return;
+  }
   const bool rateOk = !announcedOnce[sound] ||
                       ((now - lastAnnounceAt[sound]) >= ALERT_RETRIGGER_MS);
   if (!rateOk) return;   // the heartbeat still covers it
@@ -2387,6 +2404,9 @@ static void announceDevice(TrackedDevice& d, uint32_t now) {
   if (audioPlay(jingle, count, priority, now)) {
     lastAnnounceAt[sound] = now;
     announcedOnce[sound]  = true;
+    d.hushed              = false;   // it beeped after all (e.g. it rose to POLICE)
+    beepNote(beepMemory, d.mac, now, gpsFixFresh(now), static_cast<float>(gps.lat), static_cast<float>(gps.lon),
+             d.bestRssi);
     // Let the jingle finish before the heartbeat takes over.
     nextHeartbeatAt = now + jingleDurationMs(jingle, count) + 250;
   } else if (!audioMuted) {
@@ -3587,6 +3607,7 @@ static void journalAlert(const TrackedDevice& d, uint32_t now, bool ongoing, con
   if (ongoing)    w.print(" ongoing=yes");      // still in range (reboot, or its slot was needed)
   if (ended)      w.printf(" ended=%s", ended); // e.g. fleet: silenced as Fire/EMS mid-alert
   if (d.quietCap) w.print(d.quietSite ? " quiet=site" : " quiet=router");   // why it was silent
+  if (d.hushed)   w.print(" hushed=stopped");   // its beep was held back: stopped where it beeped already
   printTimeline(w, d);
   w.printf(" why=%s\n", why);
   w.close();
@@ -5445,6 +5466,8 @@ static void printSignatureTelemetry() {
   Console.printf("IE parser FCS-trim selections: %lu | Malformed/incomplete parses: %lu\n",
                 static_cast<unsigned long>(fcsTrimmedIeFrames),
                 static_cast<unsigned long>(malformedIeFrames));
+  Console.printf("MAYBE beeps held back while stopped (beeped there already): %lu\n",
+                static_cast<unsigned long>(hushedBeeps));
   Console.printf("Queued beacons / probe responses heard off their own channel (DS element): %lu\n",
                 static_cast<unsigned long>(dsChannelCorrected));
   Console.println(F("--------------------------------------\n"));

@@ -916,3 +916,19 @@ with tempfile.TemporaryDirectory() as d:
     assert {l["mac"]: l["since_start"] for l in _m["lines"] if l["kind"] in ("WIFI", "BLE")}["EE:C2:68:00:00:01"] is True
     del os.environ["AIRWATCH_DB"]
 print("finder: what came with you since the drive began is left out")
+# A MAYBE whose beep was held back while stopped (newer firmware: hushed=stopped)
+# is flagged in the journal; others are not.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "hu.db")
+    day = os.path.join(d, "2026-12-21")
+    os.makedirs(day)
+    with open(os.path.join(day, "1_drive241_alerts.log"), "w") as f:
+        f.write('A drive=241 up=300 time=2026-12-21T13:05:18Z tier=LOW src=WIFI mac=4C:D5:46:00:00:60 best=-90 ch=1 '
+                'dur=49 seen=5 label="VA State Hotspot" ssid="Virginia_Hotspot" why=[SSID_LO|]\n'
+                'A drive=241 up=380 time=2026-12-21T13:06:39Z tier=LOW src=WIFI mac=4C:D5:46:00:00:60 best=-95 ch=1 '
+                'dur=16 seen=2 label="VA State Hotspot" ssid="Virginia_Hotspot" hushed=stopped why=[SSID_LO|]\n')
+    sh = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    sh.ingest_all()
+    assert sorted(a["hushed"] for a in sh.journal()["alerts"]) == [False, True]
+    del os.environ["AIRWATCH_DB"]
+print("journal: a beep held back while stopped is flagged")

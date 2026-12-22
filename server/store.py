@@ -1249,6 +1249,8 @@ class Store:
             for r in rows:
                 r["vendor"] = self.vendor(r["mac"])
                 r["end"] = iso_plus_s(r["time"], r["dur"])
+                # its new-alert beep was held back: stopped where it had beeped already (newer firmware)
+                r["hushed"] = " hushed=stopped" in (r.get("raw") or "")
                 r.pop("raw", None)
             self._summarise(rows)
             freq = [dict(r) for r in c.execute(

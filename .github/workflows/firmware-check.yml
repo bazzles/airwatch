@@ -94,6 +94,12 @@ jobs:
           g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/sig_test tools/sig_test.cpp
           /tmp/sig_test
 
+      - name: No repeat beeps while stopped (the board's own rule against tools/hush_test.cpp)
+        if: matrix.config == 'no-secrets' && !cancelled()
+        run: |
+          g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/hush_test tools/hush_test.cpp
+          /tmp/hush_test
+
       - name: Channel plans against the detection baseline (tools/sched_sim.py)
         if: matrix.config == 'no-secrets' && !cancelled()
         run: python3 tools/sched_sim.py
