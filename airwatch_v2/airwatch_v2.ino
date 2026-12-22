@@ -703,8 +703,10 @@ const char* const quietSsidTargets[] = {
   ""
 };
 constexpr size_t NUM_QUIET_SSID_TARGETS = 0;   // empty: see above
-constexpr char QUIET_LABEL[] = "Cradlepoint E-series";
-constexpr char SITE_LABEL[]  = "LE site";   // agency network silenced at its own spot
+// A quieted device keeps its own label (what it matched); why it is quiet
+// goes in the journal as quiet=router / quiet=site. (Until Dec 2026 every
+// quieted device was labelled "Cradlepoint E-series", a leftover from when
+// only those factory names were quiet; the review server repairs old rows.)
 
 // Bluetooth company IDs of phone / laptop / watch makers. Adverts from a
 // random address carrying one of these, and matching no signature, are
@@ -901,7 +903,7 @@ struct Sighting {
   bool        ssidSeen;    // came from a beacon / probe response (network name was checked)
   bool        quiet;       // that network name is on the quiet list
   bool        needsSecond; // HIGH evidence that counts as LOW until heard twice
-  bool        site;        // an LE site's own network at its spot (silent, label "LE site")
+  bool        site;        // an LE site's own network at its spot (silent; journal quiet=site)
   const char* ssid;        // network name it broadcast (printable), or nullptr
   const char* asked;       // network name it searched for (probe request), or nullptr
   const char* wps;         // WPS field that matched, or nullptr
@@ -917,6 +919,7 @@ struct TrackedDevice {
   bool        valid;
   bool        suppressed;      // true if identified as Fire/EMS/non-police
   bool        quietCap;        // quiet-list router: LOW evidence counts as one tick only
+  bool        quietSite;       // ... and it is quiet as an LE site (an agency network at its spot)
   uint8_t     mac[6];
   uint8_t     src;             // radio of the most recent direct sighting
   uint8_t     tier;            // best tier this encounter
@@ -2328,24 +2331,24 @@ static bool isIgnoredFleetMac(const uint8_t mac[6], uint32_t now) {
 }
 
 // Is a sibling radio of this address currently capped as a quiet-list router?
-// The quiet label of another radio of the same router heard this encounter,
-// or nullptr when there is none.
-static const char* quietSiblingLabel(const uint8_t mac[6], uint32_t now) {
+// -1 when no other radio of the same router heard this encounter is quiet;
+// else 1 when that one is quiet as an LE site, 0 as a quiet router.
+static int quietSiblingKind(const uint8_t mac[6], uint32_t now) {
   for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
     const TrackedDevice& d = deviceCache[i];
     if (!d.valid || !d.quietCap) continue;
     if ((now - d.lastSeen) >= ENCOUNTER_GAP_MS) continue;
-    if (macsAreSiblings(d.mac, mac)) return d.label ? d.label : QUIET_LABEL;
+    if (macsAreSiblings(d.mac, mac)) return d.quietSite ? 1 : 0;
   }
-  return nullptr;
+  return -1;
 }
 
 // Caps one device at QUIET. A device that already has HIGH evidence is left alone.
-static void applyQuietCap(TrackedDevice& d, uint32_t now, const char* label) {
+// Its label stays what it matched (journal: quiet=router / quiet=site).
+static void applyQuietCap(TrackedDevice& d, uint32_t now, bool site) {
   if (d.quietCap || d.suppressed || d.tier >= TIER_HIGH) return;
-  d.quietCap = true;
-  d.label     = label;
-  d.labelRank = LABEL_RANK_LOW;
+  d.quietCap  = true;
+  d.quietSite = site;
   if (d.tier == TIER_LOW) {
     d.tier = TIER_ECHO;          // already announced as LOW: the heartbeat just stops
     if (detLogReady()) printDeviceLine("[DET] QUIET", d, now);
@@ -2421,17 +2424,16 @@ static void noteSighting(const Sighting& s, uint32_t now) {
   if (s.tier >= TIER_HIGH) {
     d->quietCap = false;
   } else if (!d->quietCap && d->tier < TIER_HIGH) {
-    const char* sibLabel = nullptr;
+    int sib = -1;
     if (s.quiet) {
-      const char* label = s.site ? SITE_LABEL : QUIET_LABEL;
-      applyQuietCap(*d, now, label);
+      applyQuietCap(*d, now, s.site);
       for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {       // its other radios too
         TrackedDevice& o = deviceCache[i];
         if (&o != d && o.valid && macsAreSiblings(o.mac, d->mac) &&
-            (now - o.lastSeen) < ENCOUNTER_GAP_MS) applyQuietCap(o, now, label);
+            (now - o.lastSeen) < ENCOUNTER_GAP_MS) applyQuietCap(o, now, s.site);
       }
-    } else if (newEncounter && (sibLabel = quietSiblingLabel(d->mac, now)) != nullptr) {
-      applyQuietCap(*d, now, sibLabel);
+    } else if (newEncounter && (sib = quietSiblingKind(d->mac, now)) >= 0) {
+      applyQuietCap(*d, now, sib == 1);
     }
   }
 
@@ -2473,7 +2475,7 @@ static void noteSighting(const Sighting& s, uint32_t now) {
     d->channel = s.channel;
   }
 
-  if (s.label && !d->quietCap && (s.labelRank > d->labelRank || d->label == nullptr)) {
+  if (s.label && (s.labelRank > d->labelRank || d->label == nullptr)) {   // quiet or not: what it matched
     d->label     = s.label;
     d->labelRank = s.labelRank;
     d->role      = gearRole(d->label);
@@ -3584,6 +3586,7 @@ static void journalAlert(const TrackedDevice& d, uint32_t now, bool ongoing, con
   if (d.cluster)  w.print(" cluster=yes");      // heard together with other police-type gear
   if (ongoing)    w.print(" ongoing=yes");      // still in range (reboot, or its slot was needed)
   if (ended)      w.printf(" ended=%s", ended); // e.g. fleet: silenced as Fire/EMS mid-alert
+  if (d.quietCap) w.print(d.quietSite ? " quiet=site" : " quiet=router");   // why it was silent
   printTimeline(w, d);
   w.printf(" why=%s\n", why);
   w.close();

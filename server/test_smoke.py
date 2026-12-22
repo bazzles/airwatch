@@ -834,3 +834,38 @@ with tempfile.TemporaryDirectory() as d:
     assert s9.known_units() == [], s9.known_units()
     del os.environ["AIRWATCH_DB"]
 print("review server: grid = brute force, one computation per key, nothing-there weighed against confirmations")
+# Quiet rows the old firmware labelled "Cradlepoint E-series": they get the
+# device's own label back (from its alerts that were not quiet, and from mark
+# lines), also when that label arrives in a later upload; a real E-series
+# factory name with nothing better keeps it; the raw text is left alone.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "ql.db")
+    day = os.path.join(d, "2026-12-20")
+    os.makedirs(day)
+    _pep, _va, _e110 = "A8:C0:EA:00:00:01", "E8:26:89:00:00:01", "00:30:44:00:01:10"
+    with open(os.path.join(day, "1_drive60_alerts.log"), "w") as f:
+        f.write(f'A drive=60 up=100 time=2026-12-20T12:00:00Z tier=LOW src=WIFI mac={_pep} best=-70 ch=1 dur=3 seen=3 '
+                f'label="Pepwave Router" why=[PRF_LO|]\n'
+                f'A drive=60 up=200 time=2026-12-20T12:10:00Z tier=QUIET src=WIFI mac={_pep} best=-70 ch=1 dur=3 seen=3 '
+                f'label="Cradlepoint E-series" why=[PRF_LO|ECHO|DATA]\n'
+                f'A drive=60 up=300 time=2026-12-20T12:20:00Z tier=QUIET src=WIFI mac={_va} best=-80 ch=11 dur=1 seen=2 '
+                f'label="Cradlepoint E-series" ssid="Virginia_Hotspot" why=[SSID_LO|]\n'
+                f'A drive=60 up=400 time=2026-12-20T12:30:00Z tier=QUIET src=WIFI mac={_e110} best=-80 ch=6 dur=1 seen=2 '
+                f'label="Cradlepoint E-series" ssid="E110-110" why=[PRF_LO|]\n')
+    sq = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    sq.ingest_all()
+    _lab = {(a["mac"], a["tier"]): a["label"] for a in sq.journal()["alerts"]}
+    assert _lab[(_pep, "QUIET")] == "Pepwave Router", _lab
+    assert _lab[(_va, "QUIET")] == "Cradlepoint E-series" and _lab[(_e110, "QUIET")] == "Cradlepoint E-series", _lab
+    with open(os.path.join(day, "2_drive61_alerts.log"), "w") as f:     # the state network's own label, later
+        f.write(f'A drive=61 up=100 time=2026-12-21T12:00:00Z tier=LOW src=WIFI mac={_va} best=-75 ch=11 dur=3 seen=3 '
+                f'label="VA State Hotspot" ssid="Virginia_Hotspot" why=[SSID_LO|]\n')
+    sq.ingest_all()
+    _al = sq.journal()["alerts"]
+    _lab = {(a["mac"], a["tier"]): a["label"] for a in _al}
+    assert _lab[(_va, "QUIET")] == "VA State Hotspot" and _lab[(_e110, "QUIET")] == "Cradlepoint E-series", _lab
+    # newer firmware: the real label, and quiet= says why (parsed without complaint)
+    assert logparse.parse_alerts('A drive=62 up=1 tier=QUIET src=WIFI mac=00:30:44:00:00:09 label="Cradlepoint GW" '
+                                 'quiet=router why=[PRF_LO|]')[0]["label"] == "Cradlepoint GW"
+    del os.environ["AIRWATCH_DB"]
+print("quiet labels: old placeholder rows get the device's own label back")

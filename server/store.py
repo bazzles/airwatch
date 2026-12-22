@@ -163,6 +163,15 @@ SITE_LABELS = ("VA State Police", "State Police", "VA State Hotspot", "VA State 
                "Police Network", "Govt network", "Sheriff Dept", "LE site")
 
 
+# Until Dec 2026 the board labelled every device it had quieted "Cradlepoint
+# E-series" (a leftover from when only those factory names were quiet), so a
+# quiet Pepwave or a state network looked like a Cradlepoint. repair_quiet_labels()
+# gives those rows the device's own label from its other alerts; a real E-series
+# (factory name "E110-..."), with nothing better, keeps it. Newer firmware keeps
+# the real label and says why in quiet=router / quiet=site.
+QUIET_PLACEHOLDER = "Cradlepoint E-series"
+
+
 def mac_siblings(a, b):
     """Same rule as the board's macsAreSiblings(): another radio of the same router."""
     try:
@@ -730,6 +739,45 @@ class Store:
             n += self.ingest(path)
         if n:
             self.log(f"index: read {n} new upload file(s)")
+        with self.lock, self.db() as c:          # an index built before the repair existed
+            fixed = self.repair_quiet_labels(c)
+        if fixed:
+            self.log(f"index: {fixed} quiet alert(s) given their own label back (was \"{QUIET_PLACEHOLDER}\")")
+            with self._cache_lock:
+                self._gen += 1
+
+    def repair_quiet_labels(self, c):
+        """Rows the board labelled QUIET_PLACEHOLDER: the device's own newest label
+        from its alerts and its ALERT / EARLIER lines in marks that were not quiet.
+        Returns how many rows changed. The raw text keeps what the board wrote."""
+        rows = [("alerts", r["id"], r["mac"]) for r in
+                c.execute("SELECT id, mac FROM alerts WHERE label = ?", (QUIET_PLACEHOLDER,))]
+        rows += [("lines", r["id"], r["mac"]) for r in
+                 c.execute("SELECT id, mac FROM lines WHERE label = ? AND kind IN ('ALERT','EARLIER')",
+                           (QUIET_PLACEHOLDER,))]
+        if not rows:
+            return 0
+        macs = sorted({m for _t, _i, m in rows})
+        real = {}                                 # mac -> (time, label), newest wins
+        for i in range(0, len(macs), 400):
+            part = macs[i:i + 400]
+            q = ",".join("?" * len(part))
+            for r in c.execute(
+                    f"SELECT mac, label, time FROM alerts WHERE mac IN ({q}) AND tier IN ('HIGH','LOW','ECHO') "
+                    f"AND label IS NOT NULL AND label NOT IN ('', ?, 'LE site') "
+                    f"UNION ALL SELECT l.mac, l.label, m.time FROM lines l JOIN marks m ON m.id = l.mark_id "
+                    f"WHERE l.mac IN ({q}) AND l.kind IN ('ALERT','EARLIER') AND l.tier IN ('HIGH','LOW','ECHO') "
+                    f"AND l.label IS NOT NULL AND l.label NOT IN ('', ?, 'LE site')",
+                    (*part, QUIET_PLACEHOLDER, *part, QUIET_PLACEHOLDER)):
+                t = r["time"] or ""
+                if r["mac"] not in real or t >= real[r["mac"]][0]:
+                    real[r["mac"]] = (t, r["label"])
+        n = 0
+        for table, rid, mac in rows:
+            if mac in real:
+                c.execute(f"UPDATE {table} SET label = ? WHERE id = ?", (real[mac][1], rid))
+                n += 1
+        return n
 
     def ingest(self, path):
         name = os.path.basename(path)
@@ -785,6 +833,7 @@ class Store:
                       int(a["cluster"]), a["asked"], a["wps"], a["raw"])
                      for a in logparse.parse_alerts(text)])
             c.execute("INSERT INTO files VALUES(?,?,?,?)", (path, kind, os.path.getsize(path), time.time()))
+            self.repair_quiet_labels(c)       # this upload's quiet rows, or older ones it now has a label for
         with self._cache_lock:            # cached projections are out of date
             self._gen += 1
         return 1
