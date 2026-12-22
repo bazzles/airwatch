@@ -140,7 +140,7 @@ with tempfile.TemporaryDirectory() as d:
 
 # The firmware endpoint, over real HTTP: 404 before any build, the image to
 # an older board, 204 to a current one, 403 without the token.
-import base64, hashlib, json, threading, urllib.error, urllib.request
+import base64, glob, hashlib, json, threading, urllib.error, urllib.request
 with tempfile.TemporaryDirectory() as d:
     os.environ.update(AIRWATCH_DATA=d, AIRWATCH_TOKEN="t0ken")
     import receiver
@@ -260,7 +260,7 @@ with tempfile.TemporaryDirectory() as d:
 
     # compressed upload: the reply confirms the original size and CRC
     import zlib as _z
-    assert get("/healthz")[1] == b"ok zlib"
+    assert get("/healthz")[1] == b"ok zlib zblocks"
     raw = SAMPLES.encode() * 20
     req = urllib.request.Request(base + "/upload?kind=samples&drive=8", data=_z.compress(raw), method="POST",
                                  headers={"X-AirWatch-Token": "t0ken", "X-AirWatch-Encoding": "zlib"})
@@ -272,6 +272,32 @@ with tempfile.TemporaryDirectory() as d:
         raise AssertionError("a bad compressed upload was accepted")
     except urllib.error.HTTPError as e:
         assert e.code == 400
+
+    # logs the board keeps compressed (airwatch_zlog.h): frame "AZ" 1 0 + length + one zlib stream each.
+    # The reply confirms the bytes as sent; they are saved unpacked. A damaged block is skipped
+    # and the raw upload is kept beside the text.
+    def _blk(t):
+        z = _z.compress(t)
+        return b"AZ\x01\x00" + len(z).to_bytes(4, "little") + z
+    _b1, _b2, _b3 = SAMPLES.encode(), SAMPLES.encode().replace(b"drive=", b"drive="), b"#SAMPLE drive=8 n=9 type=NO_ALERT uptime=999s heard=0 alerting=NONE\n"
+    _zs = _blk(_b1) + _blk(_b2) + _blk(_b3)
+    def _zpost(data):
+        req = urllib.request.Request(base + "/upload?kind=samples&drive=8", data=data, method="POST",
+                                     headers={"X-AirWatch-Token": "t0ken", "X-AirWatch-Encoding": "zblocks"})
+        return urllib.request.urlopen(req).read().decode()
+    assert _zpost(_zs) == f"OK {len(_zs)} {_z.crc32(_zs) & 0xFFFFFFFF:08x}"
+    _saved = sorted(glob.glob(os.path.join(d, "*", "*_drive8_samples*.log")), key=os.path.getmtime)[-1]
+    assert open(_saved, "rb").read() == _b1 + _b2 + _b3 and not os.path.exists(_saved + ".z")
+    _bad = bytearray(_zs)
+    _bad[len(_blk(_b1)) + 8 + 5] ^= 0x5A                                  # inside the second block
+    assert _zpost(bytes(_bad)) == f"OK {len(_bad)} {_z.crc32(bytes(_bad)) & 0xFFFFFFFF:08x}"
+    _saved = sorted(glob.glob(os.path.join(d, "*", "*_drive8_samples*.log")), key=os.path.getmtime)[-1]
+    assert open(_saved, "rb").read() == _b1 + _b3                          # the others come back whole
+    assert open(_saved + ".z", "rb").read() == bytes(_bad)                 # nothing is lost
+    _text, _info = receiver.zlog_unpack(_zs[:-3], 10**7)                               # cut off: the whole blocks, and it says so
+    assert _text == _b1 + _b2 and _info["partial"] and _info["blocks"] == 2
+    _text, _info = receiver.zlog_unpack(_blk(_b1) + b"#NOTE plain text", 10**7)        # not a frame: stops there
+    assert _text == _b1 and _info["lost"]
 
     # arrival timing report, shown on the Overview
     req = urllib.request.Request(base + "/upload?kind=arrival&drive=9", data=b"drive=9 heard_to_join_start=3100 join=2400 fast=1 rssi=-61 ch=6 upload=8200 bytes=812000 area=near home_m=112 last_update=21000 last_update_bytes=1540000\n",

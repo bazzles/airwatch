@@ -300,6 +300,42 @@ def drive_last():
     return last, at
 
 
+# ---- logs the board keeps compressed (airwatch_v2/airwatch_zlog.h) ----
+def zlog_unpack(data, limit):
+    """A run of blocks: 'A' 'Z' version 0 length(4, little-endian), then that
+    many bytes of one zlib stream each. Returns (text, info): every block that
+    unpacks, in order; a damaged one is skipped (its length says where the next
+    starts); anything that is not a frame stops the reading (info["lost"])."""
+    out, i, n = bytearray(), 0, len(data)
+    info = {"blocks": 0, "damaged": 0, "lost": False, "partial": False}
+    while i < n:
+        if n - i < 8:
+            info["partial"] = True
+            break
+        if data[i:i + 3] != b"AZ\x01":
+            info["lost"] = True
+            break
+        length = int.from_bytes(data[i + 4:i + 8], "little")
+        if length == 0 or length > 8 * 1024 * 1024:
+            info["lost"] = True
+            break
+        chunk = data[i + 8:i + 8 + length]
+        i += 8 + length
+        if len(chunk) < length:
+            info["partial"] = True
+            break
+        try:
+            d = zlib.decompressobj()
+            text = d.decompress(chunk, max(1, limit - len(out)))
+            if not d.eof or d.unconsumed_tail:
+                raise ValueError("incomplete or too large")
+            out += text
+            info["blocks"] += 1
+        except (zlib.error, ValueError):
+            info["damaged"] += 1
+    return bytes(out), info
+
+
 # ---- records in the uploaded logs, for deleting a drive or a mark ----
 def log_records(text):
     """A log split into records, each a list of lines: a #MARK / #SAMPLE block
@@ -623,6 +659,29 @@ class Handler(BaseHTTPRequestHandler):
             log(f"short upload from {self.client_address[0]}: {len(body)} of {length} bytes")
             return self.reply(400, "short body")
         sent = len(body)
+        raw_z = None
+        if self.headers.get("X-AirWatch-Encoding", "") == "zblocks":
+            # Logs the board keeps compressed (airwatch_zlog.h): the reply
+            # confirms the bytes AS SENT (so the board deletes only a copy that
+            # arrived whole); then they are unpacked into the usual text.
+            raw_z = bytes(body)
+            text, info = zlog_unpack(raw_z, 4 * MAX_BYTES)
+            if info["damaged"] or info["lost"] or info["partial"]:
+                log(f"compressed {kind} upload from {self.client_address[0]}: {info} - "
+                    "the raw upload is kept next to the text")
+            else:
+                raw_z = None                    # unpacked cleanly: the text is the whole of it
+            crc_sent = zlib.crc32(body) & 0xFFFFFFFF
+            body = bytearray(text)
+            length = len(body)
+            with UPLOAD_LOCK:
+                path = self.save_upload(kind, drive, body)
+                if raw_z is not None:
+                    with open(path + ".z", "wb") as f:
+                        f.write(raw_z)
+            log(f"saved {path} ({length} bytes unpacked from {sent} stored compressed, {info['blocks']} blocks) "
+                f"from {self.client_address[0]}")
+            return self.upload_saved(path, f"OK {sent} {crc_sent:08x}")
         if self.headers.get("X-AirWatch-Encoding", "") == "zlib":
             # Compressed by the board; the reply confirms the ORIGINAL size and CRC.
             try:
@@ -640,12 +699,15 @@ class Handler(BaseHTTPRequestHandler):
         crc = zlib.crc32(body) & 0xFFFFFFFF
         log(f"saved {path} ({length} bytes, crc {crc:08x}"
             + (f", sent compressed as {sent} bytes" if sent != length else "") + f") from {self.client_address[0]}")
+        return self.upload_saved(path, f"OK {length} {crc:08x}")
+
+    def upload_saved(self, path, answer):
         # Counted as waiting to be indexed BEFORE the reply: the board's next
         # request may be the quiet list, which waits for it (quiet_get).
         STORE.busy_enter()
         try:
             try:
-                self.reply(200, f"OK {length} {crc:08x}")
+                self.reply(200, answer)
             except OSError as e:            # the board hung up; the file is saved, index it anyway
                 log(f"upload reply not delivered to {self.client_address[0]}: {e}")
             try:
@@ -892,7 +954,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         if url.path == "/healthz":          # before the password: Docker's health check has none
-            return self.reply(200, "ok zlib")  # "zlib": the board may send compressed uploads
+            return self.reply(200, "ok zlib zblocks")  # the board may send compressed uploads / stored blocks
         if url.path == "/firmware":         # the board: token, not the page password
             return self.firmware(urllib.parse.parse_qs(url.query))
         if url.path == "/quiet":

@@ -331,6 +331,11 @@
 #else
   #define AUTO_UPLOAD 0
 #endif
+#if ENABLE_MARK_LOG
+  #include <miniz.h>            // ROM deflate / inflate: logs are kept compressed (airwatch_zlog.h)
+  #include <unistd.h>           // truncate(): undo an append that ran out of room
+  #include "airwatch_zlog.h"
+#endif
 // Automatic updates: after uploading, ask the same server for its newest
 // build and install it if it differs from this one. AUTO_UPDATE 0 in
 // secrets.h turns it off (e.g. while testing your own builds).
@@ -550,11 +555,26 @@ constexpr size_t   MARK_LOG_RESERVE_BYTES     = 256 * 1024;   // a crowded mark 
 constexpr size_t   JOURNAL_FILE_MAX           = 128 * 1024;
 #define BOOT_COUNT_PATH "/boot.txt"
 #define SAMPLES_PATH    "/samples.log"
+// Marks, notes and background samples are kept compressed (airwatch_zlog.h):
+// about a third of the room, so about three times as many drives' worth fit
+// between uploads. The plain .log files above are still read and uploaded
+// (logs from before this, or a board without PSRAM, which writes plain).
+#define MARKS_Z_PATH    "/marks.z"
+#define SAMPLES_Z_PATH  "/samples.z"
+#define LFS_ROOT        "/littlefs"       // LittleFS.begin()'s mount point, for truncate()
+constexpr int      ZLOG_PROBES                = 64;     // compression effort (as the uploads used)
+constexpr size_t   ZLOG_SPARE_BYTES           = 16 * 1024;   // left free after appending a block
+// What stops first when storage runs low: samples, then marks, then alerts.
+constexpr size_t   SAMPLES_FLOOR_BYTES        = 3 * MARK_LOG_RESERVE_BYTES;  // samples stop: room kept for marks
+constexpr size_t   JOURNAL_FLOOR_BYTES        = 32 * 1024;   // the alert journal (a few KB a drive) goes on until here
+constexpr uint8_t  LOG_WARN_PERCENT           = 80;     // screen and console say so: get home to upload
 // Copies set aside while uploading on arrival (see uploadOnArrival)
 #define MARKS_PENDING_PATH      "/marks.pending"
 #define ALERTS_PENDING_OLD_PATH "/alerts.pending.1"
 #define ALERTS_PENDING_PATH     "/alerts.pending"
 #define SAMPLES_PENDING_PATH    "/samples.pending"
+#define MARKS_Z_PENDING_PATH    "/marks.z.pending"
+#define SAMPLES_Z_PENDING_PATH  "/samples.z.pending"
 #define RESETS_PENDING_PATH     "/resets.pending"
 #define HOME_LOG_PENDING_PATH   "/home.pending"
 
@@ -3243,8 +3263,16 @@ static void markLogRefreshUsage() {
   const size_t total = LittleFS.totalBytes();
   const size_t usable = (total > MARK_LOG_RESERVE_BYTES) ? (total - MARK_LOG_RESERVE_BYTES) : 0;
   const size_t used  = LittleFS.usedBytes();
-  if (usable == 0 || used >= usable) { markLogPercent = 100; return; }
-  markLogPercent = static_cast<uint8_t>((static_cast<uint64_t>(used) * 100ULL) / usable);
+  const uint8_t was = markLogPercent;
+  if (usable == 0 || used >= usable) markLogPercent = 100;
+  else markLogPercent = static_cast<uint8_t>((static_cast<uint64_t>(used) * 100ULL) / usable);
+  // Crossing LOG_WARN_PERCENT (not at power-on): say so while there is time
+  // to get home and upload. The idle screen keeps showing it (LOG nn%).
+  if (was < LOG_WARN_PERCENT && markLogPercent >= LOG_WARN_PERCENT && markLogPercent < 100 && millis() > 30000) {
+    Console.printf("[LOG] storage %u%% full: background samples stop soon, then marks at 100%% - "
+                   "upload at home to clear it\n", static_cast<unsigned>(markLogPercent));
+    showNotice("LOG 80% FULL", "upload at home soon", millis());
+  }
 }
 
 // This drive's number from now on (and the next drive's is one more). Lines
@@ -3263,6 +3291,7 @@ static void markLogBegin() {
   markLogReady = LittleFS.begin(true);   // formats the data partition on first use
   if (!markLogReady) return;
   markLogRefreshUsage();
+  zlogReady();                           // the self-test, now rather than at the first mark
 
   File f = LittleFS.open(BOOT_COUNT_PATH, FILE_READ);
   if (f) {
@@ -3314,6 +3343,138 @@ class BufferedFileWriter : public Print {
 };
 uint8_t BufferedFileWriter::buf_[2048];
 
+// Compressed blocks need PSRAM: the compressor (~320 KB, kept) and the block
+// being built. A board without it writes plain text, as before.
+static tdefl_compressor* zlogComp = nullptr;
+static void* zlogGrow(void* p, size_t n) { return ps_realloc(p, n); }
+
+// Packs ~24 KB of mark-shaped text with the ROM compressor and unpacks it with
+// the ROM decompressor: only an exact copy turns compressed logs on.
+struct ZlogCheck { const char* want; size_t at; bool same; };
+static bool zlogCheckSink(void* u, const uint8_t* p, size_t n) {
+  ZlogCheck* c = static_cast<ZlogCheck*>(u);
+  c->same = c->same && memcmp(c->want + c->at, p, n) == 0;
+  c->at += n;
+  return true;
+}
+static bool zlogSelfTest() {
+  const size_t cap = 24 * 1024;
+  char* text = static_cast<char*>(ps_malloc(cap));
+  tinfl_decompressor* d = static_cast<tinfl_decompressor*>(ps_malloc(sizeof(tinfl_decompressor)));
+  uint8_t* dict = static_cast<uint8_t*>(ps_malloc(TINFL_LZ_DICT_SIZE));
+  bool ok = text && d && dict;
+  size_t len = 0;
+  uint32_t x = 0x1234567;
+  while (ok && len + 120 < cap) {
+    x = x * 1103515245UL + 12345UL;
+    len += snprintf(text + len, cap - len, "BLE %02X:%02X:%02X:%02X:%02X:%02X addr=random rssi=-%u secs=%u adv=%08lX%08lX\n",
+                    (x >> 8) & 255, (x >> 16) & 255, (x >> 24) & 255, x & 255, (x >> 4) & 255, (x >> 12) & 255,
+                    static_cast<unsigned>(40 + x % 55), static_cast<unsigned>(x % 30),
+                    static_cast<unsigned long>(x), static_cast<unsigned long>(x ^ 0x5A5A5A5AUL));
+  }
+  ZlogBuf b;
+  b.grow = zlogGrow;
+  ZlogEncoder* e = ok ? new ZlogEncoder() : nullptr;   // heap, not the stack (2 KB)
+  ok = e && e->begin(zlogComp, &b, ZLOG_PROBES);
+  for (size_t i = 0; ok && i < len; i += 700) ok = e->write(reinterpret_cast<const uint8_t*>(text + i), std::min<size_t>(700, len - i));
+  ok = ok && e->finish();
+  ZlogCheck c{text, 0, true};
+  if (ok) {
+    ZlogDecoder dec;
+    dec.begin(d, dict, zlogCheckSink, &c);
+    for (size_t i = 0; ok && i < b.len; i += 333) ok = dec.feed(b.p + i, std::min<size_t>(333, b.len - i));
+    ok = ok && dec.clean() && dec.blocks() == 1 && c.same && c.at == len;
+  }
+  if (ok) Console.printf("[LOG] compressed logs on: self-test packed %u bytes into %u\n",
+                         static_cast<unsigned>(len), static_cast<unsigned>(b.len));
+  delete e;
+  free(b.p); free(text); free(d); free(dict);
+  return ok;
+}
+
+static bool zlogReady() {
+  static bool tried = false;
+  if (!tried) {
+    tried = true;
+    if (psramFound()) zlogComp = static_cast<tdefl_compressor*>(ps_malloc(sizeof(tdefl_compressor)));
+    if (zlogComp && !zlogSelfTest()) {
+      Console.println(F("[LOG] compressed-log self-test FAILED: writing logs as plain text"));
+      free(zlogComp);
+      zlogComp = nullptr;
+    }
+  }
+  return zlogComp != nullptr;
+}
+
+static size_t logFileSize(const char* path) {
+  File f = LittleFS.open(path, FILE_READ);
+  if (!f) return 0;
+  const size_t n = f.size();
+  f.close();
+  return n;
+}
+
+// One mark, sample or note. Compressed: built in PSRAM, then appended to
+// zPath in one write, only if it fits whole (an append that runs short is
+// cut back off, so the file only ever holds whole blocks). Plain (no PSRAM):
+// streamed to plainPath through BufferedFileWriter, as before.
+class LogWriter : public Print {
+ public:
+  LogWriter(const char* plainPath, const char* zPath) : bw_(file_) {
+    if (zlogReady() && !busy_) {          // one block at a time (a nested one is written plain)
+      buf_.grow = zlogGrow;
+      if (enc_.begin(zlogComp, &buf_, ZLOG_PROBES)) { z_ = true; busy_ = true; path_ = zPath; ok_ = true; return; }
+      free(buf_.p);
+      buf_ = ZlogBuf();
+    }
+    file_ = LittleFS.open(plainPath, FILE_APPEND);
+    ok_ = static_cast<bool>(file_);
+  }
+  ~LogWriter() { free(buf_.p); if (file_) file_.close(); if (z_) busy_ = false; }
+  bool ok() const { return ok_; }
+  bool compressed() const { return z_; }
+  size_t write(uint8_t c) override { return write(&c, 1); }
+  size_t write(const uint8_t* p, size_t n) override {
+    if (!ok_) return 0;
+    if (!z_) return bw_.write(p, n);
+    if (!enc_.write(p, n)) failed_ = true;
+    return n;
+  }
+  // Stores it. false: not stored (full_ when for lack of room).
+  bool close() {
+    if (!ok_) return false;
+    if (!z_) { bw_.close(); full_ = bw_.failed(); return !full_; }
+    if (failed_ || !enc_.finish()) return false;
+    if (markLogFreeBytes() < buf_.len + ZLOG_SPARE_BYTES) { full_ = true; return false; }
+    File f = LittleFS.open(path_, FILE_APPEND);
+    if (!f) return false;
+    const size_t before = f.size();
+    const size_t wrote = f.write(buf_.p, buf_.len);
+    f.close();
+    if (wrote == buf_.len) { stored_ = buf_.len; return true; }
+    char full[48];
+    snprintf(full, sizeof(full), LFS_ROOT "%s", path_);
+    if (truncate(full, static_cast<off_t>(before)) != 0)
+      Console.printf("[LOG] could not cut a short write off %s: the upload keeps its whole blocks\n", path_);
+    full_ = true;
+    return false;
+  }
+  bool full() const { return full_; }
+  size_t plainBytes() const { return z_ ? enc_.plainBytes() : 0; }
+  size_t storedBytes() const { return stored_; }
+ private:
+  File file_;
+  BufferedFileWriter bw_;
+  static ZlogEncoder enc_;   // static: its 2 KB staging buffer stays off the loop task's stack
+  static bool busy_;
+  ZlogBuf buf_;
+  const char* path_ = nullptr;
+  bool z_ = false, ok_ = false, failed_ = false, full_ = false;
+  size_t stored_ = 0;
+};
+ZlogEncoder LogWriter::enc_;
+bool LogWriter::busy_ = false;
+
 static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
                      uint16_t& heard, uint16_t& written, bool& logFull) {
   heard = 0;
@@ -3329,10 +3490,12 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
 
   audioStop();   // the write below blocks loop() (the mark jingle plays after)
 
-  File file = LittleFS.open(sample ? SAMPLES_PATH : MARK_LOG_PATH, FILE_APPEND);
-  if (!file) return false;
-  if (sample && file.size() >= SAMPLES_FILE_MAX) { file.close(); return false; }   // full until uploaded
-  BufferedFileWriter f(file);   // a few big writes instead of ~15 tiny ones per device
+  if (sample) {        // samples stop first: past their cap, or when room is getting short for marks
+    if (logFileSize(SAMPLES_PATH) + logFileSize(SAMPLES_Z_PATH) >= SAMPLES_FILE_MAX ||
+        markLogFreeBytes() <= SAMPLES_FLOOR_BYTES) return false;   // until uploaded
+  }
+  LogWriter f(sample ? SAMPLES_PATH : MARK_LOG_PATH, sample ? SAMPLES_Z_PATH : MARKS_Z_PATH);
+  if (!f.ok()) return false;
 
   // Strongest signal first: whatever you just drove past is near the top.
   // (Collect, then one O(n log n) sort: a full 2048-entry table stays quick.
@@ -3530,42 +3693,85 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
     f.print("\n");
   }
 
-  f.close();
+  const bool stored = f.close();
   markLogRefreshUsage();
-  if (f.failed()) {               // ran out of room partway: the start of the mark is kept
-    logFull = true;
+  if (!stored) {                  // plain: the start of the mark is kept; compressed: none of it
+    logFull = f.full();
     return false;
   }
   return true;
 }
 
+// Every saved mark and note (or sample), oldest first, as text: the plain
+// file, then the compressed blocks unpacked. out() returning false stops it.
+// A damaged or cut-off block is reported in a #ZLOG line, never guessed at.
+// (out is a ZlogDecoder::Sink: a typedef here would come after the Arduino
+// builder's own prototype of this function.)
+static bool readLogText(const char* plainPath, const char* zPath, ZlogDecoder::Sink out, void* user) {
+  static uint8_t chunk[1024];
+  File f = LittleFS.open(plainPath, FILE_READ);
+  if (f) {
+    while (f.available()) {
+      const size_t n = f.read(chunk, sizeof(chunk));
+      if (n == 0) break;
+      if (!out(user, chunk, n)) { f.close(); return false; }
+    }
+    f.close();
+  }
+  f = LittleFS.open(zPath, FILE_READ);
+  if (!f) return true;
+  void* (*get)(size_t) = psramFound() ? ps_malloc : malloc;
+  tinfl_decompressor* d = static_cast<tinfl_decompressor*>(get(sizeof(tinfl_decompressor)));
+  uint8_t* dict = static_cast<uint8_t*>(get(TINFL_LZ_DICT_SIZE));
+  bool going = d && dict;
+  ZlogDecoder dec;
+  if (going) {
+    dec.begin(d, dict, out, user);
+    while (going && f.available()) {
+      const size_t n = f.read(chunk, sizeof(chunk));
+      if (n == 0) break;
+      going = dec.feed(chunk, n);
+    }
+  }
+  f.close();
+  free(d);
+  free(dict);
+  char note[120];
+  note[0] = '\0';
+  if (!d || !dict) snprintf(note, sizeof(note), "#ZLOG %s: no memory to unpack it\n", zPath);
+  else if (!dec.clean() && (dec.damaged() || dec.lost() || dec.partial()))
+    snprintf(note, sizeof(note), "#ZLOG %s: %lu blocks read, %lu damaged%s%s\n", zPath,
+             static_cast<unsigned long>(dec.blocks()), static_cast<unsigned long>(dec.damaged()),
+             dec.lost() ? ", unreadable from there on" : "", dec.partial() ? ", the last one cut off" : "");
+  if (note[0]) out(user, reinterpret_cast<const uint8_t*>(note), strlen(note));
+  return going;
+}
+
+static bool markLogToSerial(void*, const uint8_t* p, size_t n) {
+  Serial.write(p, n);              // straight to USB: too big for the web console
+  Serial.flush();
+  if (!serialReady()) return false;   // monitor went away: stop instead of stalling
+  serviceCore();
+  return true;
+}
+
 static void printMarkLog() {
   if (!markLogReady) { Console.println(F("[LOG] storage not available")); return; }
-  File f = LittleFS.open(MARK_LOG_PATH, FILE_READ);
-  if (!f || f.size() == 0) {
+  const size_t stored = logFileSize(MARK_LOG_PATH) + logFileSize(MARKS_Z_PATH);
+  if (stored == 0) {
     Console.println(F("[LOG] no marks saved"));
-    if (f) f.close();
     return;
   }
 
   setSerialBlockingMode(true);
-  Console.printf("\n===== MARK LOG BEGIN (%lu bytes, storage %u%% full) =====\n",
-                static_cast<unsigned long>(f.size()), static_cast<unsigned>(markLogPercent));
+  Console.printf("\n===== MARK LOG BEGIN (%lu bytes stored, storage %u%% full) =====\n",
+                static_cast<unsigned long>(stored), static_cast<unsigned>(markLogPercent));
   Console.flush();
 
   // The dump can take many seconds. Keep listening, alerting and hopping
   // channels meanwhile; only the [DET] serial lines are held back.
   dumpInProgress = true;
-  static uint8_t chunk[256];
-  while (f.available()) {
-    const size_t n = f.read(chunk, sizeof(chunk));
-    if (n == 0) break;
-    Serial.write(chunk, n);        // straight to USB: too big for the web console
-    Serial.flush();
-    if (!serialReady()) break;     // monitor went away: stop instead of stalling
-    serviceCore();
-  }
-  f.close();
+  readLogText(MARK_LOG_PATH, MARKS_Z_PATH, markLogToSerial, nullptr);
   dumpInProgress = false;
   Console.println(F("===== MARK LOG END ====="));
   setSerialBlockingMode(false);
@@ -3582,8 +3788,10 @@ static void eraseMarkLog() {
   LittleFS.remove(JOURNAL_PATH);
   LittleFS.remove(JOURNAL_OLD_PATH);
   LittleFS.remove(SAMPLES_PATH);
+  LittleFS.remove(MARKS_Z_PATH);
+  LittleFS.remove(SAMPLES_Z_PATH);
   for (const char* p : {MARKS_PENDING_PATH, ALERTS_PENDING_OLD_PATH, ALERTS_PENDING_PATH, SAMPLES_PENDING_PATH,
-                        RESETS_PENDING_PATH, HOME_LOG_PENDING_PATH})
+                        MARKS_Z_PENDING_PATH, SAMPLES_Z_PENDING_PATH, RESETS_PENDING_PATH, HOME_LOG_PENDING_PATH})
     LittleFS.remove(p);   // copies left by a failed upload
   markLogRefreshUsage();
   Console.println(F("[LOG] mark log, alert journal and background samples erased"));
@@ -3595,7 +3803,7 @@ static void eraseMarkLog() {
 // time = when it started; at = where its signal was strongest, mph = our
 // speed right there.
 static void journalAlert(const TrackedDevice& d, uint32_t now, bool ongoing, const char* ended) {
-  if (!markLogReady || markLogFreeBytes() <= MARK_LOG_RESERVE_BYTES * 2) return;   // marks come first
+  if (!markLogReady || markLogFreeBytes() <= JOURNAL_FLOOR_BYTES) return;   // last to stop: a few KB a drive
   File f = LittleFS.open(JOURNAL_PATH, FILE_APPEND);
   if (!f) return;
   if (f.size() >= JOURNAL_FILE_MAX) {          // full: the older half goes
@@ -5389,6 +5597,8 @@ static void refreshDisplay(bool forceRedraw) {
       const uint32_t ago = (now - lastAlertAt) / 1000UL;
       if (ago < 60) display.printf("%s %lus", word, static_cast<unsigned long>(ago));
       else          display.printf("%s %lum", word, static_cast<unsigned long>(ago / 60UL));
+    } else if (ENABLE_MARK_LOG && markLogPercent >= LOG_WARN_PERCENT) {
+      display.printf("LOG %u%%", static_cast<unsigned>(markLogPercent));   // upload at home soon
     } else {
       display.printf("M%u L%u%%", static_cast<unsigned>(markCount % 1000U),
                      static_cast<unsigned>(markLogPercent));
@@ -6173,10 +6383,7 @@ static void webStatus() {
   countRecentDevices(now, wifi, ble);
   size_t logBytes = 0;
 #if ENABLE_MARK_LOG
-  if (markLogReady) {
-    File f = LittleFS.open(MARK_LOG_PATH, FILE_READ);
-    if (f) { logBytes = f.size(); f.close(); }
-  }
+  if (markLogReady) logBytes = logFileSize(MARK_LOG_PATH) + logFileSize(MARKS_Z_PATH);   // as stored
 #endif
   const uint32_t idle = timeReached(now, maintLastRequestAt) ? now - maintLastRequestAt : 0;
   String j;
@@ -6294,18 +6501,20 @@ static void webMarkLog() {
   audioStop();
 #if ENABLE_MARK_LOG
   if (markLogReady) {
-    File f = LittleFS.open(MARK_LOG_PATH, FILE_READ);
-    if (f) {
-      if (webServer.hasArg("dl")) {
-        char cd[80];
-        snprintf(cd, sizeof(cd), "attachment; filename=\"airwatch-marks-drive%lu.log\"",
-                 static_cast<unsigned long>(bootCount));
-        webServer.sendHeader("Content-Disposition", cd);
-      }
-      webServer.streamFile(f, "text/plain; charset=utf-8");
-      f.close();
-      return;
+    if (webServer.hasArg("dl")) {
+      char cd[80];
+      snprintf(cd, sizeof(cd), "attachment; filename=\"airwatch-marks-drive%lu.log\"",
+               static_cast<unsigned long>(bootCount));
+      webServer.sendHeader("Content-Disposition", cd);
     }
+    webServer.setContentLength(CONTENT_LENGTH_UNKNOWN);   // unpacked as it goes: length not known
+    webServer.send(200, "text/plain; charset=utf-8", "");
+    readLogText(MARK_LOG_PATH, MARKS_Z_PATH, [](void*, const uint8_t* p, size_t n) -> bool {
+      webServer.sendContent(reinterpret_cast<const char*>(p), n);
+      return webServer.client().connected();
+    }, nullptr);
+    webServer.sendContent("");
+    return;
   }
 #endif
   webServer.send(200, "text/plain", "");
@@ -6383,13 +6592,13 @@ static void webNote() {
     webServer.send(507, "text/plain", "Mark storage is full.");
     return;
   }
-  File f = LittleFS.open(MARK_LOG_PATH, FILE_APPEND);
-  if (!f) { webServer.send(500, "text/plain", "Could not open the log."); return; }
+  LogWriter f(MARK_LOG_PATH, MARKS_Z_PATH);
+  if (!f.ok()) { webServer.send(500, "text/plain", "Could not open the log."); return; }
   f.printf("#NOTE drive=%s mark=%s", drive.c_str(), mark.c_str());
   if (saw.length()) f.printf(" saw=%s", saw.c_str());
   if (n)            f.printf(" text=\"%s\"", clean);
   f.print("\n");
-  f.close();
+  if (!f.close()) { webServer.send(507, "text/plain", "Mark storage is full."); return; }
   markLogRefreshUsage();
   webServer.send(200, "text/plain", "Saved.");
 #else
@@ -6881,17 +7090,20 @@ static bool fileCrc(const char* path, size_t& size, uint32_t& crc) {
 // deleted on the board unless the exact log arrived.
 static String serverUrl(const char* path);
 static bool uploadCompress = false;
+static bool uploadZblocks  = false;   // the receiver unpacks the stored compressed logs (airwatch_zlog.h)
 constexpr size_t COMPRESS_MIN_BYTES = 2048;
 
 static void uploadProbeCompression() {
   uploadCompress = false;
-  if (!psramFound()) return;                  // the compressor needs ~170 KB
+  uploadZblocks  = false;
   HTTPClient http;
   http.setTimeout(5000);
   if (!http.begin(serverUrl("/healthz"))) return;
   const int code = http.GET();
-  uploadCompress = (code == 200) && http.getString().indexOf("zlib") >= 0;
+  const String reply = (code == 200) ? http.getString() : String();
   http.end();
+  uploadCompress = psramFound() && reply.indexOf("zlib") >= 0;   // the compressor needs ~170 KB
+  uploadZblocks  = reply.indexOf("zblocks") >= 0;
 }
 
 // The whole file, deflated into a PSRAM buffer; nullptr on any trouble (the
@@ -6941,14 +7153,21 @@ static uint8_t* deflateFile(const char* path, size_t size, size_t& outLen) {
 }
 
 // Sends one file; true only when the receiver confirmed an identical copy.
-static bool uploadFile(const char* path, const char* kind) {
+// zblocks: a stored compressed log, sent as it is; the receiver confirms
+// those exact bytes, then unpacks them.
+static bool uploadFile(const char* path, const char* kind, bool zblocks = false) {
   size_t size = 0;
   uint32_t crc = 0;
   if (!fileCrc(path, size, crc)) return false;
   if (size == 0) return true;                       // nothing to keep
+  if (zblocks && !uploadZblocks) {
+    Console.printf("[UPLOAD] %s: the receiver is too old to unpack compressed logs - kept on the board; "
+                   "update the receiver\n", kind);
+    return false;
+  }
 
   size_t zLen = 0;
-  uint8_t* z = (uploadCompress && size >= COMPRESS_MIN_BYTES) ? deflateFile(path, size, zLen) : nullptr;
+  uint8_t* z = (!zblocks && uploadCompress && size >= COMPRESS_MIN_BYTES) ? deflateFile(path, size, zLen) : nullptr;
   File f;
   if (!z) {
     f = LittleFS.open(path, FILE_READ);
@@ -6962,7 +7181,8 @@ static bool uploadFile(const char* path, const char* kind) {
   if (!http.begin(url)) { if (f) f.close(); free(z); return false; }
   http.addHeader("Content-Type", "text/plain; charset=utf-8");
   http.addHeader("X-AirWatch-Token", UPLOAD_TOKEN);
-  if (z) http.addHeader("X-AirWatch-Encoding", "zlib");
+  if (z)       http.addHeader("X-AirWatch-Encoding", "zlib");
+  if (zblocks) http.addHeader("X-AirWatch-Encoding", "zblocks");
   const int code = z ? http.sendRequest("POST", z, zLen) : http.sendRequest("POST", &f, size);
   const String reply = (code > 0) ? http.getString() : String();
   http.end();
@@ -6978,7 +7198,8 @@ static bool uploadFile(const char* path, const char* kind) {
     if (z) Console.printf("[UPLOAD] %s: %u bytes confirmed (sent %u compressed, %u%%)\n", kind,
                           static_cast<unsigned>(size), static_cast<unsigned>(zLen),
                           static_cast<unsigned>(zLen * 100 / size));
-    else   Console.printf("[UPLOAD] %s: %u bytes confirmed\n", kind, static_cast<unsigned>(size));
+    else   Console.printf("[UPLOAD] %s: %u bytes confirmed%s\n", kind, static_cast<unsigned>(size),
+                          zblocks ? " (stored compressed)" : "");
   } else if (code < 0) {
     // Never reached the receiver: wrong address, receiver not running, or a
     // firewall between networks (e.g. an IoT VLAN that may not reach the LAN).
@@ -6998,12 +7219,12 @@ static bool uploadFile(const char* path, const char* kind) {
 
 // Moves a log aside (unless an earlier pending copy is still waiting), sends
 // it, and deletes it once confirmed.
-static bool uploadLog(const char* livePath, const char* pendingPath, const char* kind) {
+static bool uploadLog(const char* livePath, const char* pendingPath, const char* kind, bool zblocks = false) {
   if (!LittleFS.exists(pendingPath)) {
     if (!LittleFS.exists(livePath)) return true;
     if (!LittleFS.rename(livePath, pendingPath)) return false;
   }
-  if (!uploadFile(pendingPath, kind)) return false;
+  if (!uploadFile(pendingPath, kind, zblocks)) return false;
   LittleFS.remove(pendingPath);
   return true;
 }
@@ -7020,9 +7241,11 @@ static void uploadOnArrival(uint32_t now) {
   // whatever was saved since.
   for (int pass = 0; pass < 2 && ok; ++pass) {
     ok = uploadLog(MARK_LOG_PATH, MARKS_PENDING_PATH, "marks") &&
+         uploadLog(MARKS_Z_PATH, MARKS_Z_PENDING_PATH, "marks", true) &&
          uploadLog(JOURNAL_OLD_PATH, ALERTS_PENDING_OLD_PATH, "alerts") &&
          uploadLog(JOURNAL_PATH, ALERTS_PENDING_PATH, "alerts") &&
-         uploadLog(SAMPLES_PATH, SAMPLES_PENDING_PATH, "samples");
+         uploadLog(SAMPLES_PATH, SAMPLES_PENDING_PATH, "samples") &&
+         uploadLog(SAMPLES_Z_PATH, SAMPLES_Z_PENDING_PATH, "samples", true);
   }
   // Crash / brownout history: on its own, so a receiver too old to accept it
   // never makes the main upload look failed.

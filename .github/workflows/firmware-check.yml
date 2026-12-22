@@ -106,6 +106,16 @@ jobs:
           g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/drive_test tools/drive_test.cpp
           /tmp/drive_test
 
+      - name: Compressed logs (airwatch_zlog.h against tools/zlog_test.cpp, with miniz, the ROM's library)
+        if: matrix.config == 'no-secrets' && !cancelled()
+        run: |
+          curl -sSfL -o /tmp/miniz.zip https://github.com/richgel999/miniz/releases/download/2.2.0/miniz-2.2.0.zip
+          echo "e4aa5078999c7f7466fa6b8f9848e39ddfff9a4bafc50215764aebe1f13b3841  /tmp/miniz.zip" | sha256sum -c -
+          mkdir -p /tmp/miniz && unzip -q -o /tmp/miniz.zip miniz.c miniz.h -d /tmp/miniz
+          gcc -c -O1 -w /tmp/miniz/miniz.c -o /tmp/miniz.o
+          g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -I/tmp/miniz -o /tmp/zlog_test tools/zlog_test.cpp /tmp/miniz.o
+          /tmp/zlog_test
+
       - name: Channel plans against the detection baseline (tools/sched_sim.py)
         if: matrix.config == 'no-secrets' && !cancelled()
         run: python3 tools/sched_sim.py

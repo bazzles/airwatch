@@ -209,6 +209,14 @@ automatically. It gives two 2 MB firmware slots (for wireless updates) and about
 3.9 MB for the logs.
 - Flashing a different partition layout wipes the saved logs.
 - Keep the same layout from then on.
+- Marks, notes and background samples are stored compressed (under a third of
+  their size: a three-board press of 62 KB keeps 18 KB, a sample of 56 KB keeps
+  16 KB; `airwatch_zlog.h`), so the 3.9 MB holds roughly 12 MB of logs: about
+  6 hours of background samples and some 90 presses between uploads, more
+  presses on shorter trips. The console's `l` and the board's Marks page show them as text; the
+  receiver unpacks them on upload (it needs to be as new as the board).
+- When room runs low, background samples stop first, then marks, and the alert
+  journal last. From 80% full the screen shows `LOG nn%`: get home to upload.
 
 ### secrets.h (optional)
 
@@ -259,7 +267,8 @@ fumble a tap, you can correct it by holding straight away. The later mark counts
   last 30 s. If either sits at 0, check the antenna. `DROP n` shows briefly if
   frames were lost.
 - **Idle, bottom row:** the last alert and how long ago it ended. Otherwise
-  `M` is the marks saved this drive and `L` how full the log storage is.
+  `M` is the marks saved this drive and `L` how full the log storage is
+  (`LOG nn%` from 80%: upload at home soon).
 - **Top-right corner:** a speaker with a cross means muted; a small `G` means a
   GPS fix.
 - **During an alert:** POLICE / MAYBE / MINOR with the signal strength in dBm
