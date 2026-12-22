@@ -657,6 +657,7 @@ enum SourceRadio : uint8_t {
 
 #include "airwatch_sigs.h"   // address / WPS / Bluetooth signatures and their matchers (also tested on a PC)
 #include "airwatch_hush.h"   // no repeat MAYBE beeps while stopped (also tested on a PC)
+#include "airwatch_drive.h"  // the drive number: carries on after the receiver's last drive (also tested on a PC)
 
 
 
@@ -3237,6 +3238,18 @@ static void markLogRefreshUsage() {
   markLogPercent = static_cast<uint8_t>((static_cast<uint64_t>(used) * 100ULL) / usable);
 }
 
+// This drive's number from now on (and the next drive's is one more). Lines
+// already written this drive keep the number they were written with.
+static bool setDriveNumber(uint32_t n) {
+  if (n == 0 || !markLogReady) return false;
+  bootCount = n;
+  File f = LittleFS.open(BOOT_COUNT_PATH, FILE_WRITE);
+  if (!f) return false;
+  f.printf("%lu\n", static_cast<unsigned long>(bootCount));
+  f.close();
+  return true;
+}
+
 static void markLogBegin() {
   markLogReady = LittleFS.begin(true);   // formats the data partition on first use
   if (!markLogReady) return;
@@ -5539,6 +5552,25 @@ static void runCommand(const char* cmd, bool fromWeb) {
     else Console.printf("[DIM] now %s, mode %s. Use: dim auto | dim day | dim night\n", nightNow ? "dimmed" : "bright",
                         dimMode == DIM_DAY ? "day" : dimMode == DIM_NIGHT ? "night" : "auto");
     dimTick(millis(), true);
+  } else if (strcasecmp(cmd, "drive") == 0 || strncasecmp(cmd, "drive ", 6) == 0) {
+    // The drive number by hand (it normally follows the receiver on arrival home).
+    const char* a = cmd + 5;
+    while (*a == ' ') ++a;
+    char* end = nullptr;
+    const unsigned long n = *a ? strtoul(a, &end, 10) : 0;
+    if (*a && (end == a || *end != '\0' || n == 0 || n > 9999999UL)) {
+      Console.println(F("[DRIVE] Use: drive (shows it) | drive <number> (this drive becomes that number)"));
+    } else if (*a) {
+      const uint32_t was = bootCount;
+      if (setDriveNumber(static_cast<uint32_t>(n)))
+        Console.printf("[DRIVE] this is drive %lu now (was %lu); the next one is %lu\n", n,
+                       static_cast<unsigned long>(was), n + 1);
+      else
+        Console.println(F("[DRIVE] could not save it (flash storage not ready)"));
+    } else {
+      Console.printf("[DRIVE] this is drive %lu (it follows the receiver's last drive on arrival home)\n",
+                     static_cast<unsigned long>(bootCount));
+    }
 #if ENABLE_BLE_SCAN
 #if ENABLE_LINK
   } else if (strcasecmp(cmd, "link") == 0) {
@@ -5588,7 +5620,7 @@ static void runCommand(const char* cmd, bool fromWeb) {
   } else if (strcasecmp(cmd, "m") == 0) {
     toggleMute(millis());
   } else if (strcasecmp(cmd, "h") == 0 || strcmp(cmd, "?") == 0) {
-    Console.println(F("[HELP] l mark log | j alert journal | ERASE wipe marks+journal | s signatures | d devices | t telemetry on/off | m mute | led LED test | dim auto/day/night | ble coded on/off | bt coded on/off (Bluetooth board) | link helper boards | r restarts | 0/1/2/3 dwell | w home web | a road web | x leave web"));
+    Console.println(F("[HELP] l mark log | j alert journal | ERASE wipe marks+journal | s signatures | d devices | t telemetry on/off | m mute | led LED test | dim auto/day/night | drive [n] drive number | ble coded on/off | bt coded on/off (Bluetooth board) | link helper boards | r restarts | 0/1/2/3 dwell | w home web | a road web | x leave web"));
   } else {
     Console.printf("[CMD] unknown command \"%s\" (h = help)\n", cmd);
   }
@@ -6987,6 +7019,32 @@ static String serverUrl(const char* path) {
   return url;
 }
 
+// The drive number (airwatch_drive.h): before the uploads, so this drive's
+// files go up under the right number. A new board, or one whose storage was
+// erased, carries on after the receiver's last drive.
+static void syncDriveNumber() {
+  if (!markLogReady) return;
+  HTTPClient http;
+  http.setTimeout(5000);
+  if (!http.begin(serverUrl("/drive"))) return;
+  http.addHeader("X-AirWatch-Token", UPLOAD_TOKEN);
+  const int code = http.GET();
+  const String body = (code == 200) ? http.getString() : String();
+  http.end();
+  uint32_t last = 0, at = 0;
+  if (code != 200 || !parseDriveReply(body.c_str(), last, at)) {
+    if (code != 404) Console.printf("[DRIVE] could not ask the receiver for its last drive (HTTP %d)\n", code);
+    return;                               // an older receiver (404): nothing to do
+  }
+  const uint32_t bootAt = clockValid() ? static_cast<uint32_t>(time(nullptr) - static_cast<time_t>(millis() / 1000UL)) : 0;
+  const uint32_t next = driveNumberAfter(bootCount, last, at, bootAt);
+  if (!next) return;
+  const uint32_t was = bootCount;
+  if (setDriveNumber(next))
+    Console.printf("[DRIVE] the receiver already has drive %lu: this is drive %lu now (this board had counted %lu)\n",
+                   static_cast<unsigned long>(last), static_cast<unsigned long>(next), static_cast<unsigned long>(was));
+}
+
 // The review page's Quiet list: saved on the board when it changed, used at once.
 static void fetchQuietList() {
   if (!markLogReady) return;             // nowhere to keep it
@@ -7393,6 +7451,7 @@ static void maintTick(uint32_t now) {
         uploadPause();
         const uint32_t upStart = millis();
         uploadBytesSent = 0;
+        syncDriveNumber();              // a new or erased board: carry on after the receiver's last drive
         uploadOnArrival(now);
         const uint32_t upMs = millis() - upStart;
         fetchQuietList();

@@ -554,6 +554,7 @@ accepts the same commands.
 | `led` | LED colour test |
 | `dim auto` / `dim day` / `dim night` | screen and LED brightness: dim after sunset, always bright, or always dim |
 | `ble coded on` / `ble coded off` | this board's own scan: also listen for BLE 5 long-range (Coded PHY) adverts. Off by default: listening to both radio modes takes time from regular Bluetooth and Wi-Fi. The Board tab's Capture health shows how many were heard |
+| `drive` / `drive <number>` | show this drive's number, or set it (this drive becomes that number, the next one is one more). Normally not needed: on each arrival home the board asks the receiver for its last drive number and, if it is behind (a new board, or its storage was erased), carries on after it, so old and new drives are never mixed up. Let a new board sync at home once before its first drive |
 | `bt coded on` / `bt coded off` | the Bluetooth board's long range (three-board build). **Off** by default: no known signature uses it, and with it on regular and long range get 50 of every 100 ms each, halving the time for regular Bluetooth. `link` shows whether it is running |
 | `w` / `a` / `x` | home web mode / road access / leave web mode |
 | `h` | help |

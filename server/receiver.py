@@ -26,6 +26,7 @@ Standard library only. Settings come from environment variables:
 """
 import base64
 import datetime
+import glob
 import html
 import hashlib
 import hmac
@@ -281,6 +282,24 @@ def _quiet_key():
     return (STORE.generation, _quiet["edits"], AUTO_QUIET)
 
 
+DRIVE_FILE = re.compile(r"_drive(\d+)_")
+
+
+def drive_last():
+    """The highest drive number the board has uploaded (from the upload file
+    names, <day>/<HHMMSS>_drive<N>_<kind>.log), and when the newest file of
+    that drive arrived (Unix time, 0 when there is none)."""
+    last, at = 0, 0
+    for path in glob.glob(os.path.join(DATA, "*", "*_drive*_*.log")):
+        m = DRIVE_FILE.search(os.path.basename(path))
+        if not m:
+            continue
+        n, t = int(m.group(1)), int(os.path.getmtime(path))
+        if n > last or (n == last and t > at):
+            last, at = n, t
+    return last, at
+
+
 def quiet_inputs_changed():
     with _quiet_cv:
         _quiet["edits"] += 1
@@ -444,6 +463,18 @@ class Handler(BaseHTTPRequestHandler):
             f"(got {len(got)} characters, expected {len(TOKEN)})")
         self.reply(403, "bad token")
         return False
+
+    # ---- the board's drive number (GET /drive) ----
+    # The board keeps its drive counter in its own storage, so a new board, or
+    # one whose storage was erased, would start again at drive 1 and its
+    # drives would be mixed up with old ones of the same number. On each
+    # arrival home it asks for the highest drive number uploaded so far and
+    # carries on after it (drive_get, and syncDriveNumber() on the board).
+    def drive_get(self):
+        if not self.token_ok("drive number"):
+            return
+        last, at = drive_last()
+        self.reply(200, f"last={last} at={at}\n")
 
     # ---- firmware for the board (newest build only) ----
     def firmware(self, q):
@@ -741,6 +772,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.firmware(urllib.parse.parse_qs(url.query))
         if url.path == "/quiet":
             return self.quiet_get()
+        if url.path == "/drive":           # the board: token, not the page password
+            return self.drive_get()
         if not self.authorised():
             return
         q = urllib.parse.parse_qs(url.query)

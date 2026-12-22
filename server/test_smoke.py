@@ -243,6 +243,16 @@ with tempfile.TemporaryDirectory() as d:
     # the board's copy of the list (token, not the page)
     assert get("/quiet")[1] == b"D4:13:F8:00:00:01@40.10000,-75.10000;\n"
     assert get("/quiet", token="nope")[0] == 403
+    # the board's drive number: the highest uploaded drive, and when its newest file came
+    _day = os.path.join(d, "2026-12-01")
+    os.makedirs(_day, exist_ok=True)
+    for _n, _t in (("103000_drive239_marks.log", 1000), ("103001_drive240_alerts.log", 2000),
+                   ("103002_drive240_marks.log", 3000), ("103003_drive99_marks_1.log", 4000)):
+        open(os.path.join(_day, _n), "w").close()
+        os.utime(os.path.join(_day, _n), (_t, _t))
+    open(os.path.join(d, "all-marks.log"), "a").close()        # the running copies carry no drive
+    assert get("/drive")[:2] == (200, b"last=240 at=3000\n"), get("/drive")
+    assert get("/drive", token="nope")[0] == 403
     # journal / marks filters (the MCP server's): what matches, and nothing else
     assert json.loads(get("/api/journal?drive=999999")[1])["alerts"] == []
     assert json.loads(get("/api/marks?drive=999999")[1]) == []

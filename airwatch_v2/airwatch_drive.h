@@ -1,0 +1,38 @@
+// AirWatch: the drive number. Plain C++ (no Arduino calls), so
+// tools/drive_test.cpp runs this same code on a PC.
+//
+// The board counts its drives in its own storage (/boot.txt). A new board, or
+// one whose storage was erased, would start again at drive 1, and the review
+// server keys marks, corrections and capture health by drive number, so old
+// and new drives of the same number would be mixed up. On each arrival home
+// the board asks the receiver for the highest drive number uploaded so far
+// (GET /drive: "last=<n> at=<unix time of its newest file>") and, when it is
+// behind, carries on after it.
+#pragma once
+#include <cstdint>
+#include <cstdio>
+
+// "last=240 at=1734820000" -> true and the two numbers.
+static bool parseDriveReply(const char* body, uint32_t& last, uint32_t& at) {
+  unsigned long l = 0, a = 0;
+  if (!body || std::sscanf(body, "last=%lu at=%lu", &l, &a) != 2) return false;
+  last = static_cast<uint32_t>(l);
+  at = static_cast<uint32_t>(a);
+  return true;
+}
+
+// The drive number this drive should have, or 0 to keep the one it has.
+// current: this drive's number now. bootAt: when this drive began (Unix time),
+// 0 when the clock is not known yet.
+//  - The receiver has a higher drive: this board is behind (new, or its
+//    storage was erased): last + 1.
+//  - It has this very number, from files that arrived before this drive began
+//    (a minute's margin): another board's, or before an erase: last + 1.
+//    The same number uploaded during this drive (arriving home twice without a
+//    restart) is this drive's own: kept. Without a clock this case is left alone.
+static uint32_t driveNumberAfter(uint32_t current, uint32_t last, uint32_t at, uint32_t bootAt) {
+  if (last == 0 || last == 0xFFFFFFFFu) return 0;
+  if (current < last) return last + 1;
+  if (current == last && bootAt && at && at + 60 < bootAt) return last + 1;
+  return 0;
+}
