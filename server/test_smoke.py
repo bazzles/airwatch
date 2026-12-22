@@ -891,3 +891,28 @@ with tempfile.TemporaryDirectory() as d:
     assert [e["mac"] for e in sc.auto_quiet()] == [_ok], sc.auto_quiet()
     del os.environ["AIRWATCH_DB"]
 print("automatic quiet: certain Surfboard cable modems only")
+# Something in range since the board started (your own phone, earbuds, the car)
+# says nothing about the place: left out of the finder and the police-sighting
+# rankings, tagged in the mark. Something that turned up near the press stays.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "ss.db")
+    day = os.path.join(d, "2026-12-15")
+    os.makedirs(day)
+    _txt = []
+    for _drv in (80, 81, 82):
+        _txt.append(f'#MARK drive={_drv} mark=1 saw=POLICE type=NO_ALERT uptime=900s heard=2 obs_dropped=0 '
+                    f'time=2026-12-{_drv - 64}T17:00:00Z lat={40 + (_drv - 80) / 10:.5f} lon=-75.50000 mph=40 alerting=NONE\n'
+                    f'BLE  EE:C2:68:00:00:01 addr=random rssi=-50 secs=880 ago=500ms first=890000ms adv=03032CFE\n'
+                    f'WIFI 00:11:22:00:00:{_drv:02d} frames=BR ch=6 rssi=-60 secs=8 ago=500ms first=9000ms ssid="Unit{_drv}" vie=ABCDEF\n')
+    with open(os.path.join(day, "1_drive80_marks.log"), "w") as f:
+        f.write("".join(_txt))
+    ss = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    ss.ingest_all()
+    _keys = {(x["type"], x["value"]) for x in ss.finder()["candidates"]}
+    assert ("Bluetooth service", "FE2C") not in _keys and ("Beacon vendor code", "ABCDEF") in _keys, _keys
+    _cands = [x["mac"] for s in ss.police()["sightings"] for x in s["candidates"]]
+    assert "EE:C2:68:00:00:01" not in _cands and "00:11:22:00:00:80" in _cands, _cands
+    _m = ss.mark(ss.police()["sightings"][0]["id"])
+    assert {l["mac"]: l["since_start"] for l in _m["lines"] if l["kind"] in ("WIFI", "BLE")}["EE:C2:68:00:00:01"] is True
+    del os.environ["AIRWATCH_DB"]
+print("finder: what came with you since the drive began is left out")

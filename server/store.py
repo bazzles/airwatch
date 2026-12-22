@@ -184,6 +184,20 @@ SITE_LABELS = ("VA State Police", "State Police", "VA State Hotspot", "VA State 
 # the real label and says why in quiet=router / quiet=site.
 QUIET_PLACEHOLDER = "Cradlepoint E-series"
 
+# In range since the board started (within SINCE_START_S of it), on a drive at
+# least SINCE_START_MIN_S old: it left home with you - your phone, earbuds, the
+# car itself, or something else riding in it. Never a sighting, so the signature
+# finder and the police-sighting rankings leave it out (unless it alerted); marks
+# show it tagged, so anything you don't recognise there can be looked into.
+# Something that joined you later and stayed (a car behind you) is not this.
+SINCE_START_S = 120
+SINCE_START_MIN_S = 300
+
+
+def since_start(first_ms, uptime):
+    return (first_ms is not None and uptime is not None and uptime >= SINCE_START_MIN_S
+            and first_ms / 1000.0 >= uptime - SINCE_START_S)
+
 
 def mac_siblings(a, b):
     """Same rule as the board's macsAreSiblings(): another radio of the same router."""
@@ -1115,6 +1129,7 @@ class Store:
                 l["elsewhere"] = seen_elsewhere.get(l["mac"], 0)
                 # clock times from the mark's GPS time: first heard / last heard
                 l["first_at"] = iso_minus(m["time"], l["first_ms"])
+                l["since_start"] = since_start(l["first_ms"], m["uptime"])   # came with you
                 l["last_at"] = iso_minus(m["time"], l["ago_ms"])
                 l.pop("raw", None)
                 lines.append(l)
@@ -1831,7 +1846,10 @@ class Store:
                 m = ms[0]
                 best = {}
                 ids = ",".join(str(x["id"]) for x in ms)
+                up = {x["id"]: x["uptime"] for x in ms}
                 for l in c.execute(f"SELECT * FROM lines WHERE mark_id IN ({ids}) AND kind IN ('WIFI','BLE')"):
+                    if not l["alerted"] and since_start(l["first_ms"], up.get(l["mark_id"])):
+                        continue                 # it came with you (SINCE_START_S)
                     n, nothing = counts.get(l["mac"], (1, 0))
                     vendor = self.vendor(l["mac"], l["cid"], l["adv"])
                     hint = any(h in vendor.upper() for h in POLICE_HINTS) or l["alerted"] in ALERT_TIERS
@@ -1984,10 +2002,12 @@ class Store:
             logs_joins = {i for i, m in snaps.items() if "phone_shed=" in (m["header"] or "")}
             feats = {}   # (type, value) -> {"police": set(mark ids), "base": set(mark ids), "ex": [...], "caught": bool}
             for l in c.execute("SELECT mark_id, kind, mac, rssi, ssid, name, cid, svc, adv, wps, vie, frames, probes, "
-                               "joined, fp, alerted, addr FROM lines WHERE kind IN ('WIFI','BLE')"):
+                               "joined, fp, alerted, addr, first_ms FROM lines WHERE kind IN ('WIFI','BLE')"):
                 mid = l["mark_id"]
                 if mid not in snaps or mid in during:
                     continue
+                if not l["alerted"] and since_start(l["first_ms"], snaps[mid]["uptime"]):
+                    continue                     # it came with you: says nothing about this place
                 keys = []
                 ssid, frames = l["ssid"], l["frames"] or ""
                 if l["kind"] == "WIFI":

@@ -746,7 +746,7 @@ function msDevices(hd){
 // another drive, and things last heard well before the button was pressed.
 const NEAR_S=15;
 const worth=l=>l.alerted||/Windows (laptop|tablet)/.test(l.vendor||"")||POLICE_HINT.test(l.vendor||"")||
-  !(l.home||l.consumer||l.sibling_of||(l.spot&&!l.spot.moves)||(l.ago_ms!=null&&l.ago_ms>NEAR_S*1000));
+  !(l.home||l.consumer||l.sibling_of||l.since_start||(l.spot&&!l.spot.moves)||(l.ago_ms!=null&&l.ago_ms>NEAR_S*1000));
 // the same list as store.py POLICE_HINTS (test_smoke.py checks they match)
 const POLICE_HINT=/AXON|TASER|WATCHGUARD|DIGITAL ALLY|MOTOROLA SOLUTIONS|GETAC|PANASONIC|CRADLEPOINT|SIERRA WIRELESS|PEPLINK|PEPWAVE|HAVIS|GAMBER|L-3|HARRIS|KUSTOM|APPLIED CONCEPTS|DECATUR|SAFETY VISION|UTILITY, INC|ICOP|VIEVU|COBAN|ZEBRA|SKYDIO/i;
 const pnCell=pn=>pn?`<td data-v="${pn[0]*100-pn[1]}"${pn[0]>=2&&!pn[1]?' class="hint"':""}>${pn[0]} / ${pn[1]}</td>`:"<td></td>";
@@ -767,7 +767,7 @@ function markDetail(m){
    <td class="mono">${esc(l.mac)}</td><td>${vend(l.vendor)}</td><td>best ${l.best??l.rssi}</td><td>${spark(l.tl,260,70,true)}</td><td>${mapLink(l.at_lat,l.at_lon)}</td></tr>`).join("")}</table></div>`:""}
    ${msDevices(hd)}<b>Heard in the 30 s before (${hd.length})</b>
    <label class="msg" style="margin-left:8px"><input type="checkbox" class="narrow" ${store.get("narrow")==="1"?"checked":""}> only what's worth reading
-    (<span class="narrowN">${hd.filter(l=>!worth(l)).length}</span> hidden: home gear, phones / earbuds / speakers on Bluetooth, hidden extra networks of a router listed here, the same spot on another drive, last heard over ${NEAR_S} s before)</label>
+    (<span class="narrowN">${hd.filter(l=>!worth(l)).length}</span> hidden: home gear, phones / earbuds / speakers on Bluetooth, what has been with you since the drive began, hidden extra networks of a router listed here, the same spot on another drive, last heard over ${NEAR_S} s before)</label>
    ${help(`Click a column to sort. <b>Police / nothing</b>: how many police and "nothing" marks on <i>other drives</i> it was heard at
     (the address, then under the name: anyone using that network name). 3 / 0 is a lead; 15 / 9 is just common.
     <b>same spot</b>: heard within 1,000 ft of here on another drive (a house or a parked car). <b>moves</b>: heard a mile or more from here
@@ -775,7 +775,7 @@ function markDetail(m){
     broadcasting it. Review only: nothing changes on the board.`)}
    <div class="scroll"><table class="heard${store.get("narrow")==="1"?" narrowed":""}"><thead><tr><th class="s">Radio</th><th class="s">Address</th><th class="s">Vendor</th><th class="s">Name</th><th class="s">Signal</th>
    <th class="s">First heard</th><th class="s">Last heard</th><th class="s">Seconds heard</th><th class="s">Police / nothing</th><th class="s">Elsewhere</th><th class="s">Talking to</th></tr></thead><tbody>
-   ${hd.map(l=>`<tr class="${worth(l)?"":"dull"}"><td>${esc(l.kind)}</td><td class="mono">${esc(l.mac)}${l.alerted?` <span class="t-LOW">${esc(l.alerted)}</span>`:""}${spotTag(l.spot)}</td><td>${vend(l.vendor)}</td>
+   ${hd.map(l=>`<tr class="${worth(l)?"":"dull"}"><td>${esc(l.kind)}</td><td class="mono">${esc(l.mac)}${l.alerted?` <span class="t-LOW">${esc(l.alerted)}</span>`:""}${spotTag(l.spot)}${l.since_start?`<div class="msg" title="In range since the board started: it came with you (your phone, earbuds, the car, or something else in it). Left out of the signature finder and the police-sighting rankings. If you don't recognise it, it is worth finding out what it is.">with you since the drive began</div>`:""}</td><td>${vend(l.vendor)}</td>
     <td>${nameCell(l)}${l.wps?`<div class="msg">WPS: ${esc(l.wps)}</div>`:""}</td><td>${l.rssi??""}</td>${rel(l.first_at,l.first_ms)}${rel(l.last_at,l.ago_ms)}
     <td>${l.secs??""}</td>${pnCell(l.pn)}<td>${l.elsewhere}</td><td class="mono">${esc(l.peer||"")}</td></tr>`).join("")}</tbody></table></div>`;
 }

@@ -153,7 +153,8 @@ def worth(l):
     if l.get("alerted") or re.search(r"Windows (laptop|tablet)", v) or POLICE_HINT.search(v):
         return True
     spot = l.get("spot") or {}
-    return not (l.get("home") or l.get("consumer") or l.get("sibling_of") or (spot and not spot.get("moves"))
+    return not (l.get("home") or l.get("consumer") or l.get("sibling_of") or l.get("since_start")
+                or (spot and not spot.get("moves"))
                 or (l.get("ago_ms") is not None and l["ago_ms"] > 15000))
 
 
@@ -198,7 +199,8 @@ def t_mark(drive, mark, everything=False, limit=150):
     full["lines"] = [l for l in full["lines"] if l.get("kind") not in ("WIFI", "BLE")] + shown[:limit]
     full["heard_total"], full["heard_shown"] = len(heard), min(len(shown), limit)
     full["filter"] = "everything" if everything else ("worth reading: alerts, police-type makers, Windows laptops; "
-                                                      "minus home gear, phones/earbuds/speakers, hidden networks of a "
+                                                      "minus home gear, phones/earbuds/speakers, what has been with you "
+                                                      "since the drive began, hidden networks of a "
                                                       "router listed, same spot on another drive, last heard >15 s before")
     return full
 
