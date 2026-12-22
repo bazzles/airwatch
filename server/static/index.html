@@ -653,7 +653,18 @@ async function driveDetail(n,ds,j,ms,dr){
    <div class="card"><b>What happened, in order</b><p class="msg">Alerts (tap one for its signal over time) and your marks (tap one for everything heard, or to fix it).</p>
    <div class="scroll"><table><thead><tr>${JHEAD.replace(/ class="s"/g,"")}</tr></thead><tbody id="dt">
    ${items.map(x=>x.a?journalRow(x.a,x.i):markLine(x.m)).join("")||'<tr><td colspan="9" class="msg">Nothing alerted and no marks.</td></tr>'}
-   </tbody></table></div></div>`;
+   </tbody></table></div></div>
+   <div class="card"><b>Delete this drive</b> <button class="b" id="deldrive">delete drive ${n}</button>
+    <span class="msg">For a bench test or a false start. Its files move to <code>deleted/</code> on the receiver (nothing is erased),
+    and it leaves every list, map and analysis. To undo: move them back into their date folder and restart the receiver.</span></div>`;
+  $("#deldrive").onclick=async()=>{
+    const v=prompt(`Delete drive ${n}? Its ${alerts.length} alert(s) and ${marks.length} mark(s) leave every list and analysis.\nType ${n} to confirm.`);
+    if(v===null)return;
+    if(+v!==n){alert("Not deleted: that is not the drive number.");return}
+    try{const r=await post("api/drive/delete",{drive:n,confirm:+v});
+      alert(`Drive ${n} deleted: ${r.files} file(s) moved to ${r.moved_to} on the receiver.`);
+      for(const k of Object.keys(loaded))delete loaded[k];location.hash="#drives";location.reload()}
+    catch(e){alert("Not deleted: "+e.message)}};
   const tb=$("#dt");tb.onclick=e=>{const tr=e.target.closest("tr.click[data-i]");if(!tr||e.target.tagName==="A")return;const nx=tr.nextElementSibling;
     if(nx&&nx.classList.contains("detail")){nx.remove();return}const dd=document.createElement("tr");dd.className="detail";
     dd.innerHTML=`<td colspan="9">${alertDetail(alerts[+tr.dataset.i])}</td>`;tr.after(dd)};

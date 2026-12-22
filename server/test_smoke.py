@@ -942,3 +942,48 @@ with tempfile.TemporaryDirectory() as d:
     assert sorted(a["hushed"] for a in sh.journal()["alerts"]) == [False, True]
     del os.environ["AIRWATCH_DB"]
 print("journal: a beep held back while stopped is flagged")
+# Deleting a drive from the review page: its files move to deleted/ (not
+# erased), it leaves the index and every list, the number must be typed to
+# confirm, and a restart does not read it back in.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "dd.db")
+    import receiver as _rx
+    _rx.DATA, _rx.FIRMWARE = d, os.path.join(d, "firmware")
+    day = os.path.join(d, "2026-12-22")
+    os.makedirs(day)
+    with open(os.path.join(day, "144944_drive250_marks.log"), "w") as f:
+        f.write('#MARK drive=250 mark=1 saw=POLICE type=NO_ALERT uptime=300s heard=1 obs_dropped=0 '
+                'time=2026-12-22T19:49:00Z lat=40.50000 lon=-75.50000 mph=0 alerting=NONE\n'
+                'WIFI 00:11:22:33:44:55 frames=BR ch=6 rssi=-60 secs=8 ago=500ms first=9000ms ssid="Bench"\n')
+    open(os.path.join(day, "144944_drive250_homelog.log"), "w").write("drive=250 joined\n")
+    open(os.path.join(day, "144944_drive25_homelog.log"), "w").write("drive=25 joined\n")   # 25 is not 250
+    open(os.path.join(day, "150000_drive251_homelog.log"), "w").write("drive=251 joined\n")
+    _rx.STORE = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _rx.STORE.ingest_all()
+    assert [m["drive"] for m in _rx.STORE.marks()] == [250]
+    _srv = _rx.ThreadingHTTPServer(("127.0.0.1", 0), _rx.Handler)
+    threading.Thread(target=_srv.serve_forever, daemon=True).start()
+    _rx.UI_OPEN = True
+    def _del(body, hdr=True):
+        req = urllib.request.Request(f"http://127.0.0.1:{_srv.server_port}/api/drive/delete", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", **({"X-AirWatch": "1"} if hdr else {})})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+    assert _del({"drive": 250, "confirm": 25})[0] == 400                  # the typed number must match
+    assert _del({"drive": 250, "confirm": 250}, hdr=False)[0] == 403      # not from another web page
+    code, r = _del({"drive": 250, "confirm": 250})
+    assert code == 200 and r["files"] == 2 and r["rows"] == 2, (code, r)   # the mark and its one line
+    assert sorted(os.listdir(day)) == ["144944_drive25_homelog.log", "150000_drive251_homelog.log"]
+    assert _rx.STORE.marks() == [] and _rx.drive_last()[0] == 251
+    _gone = os.path.join(d, r["moved_to"], "2026-12-22")
+    assert sorted(os.listdir(_gone)) == ["144944_drive250_homelog.log", "144944_drive250_marks.log"]
+    _again = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)   # a restart reads the folders again
+    _again.ingest_all()
+    assert _again.marks() == []
+    assert _del({"drive": 250, "confirm": 250})[0] == 404                 # nothing left to delete
+    _srv.shutdown()
+    del os.environ["AIRWATCH_DB"]
+print("delete a drive: files moved aside, index and lists updated, typed confirmation")

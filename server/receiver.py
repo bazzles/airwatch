@@ -535,6 +535,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.quiet_post()
         if url.path == "/api/note":
             return self.note_post()
+        if url.path == "/api/drive/delete":
+            return self.drive_delete_post()
         if url.path != "/upload":
             return self.reply(404, "not found")
         if not self.token_ok("upload"):
@@ -665,6 +667,40 @@ class Handler(BaseHTTPRequestHandler):
         quiet_build_soon()
         log(f"mark {drive}-{mark} corrected from the review page")
         return self.json({"ok": True})
+
+    # ---- delete a drive (review page: a bench test, a false start) ----
+    def drive_delete_post(self):
+        """Moves the drive's uploaded files to <data>/deleted/<when>-drive<n>/<day>/
+        (nothing is erased: move them back and restart the receiver to undo) and
+        takes it out of the index. The review page asks you to type the number."""
+        req = self.page_post_body()
+        if req is None:
+            return
+        try:
+            drive, confirm = int(req["drive"]), int(req["confirm"])
+        except (KeyError, TypeError, ValueError):
+            return self.reply(400, "need drive and confirm")
+        if drive <= 0 or confirm != drive:
+            return self.reply(400, "confirm must be the same drive number")
+        stamp = now_local().strftime("%Y%m%d-%H%M%S")
+        dest = os.path.join(DATA, "deleted", f"{stamp}-drive{drive}")
+        moved = []
+        with UPLOAD_LOCK:
+            for path in sorted(glob.glob(os.path.join(DATA, "*", f"*_drive{drive}_*.log"))):
+                m = DRIVE_FILE.search(os.path.basename(path))
+                day = os.path.basename(os.path.dirname(path))
+                if not m or int(m.group(1)) != drive or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+                    continue
+                os.makedirs(os.path.join(dest, day), exist_ok=True)
+                os.replace(path, os.path.join(dest, day, os.path.basename(path)))
+                moved.append(path)
+        if not moved:
+            return self.reply(404, f"no files for drive {drive}")
+        rows = STORE.forget_drive(drive, moved)
+        quiet_inputs_changed()
+        log(f"drive {drive} deleted from the review page: {len(moved)} file(s) moved to "
+            f"deleted/{stamp}-drive{drive}, {rows} indexed row(s) removed")
+        return self.json({"ok": True, "files": len(moved), "rows": rows, "moved_to": f"deleted/{stamp}-drive{drive}"})
 
     # ---- quiet list for the board (token) ----
     def quiet_get(self):

@@ -5232,6 +5232,20 @@ static void drawMuteIcon(int16_t x, int16_t y) {
   display.drawLine(x + 10, y + 1, x + 7, y + 6, SSD1306_WHITE);
 }
 
+// GPS map pin, 9 x 12 px, top-left corner at (x, y): filled with a fix,
+// hollow while the module talks but has no fix yet, nothing without a module.
+static void drawGpsIcon(int16_t x, int16_t y, uint32_t now) {
+  if (gpsFixFresh(now)) {
+    display.fillCircle(x + 4, y + 4, 4, SSD1306_WHITE);
+    display.fillTriangle(x + 1, y + 6, x + 7, y + 6, x + 4, y + 11, SSD1306_WHITE);
+    display.fillCircle(x + 4, y + 4, 1, SSD1306_BLACK);
+  } else if (gpsSeen(now)) {
+    display.drawCircle(x + 4, y + 4, 4, SSD1306_WHITE);
+    display.drawLine(x + 1, y + 7, x + 4, y + 11, SSD1306_WHITE);
+    display.drawLine(x + 7, y + 7, x + 4, y + 11, SSD1306_WHITE);
+  }
+}
+
 static void refreshDisplay(bool forceRedraw) {
   if (noticeActive) {            // mark confirmation takes over the screen briefly
     display.clearDisplay();
@@ -5309,6 +5323,7 @@ static void refreshDisplay(bool forceRedraw) {
 #endif
   } else if (maintActive) {
     const uint32_t now = millis();
+    drawGpsIcon(117, 2, now);           // right of HOME WEB / ROAD WEB (they end at x 96)
     display.setTextSize(2);
     display.setCursor(0, 0);
     const int16_t infoY = OLED_TALL ? 24 : 16;
@@ -5892,7 +5907,7 @@ th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertic
  <tr><td>tick-tick … / tick …</td><td>heartbeat while a POLICE / MAYBE target is in range: faster = closer</td></tr>
  </tbody></table></div>
  <div class="card" style="margin-top:10px"><h3 style="margin-top:0">Screen</h3>
- <p class="msg" style="margin:0">Idle: <b>W</b>/<b>B</b> = Wi-Fi / Bluetooth devices heard in the last 30 s; bottom row = last alert and how long ago, or <b>M</b> marks this drive and <b>L</b> storage used. Alerting: POLICE / MAYBE / MINOR and signal in dBm (closer to 0 = nearer, "echo" = heard indirectly), then what matched and how many targets are in range. HOME WEB / ROAD WEB = this page is up.</p></div>
+ <p class="msg" style="margin:0">Idle: <b>W</b>/<b>B</b> = Wi-Fi / Bluetooth devices heard in the last 30 s; bottom row = last alert and how long ago, or <b>M</b> marks this drive and <b>L</b> storage used. Alerting: POLICE / MAYBE / MINOR and signal in dBm (closer to 0 = nearer, "echo" = heard indirectly), then what matched and how many targets are in range. HOME WEB / ROAD WEB = this page is up; the pin at the top right is the GPS (filled = a fix, hollow = searching, none = no GPS module).</p></div>
  <div class="card" style="margin-top:10px"><h3 style="margin-top:0">Alert journal and GPS</h3>
  <p class="msg" style="margin:0">Every alert is saved on its own when it ends (Marks → Alert journal), no button needed. It keeps about 1,400 alerts and drops the oldest. With a GPS on D7, marks and alerts get the real time and a map link; each alert's map point is where its signal was strongest.</p></div>
  <div class="card" style="margin-top:10px"><h3 style="margin-top:0">Web page</h3>
@@ -7219,16 +7234,23 @@ static int linkPushImage(LinkPeer& peer, const uint8_t* img, size_t len, const c
   const uint32_t t0 = millis();
   size_t off = 0;
   int fails = 0, lastTenth = -1;
+  uint32_t timeouts = 0, stalls = 0;           // for the report if it stops
+  bool answered = false;
+  LinkUpdReply last{};
   while (off < len) {
     const size_t n = std::min(LINK_UPD_CHUNK, len - off);
     LinkUpdData h{static_cast<uint32_t>(off)};
     seq = linkReplySeq;
     linkSend(peer.role, LINK_UPD_DATA, &h, sizeof(h), img + off, n);
     if (!linkWaitReply(peer.role, seq, 3000, r)) {
+      ++timeouts;
       if (++fails > 8) break;
       continue;
     }
+    answered = true;
+    last = r;
     if (r.code != LINK_UPD_OK || r.offset > len) break;
+    if (r.offset == off) ++stalls;
     fails = (r.offset == off) ? fails + 1 : 0;
     if (fails > 8) break;
     off = r.offset;
@@ -7239,8 +7261,16 @@ static int linkPushImage(LinkPeer& peer, const uint8_t* img, size_t len, const c
     }
   }
   if (off < len) {
-    Console.printf("[LINK] %s board update stopped at %u of %u bytes\n", peer.name,
-                   static_cast<unsigned>(off), static_cast<unsigned>(len));
+    // What the helper said last: an error (it is no longer updating, or its
+    // flash write failed), "still at <offset>" (it did not take the piece), or nothing.
+    char said[64];
+    if (!answered)                      snprintf(said, sizeof(said), "no answer");
+    else if (last.code != LINK_UPD_OK)  snprintf(said, sizeof(said), "error %u at %lu", static_cast<unsigned>(last.code),
+                                                 static_cast<unsigned long>(last.offset));
+    else                                snprintf(said, sizeof(said), "still at %lu", static_cast<unsigned long>(last.offset));
+    Console.printf("[LINK] %s board update stopped at %u of %u bytes: it answered %s (%lu without an answer, "
+                   "%lu not taken), %.1f s\n", peer.name, static_cast<unsigned>(off), static_cast<unsigned>(len), said,
+                   static_cast<unsigned long>(timeouts), static_cast<unsigned long>(stalls), (millis() - t0) / 1000.0f);
     linkSend(peer.role, LINK_UPD_ABORT, nullptr, 0);
     return 1;
   }
@@ -7378,7 +7408,25 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
   refreshDisplay(true);
 }
 
+// A helper says which build it runs in its HELLO, every 10 s. Right after a
+// start (the board powered up at home) it may not have said yet, and an
+// update check then would pass it by: wait up to LINK_HELLO_WAIT_MS for each
+// one that is talking (or, in the first 30 s, may still be starting) to say it.
+constexpr uint32_t LINK_HELLO_WAIT_MS = 12000;
 static void linkUpdateHelpers() {
+  const uint32_t t0 = millis();
+  while (millis() - t0 < LINK_HELLO_WAIT_MS) {
+    bool waiting = false;
+    for (LinkPeer* p : {&linkBt, &linkC5}) {
+      portENTER_CRITICAL(&linkMux);
+      const bool said = p->hello.build[0] != '\0';
+      portEXIT_CRITICAL(&linkMux);
+      if (!said && (p->lastAt || millis() < 30000UL)) waiting = true;
+    }
+    if (!waiting) break;
+    feedLoopWatchdog();
+    delay(50);
+  }
   linkUpdateOne(linkBt, "bt");
   linkUpdateOne(linkC5, "c5");
 }

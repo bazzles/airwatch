@@ -773,6 +773,23 @@ class Store:
             with self._cache_lock:
                 self._gen += 1
 
+    def forget_drive(self, drive, paths):
+        """A drive deleted from the review page: its marks (with their lines) and
+        alerts leave the index, and its files are no longer counted as read (they
+        were moved out of the data folders). Returns how many rows went."""
+        with self.lock, self.db() as c:
+            ids = [r[0] for r in c.execute("SELECT id FROM marks WHERE drive = ?", (drive,))]
+            n = 0
+            for i in range(0, len(ids), 500):
+                part = ids[i:i + 500]
+                n += c.execute(f"DELETE FROM lines WHERE mark_id IN ({','.join('?' * len(part))})", part).rowcount
+            n += c.execute("DELETE FROM marks WHERE drive = ?", (drive,)).rowcount
+            n += c.execute("DELETE FROM alerts WHERE drive = ?", (drive,)).rowcount
+            c.executemany("DELETE FROM files WHERE path = ?", [(p,) for p in paths])
+        with self._cache_lock:
+            self._gen += 1
+        return n
+
     def repair_quiet_labels(self, c):
         """Rows the board labelled QUIET_PLACEHOLDER: the device's own newest label
         from its alerts and its ALERT / EARLIER lines in marks that were not quiet.
