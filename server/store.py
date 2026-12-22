@@ -19,7 +19,7 @@ import time
 import fleet
 import logparse
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13   # 13: rebuilt once so rows of records the first drive delete moved away (whole files) go too
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, kind TEXT, size INTEGER, ingested REAL);

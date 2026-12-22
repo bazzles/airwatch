@@ -748,9 +748,13 @@ class Handler(BaseHTTPRequestHandler):
         where = f"deleted/{stamp}-drive{drive}"
         with UPLOAD_LOCK:
             n, emptied = move_records(lambda first: record_drive(first) == drive, os.path.join(DATA, where))
-        if not n:
-            return self.reply(404, f"nothing logged for drive {drive}")
         rows = STORE.forget_drive(drive, emptied)
+        if not n and not rows:
+            return self.reply(404, f"nothing logged for drive {drive}")
+        if not n:     # its records had already left the logs (the first delete moved whole files): the lists only
+            log(f"drive {drive} deleted from the review page: nothing left in the logs, {rows} indexed row(s) removed")
+            return self.json({"ok": True, "records": 0, "rows": rows, "moved_to": "",
+                              "note": "its logs had already been moved out earlier; it is now gone from the lists too"})
         quiet_inputs_changed()
         log(f"drive {drive} deleted from the review page: {n} record(s) moved to {where}, {rows} indexed row(s) removed")
         return self.json({"ok": True, "records": n, "rows": rows, "moved_to": where})
@@ -776,9 +780,13 @@ class Handler(BaseHTTPRequestHandler):
             return first.startswith("#MARK ") and (uptime is None or record_field(first, "uptime") == uptime)
         with UPLOAD_LOCK:
             n, emptied = move_records(hit, os.path.join(DATA, where))
-        if not n:
-            return self.reply(404, f"no mark {mark} on drive {drive}")
         rows = STORE.forget_mark(drive, mark, uptime, emptied)
+        if not n and not rows:
+            return self.reply(404, f"no mark {mark} on drive {drive}")
+        if not n:
+            log(f"mark {drive}-{mark} deleted from the review page: nothing left in the logs, {rows} indexed row(s) removed")
+            return self.json({"ok": True, "records": 0, "rows": rows, "moved_to": "",
+                              "note": "its logs had already been moved out earlier; it is now gone from the lists too"})
         quiet_inputs_changed()
         log(f"mark {drive}-{mark} deleted from the review page: {n} record(s) moved to {where}, {rows} indexed row(s) removed")
         return self.json({"ok": True, "records": n, "rows": rows, "moved_to": where})

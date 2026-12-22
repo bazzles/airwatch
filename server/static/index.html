@@ -662,7 +662,7 @@ async function driveDetail(n,ds,j,ms,dr){
     if(v===null)return;
     if(+v!==n){alert("Not deleted: that is not the drive number.");return}
     try{const r=await post("api/drive/delete",{drive:n,confirm:+v});
-      alert(`Drive ${n} deleted: ${r.records} record(s) moved to ${r.moved_to} on the receiver.`);
+      alert(r.note?`Drive ${n} deleted: ${r.note}.`:`Drive ${n} deleted: ${r.records} record(s) moved to ${r.moved_to} on the receiver.`);
       for(const k of Object.keys(loaded))delete loaded[k];location.hash="#drives";location.reload()}
     catch(e){alert("Not deleted: "+e.message)}};
   const tb=$("#dt");tb.onclick=e=>{const tr=e.target.closest("tr.click[data-i]");if(!tr||e.target.tagName==="A")return;const nx=tr.nextElementSibling;
@@ -745,7 +745,7 @@ document.addEventListener("click",async ev=>{const b=ev.target.closest("[data-de
   const drive=+box.dataset.drive,mark=+box.dataset.mark,up=b.dataset.uptime;
   if(!confirm(`Delete mark ${mark} of drive ${drive}? It leaves every list and analysis.`))return;b.disabled=true;
   try{const r=await post("api/mark/delete",{drive,mark,uptime:up===""?null:+up});for(const k in loaded)delete loaded[k];DRV=null;
-   alert(`Mark ${mark} of drive ${drive} deleted: ${r.records} record(s) moved to ${r.moved_to} on the receiver.`);route()}
+   alert(r.note?`Mark ${mark} of drive ${drive} deleted: ${r.note}.`:`Mark ${mark} of drive ${drive} deleted: ${r.records} record(s) moved to ${r.moved_to} on the receiver.`);route()}
   catch(err){b.disabled=false;alert("Not deleted: "+err.message)}});
 document.addEventListener("click",async ev=>{const b=ev.target.closest("[data-fix]");if(!b)return;const box=b.closest(".fix");
   const text=box.querySelector(".fixtext").value.trim(),saw=b.dataset.fix;if(!saw&&!text)return;b.disabled=true;

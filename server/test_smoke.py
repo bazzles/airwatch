@@ -1004,6 +1004,14 @@ with tempfile.TemporaryDirectory() as d:
     _again.ingest_all()
     assert [(m["drive"], m["mark"]) for m in _again.marks()] == [(265, 1)]
     assert _post("/api/drive/delete", {"drive": 264, "confirm": 264})[0] == 404
+    # leftovers: the first delete moved whole files, taking another drive's records with them and
+    # leaving its rows in the lists - a delete now clears those rows when nothing is left in the logs
+    os.replace(os.path.join(day, "150000_drive265_marks.log"), os.path.join(d, "moved-away.log"))
+    code, r = _post("/api/mark/delete", {"drive": 265, "mark": 1, "uptime": 120})
+    assert code == 200 and r["records"] == 0 and r["rows"] == 2 and r["note"], (code, r)
+    assert _rx.STORE.marks() == []
+    code, r = _post("/api/drive/delete", {"drive": 265, "confirm": 265})       # its journal and home Wi-Fi lines
+    assert code == 200 and r["records"] == 2, (code, r)
     _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
 print("delete a drive or a mark: by the drive number in each record, moved aside, index updated")
