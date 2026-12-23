@@ -1269,6 +1269,14 @@ uint32_t bleNameTargetHits[NUM_BLE_NAME_TARGETS]       = {0};
 uint32_t suppressedDevicesTotal                        = 0;
 
 uint32_t channelHopMs              = 250;
+// While the Bluetooth board covers Bluetooth, this board's own scan is off and
+// its Wi-Fi has the radio all the time: a shorter stop sweeps 2.4 GHz faster.
+// 1, 6 and 11 are still heard on every 2 s pass (tools/sched_sim.py, the
+// "2.4GHz BT board" cases); 3 and 9 go from ~0.75 to ~0.87. Back to
+// channelHopMs when it stops covering. A dwell set by hand (0-3) stays.
+constexpr uint32_t DWELL_BT_BOARD_MS = 150;
+uint32_t dwellSharedMs             = 250;   // the dwell with this board's own Bluetooth scanning
+bool     dwellByHand               = false;
 
 // Counters written from the Wi-Fi / BLE tasks, read from loop(). They are
 // statistics only, so a torn read is harmless.
@@ -2095,7 +2103,7 @@ struct GearRole { const char* text; uint8_t role; };
 const GearRole gearRoles[] = {
   {"Cradlepoint", GEAR_ROUTER}, {"Sierra", GEAR_ROUTER}, {"Peplink", GEAR_ROUTER}, {"Pepwave", GEAR_ROUTER},
   {"FirstNet", GEAR_ROUTER}, {"GRTC", GEAR_ROUTER}, {"Patrol", GEAR_ROUTER}, {"Sheriff", GEAR_ROUTER},
-  {"State Police", GEAR_ROUTER}, {"VA State", GEAR_ROUTER}, {"Fleet Router", GEAR_ROUTER},
+  {"State Police", GEAR_ROUTER}, {"VA State", GEAR_ROUTER}, {"Fleet Router", GEAR_ROUTER}, {"CalAmp", GEAR_ROUTER},
   {"Motorola", GEAR_RADIO}, {"Harris", GEAR_RADIO}, {"L-3", GEAR_RADIO}, {"Cobham", GEAR_RADIO},
   {"Federal Signal", GEAR_RADIO},
   {"Panasonic", GEAR_COMPUTER}, {"Getac", GEAR_COMPUTER}, {"Gamber", GEAR_COMPUTER}, {"Havis", GEAR_COMPUTER},
@@ -5585,10 +5593,11 @@ static void linkTick(uint32_t now) {
         peer->covering = covering;
 #if ENABLE_BLE_SCAN
         if (bleReady) {
+          if (!dwellByHand) channelHopMs = covering ? DWELL_BT_BOARD_MS : dwellSharedMs;
           if (covering) {
             NimBLEDevice::getScan()->stop();
-            Console.println(F("[BLE] the Bluetooth board listens full time: this board's Bluetooth scan is off "
-                              "(its Wi-Fi gets the radio all the time)"));
+            Console.printf("[BLE] the Bluetooth board listens full time: this board's Bluetooth scan is off "
+                           "(its Wi-Fi gets the radio all the time: %lu ms a stop)\n", static_cast<unsigned long>(channelHopMs));
           } else {
             bleStartScan();
             Console.println(up ? F("[BLE] Bluetooth board is up but NOT listening: this board scans Bluetooth itself again")
@@ -6151,13 +6160,13 @@ static void printTrackedDevices(uint32_t now) {
 static void runCommand(const char* cmd, bool fromWeb) {
   if (fromWeb) Console.printf("> %s\n", cmd);
   if (strcmp(cmd, "0") == 0) {
-    channelHopMs = 150;  Console.println(F("[CONF] Dwell: 150 ms (experimental: faster sweep, fewer beacons per stop)"));
+    channelHopMs = dwellSharedMs = 150; dwellByHand = true; Console.println(F("[CONF] Dwell: 150 ms (experimental: faster sweep, fewer beacons per stop)"));
   } else if (strcmp(cmd, "1") == 0) {
-    channelHopMs = 250;  Console.println(F("[CONF] Dwell: 250 ms"));
+    channelHopMs = dwellSharedMs = 250; dwellByHand = true; Console.println(F("[CONF] Dwell: 250 ms"));
   } else if (strcmp(cmd, "2") == 0) {
-    channelHopMs = 500;  Console.println(F("[CONF] Dwell: 500 ms"));
+    channelHopMs = dwellSharedMs = 500; dwellByHand = true; Console.println(F("[CONF] Dwell: 500 ms"));
   } else if (strcmp(cmd, "3") == 0) {
-    channelHopMs = 1000; Console.println(F("[CONF] Dwell: 1000 ms"));
+    channelHopMs = dwellSharedMs = 1000; dwellByHand = true; Console.println(F("[CONF] Dwell: 1000 ms"));
   } else if (strcasecmp(cmd, "s") == 0) {
     printSignatureTelemetry();
   } else if (strcasecmp(cmd, "d") == 0) {

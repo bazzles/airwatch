@@ -167,7 +167,7 @@ TIER_RANK = {"HIGH": 5, "LOW": 4, "ECHO": 3, "QUIET": 2, "SILENCED": 1}
 # run too. Only these can be quieted automatically (auto_quiet); police-specific
 # makers (Axon, Motorola Solutions, Panasonic, docks, ALPR cameras ...) and
 # every name rule (GRTC, VSP, COVA-, govt, Sheriff ...) keep alerting.
-GENERIC_ROUTER_LABELS = ("Cradlepoint", "Sierra AirLink", "Peplink", "Pepwave")
+GENERIC_ROUTER_LABELS = ("Cradlepoint", "Sierra AirLink", "Peplink", "Pepwave", "CalAmp")
 
 # A home cable modem whose WPS says "Motorola" (Surfboard gateways) matches the
 # LOW "Motorola Device HW" rule, which is there for Motorola radios. It may
@@ -513,6 +513,7 @@ LABELS = {
         "Peplink Router", "Peplink HW", "Pepwave Router", "Pepwave HW")},
     **{l: (_E["router"], "either", True) for l in ("Sierra MG90?", "Sierra MP70?", "Sierra XR60?", "Sierra XR80?", "Sierra XR90?")},
     "FirstNet Uplink": ("FirstNet (public-safety cellular) network", "either", False),
+    "CalAmp fleet unit?": ("Vehicle telematics (fleet tracking, Wi-Fi)", "vehicle", True),
     "GRTC/Henrico unit": ("Fleet network (GRTC / Henrico)", "vehicle", False),
     "Fire/EMS/school": ("Fire / EMS / school fleet", "vehicle", False),
     # networks named after an agency: a building or a vehicle, the name alone can't say

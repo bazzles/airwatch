@@ -133,6 +133,11 @@ const MacPrefixTarget prefixTargets[] = {
   {0xD413F8ULL,    24, "Peplink Router",     CAT_LOW_CONF},
   {0x1056CAULL,    24, "Peplink Router",     CAT_LOW_CONF},
   {0x001ADDULL,    24, "Pepwave Router",     CAT_LOW_CONF},  // PePWave                [new]
+  // CalAmp vehicle telematics with Wi-Fi, networks named like unit numbers
+  // ("33568", "LP51310"): 5 of 23 police sightings, 7 of 209 elsewhere, 12
+  // devices on 5 drives (Dec 2026). Fleets of every kind use them: MAYBE until
+  // one is matched to a police unit.
+  {0x000A99ULL,    24, "CalAmp fleet unit?", CAT_LOW_CONF},
   {0xA8C0EAULL,    24, "Pepwave Router",     CAT_LOW_CONF},  // Pepwave Limited        [new]
 
   // --- MINOR: one tick only ---

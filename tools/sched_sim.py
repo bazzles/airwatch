@@ -2,7 +2,8 @@
 """Detection odds of the channel plans, for catching regressions in CI.
 
 Reads the plans straight from the firmware - the main board's SCAN_CHANNELS,
-dwell (channelHopMs) and Bluetooth scan window / interval, and the 5 GHz
+dwell (channelHopMs, and DWELL_BT_BOARD_MS while the Bluetooth board covers
+Bluetooth: the "2.4GHz BT board" cases) and Bluetooth scan window / interval, and the 5 GHz
 board's BASE_CH / DFS_CH / DWELL_MS / DFS_EVERY - and simulates a device in
 range for 2, 5 or 10 seconds: an access point beaconing every 102.4 ms on
 each channel, and Bluetooth advertisers every 100 / 250 / 1000 ms. It prints
@@ -74,6 +75,11 @@ def plans():
         raise SystemExit("sched_sim: channelHopMs not found in the firmware")
     p24 = {"stops": [(ch, int(m.group(1))) for ch in _list(main, "SCAN_CHANNELS")],
            "ble_window": _const(main, "BLE_SCAN_WINDOW_MS"), "ble_interval": _const(main, "BLE_SCAN_INTERVAL_MS")}
+    # three-board build: the Bluetooth board covers Bluetooth, this board's own
+    # scan is off (the radio is Wi-Fi's all the time) and the dwell is shorter
+    bt = _const(main, "DWELL_BT_BOARD_MS")
+    if bt:
+        p24["bt_board"] = {"stops": [(ch, bt) for ch in _list(main, "SCAN_CHANNELS")]}
     base, dfs = _list(c5, "BASE_CH"), _list(c5, "DFS_CH")
     dwell, every = _const(c5, "DWELL_MS"), _const(c5, "DFS_EVERY", 1)
     # one full cycle: every DFS channel once, one after each DFS_EVERY rounds of the base channels
@@ -157,6 +163,10 @@ def run():
     for ch in (36, 149, 165, 100):
         for w in WINDOWS_S:
             out[f"5GHz ch{ch} {w}s"] = wifi_odds(p5, ch, w, rng, band5=True)
+    if "bt_board" in p24:                        # last: the cases above keep their random draws
+        for ch in range(1, 12):
+            for w in WINDOWS_S:
+                out[f"2.4GHz BT board ch{ch} {w}s"] = wifi_odds(p24["bt_board"], ch, w, rng)
     return {k: round(v, 3) for k, v in out.items()}
 
 
