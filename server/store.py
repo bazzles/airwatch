@@ -1994,30 +1994,58 @@ class Store:
         return out
 
     @staticmethod
-    def _elsewhere(rows, drive, uptimes, at, near_m=300, place_m=500):
+    def _spots(rows, lengths, near_m=300, place_m=500):
+        """Where the full record had one device, for _elsewhere(): worked out once per
+        device. rows = its stays (_record_of), lengths = {drive: how long it was, s}.
+        A drive it came along on is left out of the places: in range from the start, and
+        for ten minutes or a quarter of the drive in all. In range only as you left is
+        not that: a neighbour's car can be parked there and be met elsewhere too."""
+        by_drive = {}
+        for r in rows:
+            by_drive.setdefault(r["drive"], []).append(r)
+        mine = set()
+        for d, rs in by_drive.items():
+            total = sum(r["dur"] or 0 for r in rs)
+            if min(r["start"] for r in rs) < SINCE_START_S and total >= min(600, lengths.get(d, 0) / 4):
+                mine.add(d)
+        pts = list(dict.fromkeys((round(r["lat"], 4), round(r["lon"], 4), r["drive"])      # ~10 m: once each
+                                 for r in rows if r["lat"] is not None and r["drive"] not in mine))
+        lat = max((abs(p[0]) for p in pts), default=0)
+        centres, places = _Grid(place_m, lat), []         # places: [(lat, lon, drive)] of each
+        for la, lo, d in pts:
+            i = next((q[2] for q in centres.near(la, lo) if dist_m(la, lo, q[0], q[1]) <= place_m), None)
+            if i is None:
+                i = len(places)
+                places.append([])
+                centres.add(la, lo, i)
+            places[i].append((la, lo, d))
+        return {"rows": rows, "drives": set(by_drive), "mine": mine, "pts": pts, "places": places,
+                "near_m": near_m, "place_m": place_m}
+
+    @staticmethod
+    def _elsewhere(spots, drive, uptimes, at, off_m=0.0):
         """What the full record says about a device heard at a press on this drive:
-        rows = its stays (_record_of), at = where the press (or the device's own
-        line) was. Its other drives; on how many of those it was at this same
-        spot and nowhere else (a house, a parked car), in how many other places
-        it was heard (it moves), and whether it usually comes with you."""
-        for r in rows:           # where the record had it strongest around the press: closer than the press itself
+        spots = where it was (_spots), at = where the press (or the device's own line)
+        was, give or take off_m (how far you drove since it was heard). Its other
+        drives; on how many of those it was at this same spot (a house, a parked car),
+        in how many other places it was heard (it moves), and whether it usually comes
+        with you."""
+        if not spots:
+            return {"record_drives": 0, "same_spot_drives": 0, "other_places": 0, "with_you": False}
+        for r in spots["rows"]:  # where the record had it strongest around the press: closer than the press itself
             if (r["drive"] == drive and r["lat"] is not None
                     and any(u is not None and r["start"] - 30 <= u <= r["start"] + (r["dur"] or 0) + 60 for u in uptimes)):
-                at = (r["lat"], r["lon"])
-        others = [r for r in rows if r["drive"] != drive]
-        drives = {r["drive"] for r in others}
-        mine = {r["drive"] for r in others if r["start"] < SINCE_START_S}
-        same, places = set(), []
+                at, off_m = (r["lat"], r["lon"]), 0.0
+        others, mine = spots["drives"] - {drive}, spots["mine"] - {drive}
         if at and at[0] is not None:
-            for r in others:
-                if r["lat"] is None or r["drive"] in mine:
-                    continue
-                if dist_m(at[0], at[1], r["lat"], r["lon"]) <= near_m:
-                    same.add(r["drive"])
-                elif all(dist_m(p[0], p[1], r["lat"], r["lon"]) > place_m for p in [at] + places):
-                    places.append((r["lat"], r["lon"]))
-        return {"record_drives": len(drives), "same_spot_drives": len(same), "other_places": len(places),
-                "with_you": len(mine) >= 2 and 2 * len(mine) > len(drives)}
+            away = lambda p: dist_m(at[0], at[1], p[0], p[1])
+            same = {p[2] for p in spots["pts"] if p[2] != drive and away(p) <= spots["near_m"] + off_m}
+            places = sum(any(p[2] != drive and away(p) > spots["place_m"] + off_m for p in pl) for pl in spots["places"])
+        else:                    # no position here: one of its places may be this one
+            same = ()
+            places = max(0, sum(any(p[2] != drive for p in pl) for pl in spots["places"]) - 1)
+        return {"record_drives": len(others), "same_spot_drives": len(same), "other_places": places,
+                "with_you": len(mine) >= 2 and 2 * len(mine) > len(others)}
 
     @cached
     def police(self):
@@ -2045,7 +2073,8 @@ class Store:
             for part in _parts([m["id"] for ms in groups.values() for m in ms]):
                 at_police |= {r[0] for r in c.execute("SELECT DISTINCT mac FROM lines WHERE kind IN ('WIFI','BLE') "
                                                       f"AND mark_id IN ({_qs(part)})", part)}
-            record = self._record_of(c, at_police)
+            lengths = dict(c.execute("SELECT drive, MAX(start + COALESCE(dur, 0)) FROM seen GROUP BY drive").fetchall())
+            record = {mac: self._spots(rows, lengths) for mac, rows in self._record_of(c, at_police).items()}
             for ms in sorted(groups.values(), key=lambda g: (g[0]["drive"], g[0]["uptime"] or 0), reverse=True):
                 m = ms[0]
                 best = {}
@@ -2067,8 +2096,11 @@ class Store:
                     # pass, so less rare. Not for police-type gear (officers park in the same
                     # spots), and never for being heard in several places: a patrol car on your
                     # route is, so that is a lead, not a reason to rank it lower.
-                    rec = self._elsewhere(record.get(l["mac"], ()), m["drive"], up.values(),
-                                          (l["at_lat"], l["at_lon"]) if l["at_lat"] is not None else (m["lat"], m["lon"]))
+                    # (A line without its own position was heard up to 30 s, ~1 km, before the press.)
+                    own = l["at_lat"] is not None
+                    rec = self._elsewhere(record.get(l["mac"]), m["drive"], up.values(),
+                                          (l["at_lat"], l["at_lon"]) if own else (m["lat"], m["lon"]),
+                                          0.0 if own else (m["mph"] or 0) * 0.44704 * (l["ago_ms"] or 0) / 1000)
                     known = 0
                     if not hint:
                         known = (4 if rec["with_you"] else

@@ -1387,7 +1387,7 @@ with tempfile.TemporaryDirectory() as _tmp:
     _ln = lambda mac, nm, x="": f'WIFI {mac} frames=B ch=6 rssi=-60 secs=9 first=9000ms ago=100ms ssid="{nm}" {x}\n'
     _pm = lambda n, lat, body: (f"#MARK drive={n} mark=1 saw=POLICE type=NO_ALERT uptime=1000s heard=2 obs_dropped=0 "
                                 f"time=2026-12-01T17:00:00Z lat={lat} lon=-77.40000 mph=30 alerting=NONE\n" + body)
-    _st = lambda mac, nm, lat, start=990: (f"WIFI {mac} frames=B ch=6 rssi=-60 secs=9 start={start}s dur=20s best_at={start}s "
+    _st = lambda mac, nm, lat, start=990, dur=20: (f"WIFI {mac} frames=B ch=6 rssi=-60 secs=9 start={start}s dur={dur}s best_at={start}s "
                                            f'ssid="{nm}" at={lat},-77.40000 mph=30\n')
     _macs = {"new": "10:00:00:00:00:01", "house": "10:00:00:00:00:02", "mover": "10:00:00:00:00:03",
              "phone": "10:00:00:00:00:04", "cruiser": "10:00:00:00:00:05"}
@@ -1396,7 +1396,7 @@ with tempfile.TemporaryDirectory() as _tmp:
     for n in range(2, 6):
         _f[f"2026-12-03/10_drive{n}_seen.log"] = (
             f"#SEEN drive={n} n=1 uptime=2000s lines=4 total=4 lost=0\n" + _st(_macs["house"], "house", "37.50100")
-            + _st(_macs["mover"], "mover", f"37.{5 + n}0000") + _st(_macs["phone"], "phone", "37.50000", 5)
+            + _st(_macs["mover"], "mover", f"37.{5 + n}0000") + _st(_macs["phone"], "phone", "37.50000", 5, 900)
             + _st(_macs["cruiser"], "cruiser", "37.50000"))
     _s = _logs(_f)
     _c = {c["ssid"]: c for c in _s.police()["sightings"][0]["candidates"]}
@@ -1405,6 +1405,25 @@ with tempfile.TemporaryDirectory() as _tmp:
     assert (_c["house"]["record_drives"], _c["house"]["same_spot_drives"], _c["house"]["other_places"]) == (4, 4, 0)
     assert _c["mover"]["other_places"] == 4 and _c["phone"]["with_you"] and _c["new"]["record_drives"] == 0
     assert [k for k in _c if _c[k]["lead"]] == ["mover"], _c
+    # In range only as you left (a cruiser kept at a house near yours) is not "comes
+    # with you", and a house passed 25 s before the press (670 m back) is not one that moves.
+    _far = {"takehome": "10:00:00:00:00:06", "passed": "10:00:00:00:00:07", "gone": "10:00:00:00:00:08"}
+    _g = {"2026-12-01/10_drive1_marks.log": (_pm(1, "37.50000", _ln(_far["takehome"], "takehome")
+                                                 + _ln(_far["passed"], "passed").replace("ago=100ms", "ago=25000ms")
+                                                 + _ln(_macs["new"], "new"))
+                                             + _pm(9, "0", _ln(_far["gone"], "gone")).replace(" lat=0 lon=-77.40000", "")
+                                             ).replace("mph=30", "mph=60")}
+    for n in range(2, 7):
+        _g[f"2026-12-03/10_drive{n}_seen.log"] = (
+            f"#SEEN drive={n} n=1 uptime=2000s lines=4 total=4 lost=0\n" + _st(_far["passed"], "passed", "37.49400")
+            + (_st(_far["takehome"], "takehome", "37.30000", 5, 60) if n < 5 else "")
+            + _st(_far["takehome"], "takehome", f"37.{5 + n}0000", 1200) + _st(_far["gone"], "gone", f"37.{5 + n}0000"))
+    _sg = {x["drive"]: {c["ssid"]: c for c in x["candidates"]} for x in _logs(_g).police()["sightings"]}
+    _c = _sg[1]
+    assert _c["takehome"]["score"] == _c["new"]["score"] and _c["takehome"]["lead"] and not _c["takehome"]["with_you"], _c
+    assert _c["takehome"]["other_places"] == 6, _c                       # near home, and the five others
+    assert (_c["passed"]["same_spot_drives"], _c["passed"]["other_places"], _c["passed"]["lead"]) == (5, 0, False), _c
+    assert _sg[9]["gone"]["other_places"] == 4 and _sg[9]["gone"]["lead"], _sg[9]      # no GPS at the press
     # ... and what was at a press counts as moving by where the record had it
     assert [m["mac"] for m in _s.moves()] == [_macs["mover"]], _s.moves()
 
