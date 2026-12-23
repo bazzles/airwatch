@@ -32,8 +32,9 @@ struct ZlogBuf {
   void* (*grow)(void*, size_t) = nullptr;
   bool reserve(size_t need) {
     if (cap - len >= need) return true;
+    if (need > ZLOG_MAX_BLOCK || len > ZLOG_MAX_BLOCK - need) return false;   // past any real block
     size_t n = cap ? cap : 65536;
-    while (n - len < need) n *= 2;
+    while (n - len < need) n *= 2;      // stops by 2 x ZLOG_MAX_BLOCK (16 MB): no overflow
     void* q = grow(p, n);
     if (!q) return false;
     p = static_cast<uint8_t*>(q);
