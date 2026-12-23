@@ -14,6 +14,9 @@ mac 00:1D:96:00:00:01 -> WatchGuard Video HIGH
 mac 00:30:44:AB:CD:EF -> Cradlepoint GW LOW
 mac 00:A0:D5:00:00:01 -> Sierra AirLink LOW
 mac 00:0A:99:87:C3:B2 -> CalAmp fleet unit? LOW
+mac 84:24:8D:12:34:56 -> Zebra Device LOW
+mac C8:1C:FE:12:34:56 -> Zebra Device LOW
+mac 00:0A:B1:12:34:56 -> Genetec ALPR LOW
 mac 38:1D:14:00:00:01 -> Skydio Drone MINOR
 # MA-S (36-bit) blocks: only that block of the shared IEEE prefix, nothing beside it
 mac 70:B3:D5:1C:50:01 -> ELSAG ALPR LOW

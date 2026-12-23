@@ -94,6 +94,12 @@ const MacPrefixTarget prefixTargets[] = {
   {0xD42DC5ULL,    24, "i-PRO Camera",       CAT_LOW_CONF},  // i-PRO                  [new]
   {0x9C83BFULL,    24, "PRO-Vision Video",   CAT_LOW_CONF},  // PRO-Vision             [new]
   {0x001570ULL,    24, "Zebra Device",       CAT_LOW_CONF},  // Zebra Technologies
+  // Two more of Zebra's 17 ranges, the ones heard at police sightings: 84:24:8D
+  // (4 devices, only at police presses, drives 271 / 272 beside a police car)
+  // and C8:1C:FE (drive 244). The other ranges were heard at "nothing" presses
+  // or not at all; stores and delivery fleets use Zebra too, so they wait.
+  {0x84248DULL,    24, "Zebra Device",       CAT_LOW_CONF},
+  {0xC81CFEULL,    24, "Zebra Device",       CAT_LOW_CONF},
   {0xD0E40BULL,    24, "Vievu? (unverif)",   CAT_LOW_CONF},  // registered to "Wearable"; unconfirmed
 
   // Radios, tactical comms, ALPR, sirens, docks
@@ -105,6 +111,7 @@ const MacPrefixTarget prefixTargets[] = {
   {0xA47C1FULL,    24, "Cobham Tactical",    CAT_LOW_CONF},
   {0x0CBF15ULL,    24, "Genetec ALPR",       CAT_LOW_CONF},
   {0x00BF15ULL,    24, "Genetec ALPR",       CAT_LOW_CONF},
+  {0x000AB1ULL,    24, "Genetec ALPR",       CAT_LOW_CONF},  // Genetec's third registered range (audit, Dec 2026)
   {0x0040DEULL,    24, "ELSAG ALPR",         CAT_LOW_CONF},  // Elsag Datamat          [new]
   {0x70B3D51C5ULL, 36, "ELSAG ALPR",         CAT_LOW_CONF},  // Elsag (MA-S)           [new]
   {0x00173DULL,    24, "Neology ALPR",       CAT_LOW_CONF},  // Neology                [new]
