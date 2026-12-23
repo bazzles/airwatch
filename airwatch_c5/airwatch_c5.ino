@@ -12,13 +12,15 @@
  * Channels: the ones vehicle routers use (36-48, 149-165), 120 ms each (a
  * round ~1.1 s), plus one of the radar-shared (DFS) channels after each
  * round; and a target's channel between the others while the main board asks
- * (LinkConfig.focus5g).
+ * (LinkConfig.focus5g). Driving fast, a radar channel only after every fifth
+ * round (LINK_CFG_FAST).
  *
  * First install by USB (once; after that the main board updates it at home):
  *   arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C5 --upload -p PORT airwatch_c5
  *
  * USB serial (115200), for checking it on the bench: a summary every 10 s.
- *   s summary now | l36 stay on channel 36 (l0 = cycle) | d radar channels on/off | h help
+ *   s summary now | l36 stay on channel 36 (l0 = cycle) | d radar channels on/off
+ *   c count control frames, a bench test | h help
  *
  * Wires: D6 (TX) -> main board D9, D7 (RX) <- main board D8, 5V, GND.
  */
@@ -31,6 +33,7 @@
 #define LINK_RX_PIN  D7          // <- main board D8 (GPIO12)
 #define LINK_TX_PIN  D6          // -> main board D9 (GPIO11)
 #include "airwatch_helper.h"
+#include "airwatch_rx.h"
 
 // ---------------- channel plan ----------------
 static const uint8_t BASE_CH[] = {36, 40, 44, 48, 149, 153, 157, 161, 165};
@@ -41,6 +44,13 @@ constexpr uint32_t DWELL_MS = 120;     // > one beacon interval (102.4 ms) + the
 // is revisited only every 16 rounds; a larger DFS_EVERY gives the base
 // channels more of the time (moving routers rarely use radar channels).
 constexpr uint32_t DFS_EVERY = 1;     // every round, as before (tools/sched_sim.py: no case worse, ch100 0.33 -> 0.39 at 10 s)
+// ... and while the main board says the car is driving fast (LINK_CFG_FAST):
+// a car passed at speed is in range for a second or two, and then the base
+// channels need the time (sched_sim.py, "5GHz fast": ch36 0.86 -> 0.89 at 2 s,
+// 0.62 -> 0.67 at 1 s; ch100 0.07 -> 0.02 at 2 s, 0.39 -> 0.08 at 10 s). Not off: some routers do use
+// the radar channels.
+constexpr uint32_t DFS_EVERY_FAST = 5;
+static bool driveFast = false;         // the main board's last CONFIG (loop() only)
 static bool dfsOn = true;
 // Focus (LinkConfig.focus5g): a channel the main board wants revisited between
 // the other stops, for a target it is waiting on or alerting on.
@@ -81,16 +91,45 @@ static bool isRepeat(uint32_t key, uint32_t windowMs, uint32_t now) {
   return false;
 }
 
+// It did not go out (link busy): the next one is not a repeat.
+static void forgetRepeat(uint32_t key) {
+  if (key == 0) key = 1;
+  if (repKey[key % REPEAT_SLOTS] == key) repKey[key % REPEAT_SLOTS] = 0;
+}
+
+// What the driver says about each frame, against the frame itself (Wi-Fi task
+// writes, the summary reads).
+static FrameCheck frameCheck;
+// Bench only (console command c): are RTS / Block Ack frames delivered at all?
+// They name their sender, so they could show devices whose data frames cannot
+// be read. Counted here, never sent on.
+static volatile bool ctrlOn = false;
+static volatile uint32_t ctrlRts = 0, ctrlBar = 0, ctrlBa = 0, ctrlOther = 0;
+
 // Wi-Fi task: decide and queue, never wait.
-static void onFrame(void* buf, wifi_promiscuous_pkt_type_t) {
+static void onFrame(void* buf, wifi_promiscuous_pkt_type_t type) {
   const wifi_promiscuous_pkt_t* p = static_cast<const wifi_promiscuous_pkt_t*>(buf);
   if (!p || p->rx_ctrl.rx_state != 0) return;
   const size_t sig = p->rx_ctrl.sig_len;          // with the 4-byte FCS
-  if (sig < 28) return;
+  // Announced without contents (MIMO frames the radio cannot read): the bytes
+  // here would be left over from an earlier frame.
+  if (!frameCheck.hasContents(type == WIFI_PKT_MISC, p->rx_ctrl.dump_len)) return;
   const uint8_t* f = p->payload;
+  if (ctrlOn && ((f[0] >> 2) & 3) == 1) {          // RTS and Block Ack are shorter than 28 bytes
+    switch (f[0] >> 4) {
+      case 8:  hBump(ctrlBar); break;
+      case 9:  hBump(ctrlBa); break;
+      case 11: hBump(ctrlRts); break;
+      default: hBump(ctrlOther); break;
+    }
+    return;
+  }
+  if (sig < 28) return;
   const uint8_t ftype = (f[0] >> 2) & 3, sub = (f[0] >> 4) & 0xF;   // the frame says; the driver's type is unreliable
   hBump(hHeard);
   const uint8_t ch = curCh;
+  frameCheck.compare(type == WIFI_PKT_MGMT ? 0 : type == WIFI_PKT_CTRL ? 1 : type == WIFI_PKT_DATA ? 2 : 3, ftype,
+                     sig, p->rx_ctrl.dump_len, p->rx_ctrl.channel, ch);
   if (ch < sizeof(perCh) / sizeof(perCh[0])) perCh[ch] = perCh[ch] + 1;
   if (ftype != 0 && ftype != 2) return;            // control frames: nothing to match
 
@@ -135,6 +174,8 @@ static void onFrame(void* buf, wifi_promiscuous_pkt_type_t) {
   if (helperQueue(LINK_WIFI_FRAME, &h, sizeof(h), f, fwd)) {
     hBump(hSent);
     if (cut) hBump(hCut);
+  } else {
+    forgetRepeat(key);
   }
 }
 
@@ -187,6 +228,14 @@ static void helperConfig(const LinkConfig& c) {
   if (ch != focusCh) refusedFocus = 0;
   focusCh = ch;
   focusAt = millis();
+  driveFast = (c.flags & LINK_CFG_FAST) != 0;
+}
+
+// Rounds per radar channel now. The main board repeats its setting every 5 s;
+// not heard for a while = the normal plan.
+static uint32_t dfsEvery(uint32_t now) {
+  const bool fast = driveFast && hConfigAt && static_cast<int32_t>(now - hConfigAt) < 12000;
+  return fast ? DFS_EVERY_FAST : DFS_EVERY;
 }
 
 static void hop(uint32_t now) {
@@ -198,11 +247,12 @@ static void hop(uint32_t now) {
   // signed: focusAt can be a moment after `now` (set by a CONFIG handled since)
   const uint8_t focus = (focusCh && static_cast<int32_t>(now - focusAt) < static_cast<int32_t>(LINK_FOCUS_TTL_MS) &&
                          focusCh != refusedFocus) ? focusCh : 0;
+  const uint32_t every = dfsEvery(now);
   // After a cycle stop, the focus channel first, unless the radio is on it
   // already or the cycle goes there next.
   // (At the end of a round the next stop is base 36 or a radar channel: both counted.)
   const uint8_t nextCycle = baseIdx < NUM_BASE ? BASE_CH[baseIdx]
-                          : (dfsOn && ((rounds + 1) % DFS_EVERY) == 0) ? DFS_CH[dfsIdx] : BASE_CH[0];
+                          : (dfsOn && ((rounds + 1) % every) == 0) ? DFS_CH[dfsIdx] : BASE_CH[0];
   if (focus && !onFocus && focus != curCh && focus != nextCycle) {
     onFocus = true;
     if (setChannel(focus)) { ++focusStops; return; }
@@ -215,7 +265,7 @@ static void hop(uint32_t now) {
   uint8_t ch;
   if (baseIdx < NUM_BASE) {
     ch = BASE_CH[baseIdx++];
-  } else if (dfsOn && (++rounds % DFS_EVERY) == 0) {   // the end of a round: now and then a radar channel
+  } else if (dfsOn && (++rounds % every) == 0) {   // the end of a round: now and then a radar channel
     ch = DFS_CH[dfsIdx]; dfsIdx = (dfsIdx + 1) % NUM_DFS; baseIdx = 0;
   } else {
     baseIdx = 0;
@@ -257,6 +307,16 @@ static void summary(uint32_t now) {
                 static_cast<unsigned long>(focusStops),
                 hConfigAt && static_cast<int32_t>(now - hConfigAt) < 12000 ? "connected" : "not heard",
                 AIRWATCH_BUILD, static_cast<unsigned>(ESP.getFreeHeap() / 1024));
+  Serial.printf("[5G] driver check: without contents %lu (left out %lu), shorter than announced %lu, "
+                "other channel than tuned %lu, other type than the frame %lu | radar channel every %lu round(s)%s\n",
+                static_cast<unsigned long>(frameCheck.empty), static_cast<unsigned long>(frameCheck.leftOut),
+                static_cast<unsigned long>(frameCheck.shorter), static_cast<unsigned long>(frameCheck.otherChannel),
+                static_cast<unsigned long>(frameCheck.otherType), static_cast<unsigned long>(dfsEvery(now)),
+                dfsOn ? "" : " (off)");
+  if (ctrlOn)
+    Serial.printf("[5G] control frames (bench): RTS %lu, Block Ack %lu, Block Ack request %lu, other %lu\n",
+                  static_cast<unsigned long>(ctrlRts), static_cast<unsigned long>(ctrlBa),
+                  static_cast<unsigned long>(ctrlBar), static_cast<unsigned long>(ctrlOther));
   Serial.print(F("[5G] frames per channel:"));
   for (size_t c = 0; c < sizeof(perCh) / sizeof(perCh[0]); ++c)
     if (perCh[c]) Serial.printf(" %u:%lu", static_cast<unsigned>(c), static_cast<unsigned long>(perCh[c]));
@@ -265,7 +325,7 @@ static void summary(uint32_t now) {
 }
 
 static void help() {
-  Serial.println(F("[5G] s summary | l<ch> stay on a channel, l0 cycle | d radar channels on/off | h help"));
+  Serial.println(F("[5G] s summary | l<ch> stay on a channel, l0 cycle | d radar channels on/off | c count control frames (bench) | h help"));
 }
 
 void setup() {
@@ -288,7 +348,9 @@ void setup() {
   setupStep(esp_wifi_set_country_code("US", false), LINK_SETUP_5G_COUNTRY, "country US");
   setupStep(esp_wifi_set_band_mode(WIFI_BAND_MODE_5G_ONLY), LINK_SETUP_5G_BAND, "5 GHz only");
   wifi_promiscuous_filter_t filt = {};
-  filt.filter_mask = WIFI_PROMIS_FILTER_MASK_ALL;   // the frame itself decides (the driver's type is unreliable)
+  // The frame itself decides (the driver's type is unreliable), so every type;
+  // but not frames with a bad checksum: onFrame would only drop them.
+  filt.filter_mask = WIFI_PROMIS_FILTER_MASK_ALL & ~static_cast<uint32_t>(WIFI_PROMIS_FILTER_MASK_FCSFAIL);
   setupStep(esp_wifi_set_promiscuous_filter(&filt), LINK_SETUP_5G_FILTER, "frame filter");
   setupStatic = hSetup;
   helperListenStart();                  // callback, listening mode, channel 36
@@ -312,6 +374,14 @@ void loop() {
     if (c == '\n' || c == '\r') {
       if (line == "s") summary(now);
       else if (line == "d") { dfsOn = !dfsOn; Serial.printf("[5G] radar channels %s\n", dfsOn ? "on" : "off"); }
+      else if (line == "c") {
+        wifi_promiscuous_filter_t cf = {};
+        cf.filter_mask = ctrlOn ? 0 : (WIFI_PROMIS_CTRL_FILTER_MASK_RTS | WIFI_PROMIS_CTRL_FILTER_MASK_BA |
+                                       WIFI_PROMIS_CTRL_FILTER_MASK_BAR);
+        const esp_err_t err = esp_wifi_set_promiscuous_ctrl_filter(&cf);
+        if (err == ESP_OK) ctrlOn = !ctrlOn;
+        Serial.printf("[5G] counting control frames %s (%s)\n", ctrlOn ? "on" : "off", esp_err_to_name(err));
+      }
       else if (line.startsWith("l")) {
         const long ch = line.substring(1).toInt();
         if (ch == 0) {

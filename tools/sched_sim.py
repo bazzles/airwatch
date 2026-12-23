@@ -4,7 +4,8 @@
 Reads the plans straight from the firmware - the main board's SCAN_CHANNELS,
 dwell (channelHopMs, and DWELL_BT_BOARD_MS while the Bluetooth board covers
 Bluetooth: the "2.4GHz BT board" cases) and Bluetooth scan window / interval, and the 5 GHz
-board's BASE_CH / DFS_CH / DWELL_MS / DFS_EVERY - and simulates a device in
+board's BASE_CH / DFS_CH / DWELL_MS / DFS_EVERY (DFS_EVERY_FAST while driving
+fast: the "5GHz fast" cases) - and simulates a device in
 range for 2, 5 or 10 seconds: an access point beaconing every 102.4 ms on
 each channel, and Bluetooth advertisers every 100 / 250 / 1000 ms. It prints
 the chance of hearing it at least once, and compares with
@@ -82,13 +83,20 @@ def plans():
         p24["bt_board"] = {"stops": [(ch, bt) for ch in _list(main, "SCAN_CHANNELS")]}
     base, dfs = _list(c5, "BASE_CH"), _list(c5, "DFS_CH")
     dwell, every = _const(c5, "DWELL_MS"), _const(c5, "DFS_EVERY", 1)
-    # one full cycle: every DFS channel once, one after each DFS_EVERY rounds of the base channels
-    stops = []
-    for i in range(len(dfs) * every):
-        stops += [(ch, dwell) for ch in base]
-        if (i + 1) % every == 0:
-            stops.append((dfs[(i + 1) // every - 1], dwell))
-    return p24, {"stops": stops}
+
+    def cycle(every):
+        # one full cycle: every DFS channel once, one after each `every` rounds of the base channels
+        stops = []
+        for i in range(len(dfs) * every):
+            stops += [(ch, dwell) for ch in base]
+            if (i + 1) % every == 0:
+                stops.append((dfs[(i + 1) // every - 1], dwell))
+        return stops
+    p5 = {"stops": cycle(every)}
+    fast = _const(c5, "DFS_EVERY_FAST", 0)
+    if fast:
+        p5["fast"] = {"stops": cycle(fast)}
+    return p24, p5
 
 
 def _timeline(stops):
@@ -167,6 +175,10 @@ def run():
         for ch in range(1, 12):
             for w in WINDOWS_S:
                 out[f"2.4GHz BT board ch{ch} {w}s"] = wifi_odds(p24["bt_board"], ch, w, rng)
+    if "fast" in p5:                             # driving fast: short passes, so 1 s too
+        for ch in (36, 149, 165, 100):
+            for w in (1,) + WINDOWS_S:
+                out[f"5GHz fast ch{ch} {w}s"] = wifi_odds(p5["fast"], ch, w, rng, band5=True)
     return {k: round(v, 3) for k, v in out.items()}
 
 
