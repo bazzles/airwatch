@@ -575,6 +575,7 @@ constexpr size_t   SEEN_FLUSH_BYTES           = 96 * 1024;    // ... or once thi
 constexpr size_t   SEEN_PENDING_MAX           = 512 * 1024;   // waiting text past this is counted, not kept
 constexpr uint32_t SEEN_ONGOING_MS            = 5UL * 60UL * 1000UL;   // a long stay: a progress line this often
 constexpr size_t   SEEN_FLOOR_BYTES           = 2 * MARK_LOG_RESERVE_BYTES;   // stops after samples, before marks
+constexpr size_t   SEEN_COMPRESS_CHUNK        = 8 * 1024;    // a block is compressed this much at a time
 // What stops first when storage runs low: samples, then marks, then alerts.
 constexpr size_t   SAMPLES_FLOOR_BYTES        = 3 * MARK_LOG_RESERVE_BYTES;  // samples stop: room kept for marks
 constexpr size_t   JOURNAL_FLOOR_BYTES        = 32 * 1024;   // the alert journal (a few KB a drive) goes on until here
@@ -3753,7 +3754,14 @@ static void seenWriteBlock(uint32_t now) {
                static_cast<unsigned long>(bootCount), static_cast<unsigned long>(seenBlocks + 1),
                static_cast<unsigned long>(now / 1000UL), static_cast<unsigned long>(lines),
                static_cast<unsigned long>(seenLinesTotal), static_cast<unsigned long>(seenLinesLost), tag);
-      f.write(seenWriting.data(), seenWriting.size());
+      // Compressed SEEN_COMPRESS_CHUNK at a time with the detector running in
+      // between: a minute's text (up to ~100 KB) would otherwise hold loop()
+      // long enough to fill the 10-slot matched-frame queue. Safe: this text was
+      // swapped out, and serviceCore() never writes a block itself.
+      for (size_t off = 0; off < seenWriting.size(); off += SEEN_COMPRESS_CHUNK) {
+        f.write(seenWriting.data() + off, std::min(SEEN_COMPRESS_CHUNK, seenWriting.size() - off));
+        serviceCore();
+      }
       stored = f.close();
       if (stored) { ++seenBlocks; seenStoredBytes += f.storedBytes(); }
     }
@@ -3857,6 +3865,8 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
            static_cast<unsigned long>(cacheEvictions));
   f.printf(" recent_evicted=%lu", static_cast<unsigned long>(recentEvictions));
   f.printf(" phone_shed=%lu build=%s", static_cast<unsigned long>(phoneShed), AIRWATCH_BUILD);
+  // stored compressed (the power-on self-test passed) or plain: checkable from the receiver
+  f.printf(" store=%s", f.compressed() ? "z" : "plain");
   if (seenReady()) f.printf(" seen=%lu seen_lost=%lu", static_cast<unsigned long>(seenLinesTotal),
                             static_cast<unsigned long>(seenLinesLost));
 #if ENABLE_LINK
