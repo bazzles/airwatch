@@ -3985,6 +3985,7 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
   f.printf(" phone_shed=%lu build=%s", static_cast<unsigned long>(phoneShed), AIRWATCH_BUILD);
   // stored compressed (the power-on self-test passed) or plain: checkable from the receiver
   f.printf(" store=%s", f.compressed() ? "z" : "plain");
+  f.printf(" loop_stack=%u", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));   // lowest free, bytes
   if (seenReady()) f.printf(" seen=%lu seen_lost=%lu", static_cast<unsigned long>(seenLinesTotal),
                             static_cast<unsigned long>(seenLinesLost));
 #if ENABLE_LINK
@@ -9210,3 +9211,13 @@ void loop() {
   outputDiagnostics(millis());   // fresh: 'l' / 'j' can run for seconds above
   delay(1);
 }
+
+// loop() (setup() too) runs on Arduino's loop task, 8 KB by default. The ROM
+// compressor that writes the logs (airwatch_zlog.h) needs several KB of it, on
+// top of whatever called it: entering home mode closes the full record, and
+// that path overflowed 8 KB ("Stack canary watchpoint triggered (loopTask)",
+// a restart every few seconds at home). 20 KB, from ~90 KB of internal RAM
+// free; mark headers report the lowest margin seen (loop_stack=).
+// (At the end of the file: the macro is a function definition, and the
+// Arduino builder puts its own declarations before the first one.)
+SET_LOOP_TASK_STACK_SIZE(20 * 1024);
