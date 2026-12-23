@@ -39,7 +39,7 @@ import urllib.parse
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from store import Store, mac_siblings as siblings
+from store import CAR_SPAN, Store, mac_siblings as siblings
 from vendors import Vendors
 
 try:
@@ -292,7 +292,6 @@ DRIVE_FILE = re.compile(r"_drive(\d+)_")
 # unchanged). The board's text is renumbered on arrival, so every record, file
 # name and analysis carries the unique number; the review page shows "Accord 5".
 # cars.json keeps each car's index for good: never reused or changed.
-CAR_SPAN = 1_000_000
 CARS_LOCK = threading.Lock()
 
 
@@ -465,10 +464,21 @@ def record_drive(first):
     return record_field(first, "drive")
 
 
+def moved_name(name, first):
+    """The file name for records moved out of an upload: its time and kind, the
+    drive they belong to, and "deleted" with the time now. The file they came from
+    can still be there with other drives' records: moved back under the same name,
+    these would have replaced it (and would not have been read again)."""
+    drive, stamp = record_drive(first), now_local().strftime("%Y%m%d%H%M%S")
+    if drive is not None:
+        name = re.sub(r"_drive\d+_", f"_drive{drive}_", name, count=1)
+    return re.sub(r"(_(?:review_)?[a-z]+(?:[-_.]\d+)?\.log)$", rf"_deleted{stamp}\1", name, count=1)
+
+
 def move_records(hit, dest):
     """Moves every record whose first line hit() accepts out of the uploaded
     logs (the date folders, notes/ and the all-*.log running copies) into dest,
-    at the same relative path.
+    in the same folder there, each under a name of its own (moved_name).
     A file left empty is removed. Returns (records moved, files emptied)."""
     moved, emptied = 0, []
     folders = [d for d in os.listdir(DATA) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) or d == "notes"]
@@ -483,13 +493,17 @@ def move_records(hit, dest):
             gone = [r for r in recs if hit(r[0])]
             if not gone:
                 continue
+            was = os.stat(path)                  # its time says when the drive arrived: kept
             os.makedirs(os.path.join(dest, folder), exist_ok=True)
-            with open(os.path.join(dest, folder, name), "a", encoding="utf-8", newline="") as f:
+            to = os.path.join(dest, folder, moved_name(name, gone[0][0]) if folder else name)
+            with open(to, "a", encoding="utf-8", newline="") as f:
                 f.write("".join("".join(r) for r in gone))
+            os.utime(to, ns=(was.st_atime_ns, was.st_mtime_ns))
             keep = "".join("".join(r) for r in recs if not hit(r[0]))
             if keep.strip():
                 with open(path + ".tmp", "w", encoding="utf-8", newline="") as f:
                     f.write(keep)
+                os.utime(path + ".tmp", ns=(was.st_atime_ns, was.st_mtime_ns))
                 os.replace(path + ".tmp", path)
             else:
                 os.remove(path)
@@ -554,13 +568,19 @@ def _quiet_build():
                 if key == _quiet["key"]:             # current: done (atomic with clearing the flag)
                     _quiet["building"] = False
                     _quiet_cv.notify_all()
-                    return
+                    break
             t0 = time.monotonic()
             body, summary = quiet_body()
             with _quiet_cv:
                 _quiet.update(key=key, body=body, summary=summary)
                 _quiet_cv.notify_all()
             log(f"quiet list rebuilt in {time.monotonic() - t0:.1f} s: {summary}")
+        # The slowest analysis, and Home asks for it: worked out now rather than
+        # when the page is opened after an arrival.
+        try:
+            STORE.finder()
+        except Exception as e:
+            log(f"signature finder: {e}")
     except Exception as e:  # the last good list stays
         log(f"quiet list: could not build it: {e}")
         with _quiet_cv:

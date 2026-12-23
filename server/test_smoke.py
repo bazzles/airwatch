@@ -1,5 +1,6 @@
 """Smoke test for CI: parse sample logs, index them, run every analysis."""
 import os
+import shutil
 import tempfile
 
 import logparse
@@ -992,6 +993,7 @@ with tempfile.TemporaryDirectory() as d:
     os.makedirs(os.path.join(d, "notes"))
     open(os.path.join(d, "notes", "20261222-150000-000000_review_marks.log"), "w").write(
         "#NOTE drive=264 mark=1 saw=NOTHING at=2026-12-22T15:00:00\n#NOTE drive=265 mark=2 saw=NOTHING at=2026-12-22T15:00:00\n")
+    os.utime(os.path.join(day, "150000_drive265_marks.log"), (1_600_000_000, 1_600_000_000))
     _rx.STORE = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
     _rx.STORE.ingest_all()
     assert sorted((m["drive"], m["mark"]) for m in _rx.STORE.marks()) == [(264, 1), (265, 1), (265, 2)]
@@ -1017,8 +1019,26 @@ with tempfile.TemporaryDirectory() as d:
     assert open(os.path.join(day, "150000_drive265_homelog.log")).read() == "drive=265 joined\n"
     assert open(os.path.join(day, "150500_drive2640_homelog.log")).read() == "drive=2640 joined\n"
     _gone = os.path.join(d, r["moved_to"])
-    assert open(os.path.join(_gone, "2026-12-22", "150000_drive265_marks.log")).read() == _mark(264, 1, 300, "00:11:22:33:44:01")
-    assert open(os.path.join(_gone, "notes", "20261222-150000-000000_review_marks.log")).read().startswith("#NOTE drive=264 mark=1")
+    # under a name of their own: the drive they belong to, so moving them back replaces nothing
+    _out = glob.glob(os.path.join(_gone, "2026-12-22", "150000_drive264_deleted*_marks.log"))
+    assert len(_out) == 1 and open(_out[0]).read() == _mark(264, 1, 300, "00:11:22:33:44:01"), os.listdir(os.path.join(_gone, "2026-12-22"))
+    _nout = glob.glob(os.path.join(_gone, "notes", "20261222-150000-000000_deleted*_review_marks.log"))
+    assert len(_nout) == 1 and open(_nout[0]).read().startswith("#NOTE drive=264 mark=1"), os.listdir(os.path.join(_gone, "notes"))
+    # when the drive arrived is still known, for the kept file and the moved one
+    assert os.path.getmtime(os.path.join(day, "150000_drive265_marks.log")) == os.path.getmtime(_out[0]) == 1_600_000_000
+    # restoring: the folder's files back where they were, and a restart (a new Store reads them)
+    _files = {p: os.path.join(d, os.path.relpath(p, _gone)) for p in glob.glob(os.path.join(_gone, "*", "*.log"))}
+    assert len(_files) == 4 and not any(os.path.exists(t) for t in _files.values()), _files
+    for _p, _t in _files.items():
+        shutil.copy2(_p, _t)
+    _back = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _back.ingest_all()
+    assert sorted((m["drive"], m["mark"], m["saw_effective"]) for m in _back.marks()) == [
+        (264, 1, "NOTHING"), (265, 1, "POLICE"), (265, 2, "NOTHING")], _back.marks()
+    assert sorted(a["drive"] for a in _back.journal()["alerts"]) == [264, 265]
+    code, r = _post("/api/drive/delete", {"drive": 264, "confirm": 264})       # ... and deleted again for the rest
+    assert code == 200 and r["records"] == 4, (code, r)
+    assert not any(os.path.exists(t) for t in _files.values())
     # one mark: its block and its note go, the drive's other mark stays
     code, r = _post("/api/mark/delete", {"drive": 265, "mark": 2, "uptime": 150})
     assert code == 200 and r["records"] == 2, (code, r)
@@ -1270,3 +1290,92 @@ with tempfile.TemporaryDirectory() as d:
     _t, _i2 = _rx.zlog_unpack(_blk(b"x" * 1000) + _blk(b"y" * 1000), 1500)
     assert _i2.get("over") and _t.startswith(b"x" * 1000) and len(_t) <= 1500, (_i2, len(_t))
 print("review fixes: deletes reach the running copies; unpacking stops at its limit")
+
+# The full record in the analyses, and several cars / a missing 5 GHz board.
+def _logs(files):
+    """A Store over these files ({relative path: text}), its index next to them."""
+    d = tempfile.mkdtemp(dir=_tmp)
+    for p, t in files.items():
+        os.makedirs(os.path.dirname(os.path.join(d, p)), exist_ok=True)
+        with open(os.path.join(d, p), "w") as f:
+            f.write(t)
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "x.db")
+    st = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    st.ingest_all()
+    return st
+
+with tempfile.TemporaryDirectory() as _tmp:
+    # Capture health: "it did on the drives before" is about the same car's drives,
+    # and 30 newer drives of one car do not push the other off the page.
+    _hl = "saw=NOTHING type=NO_ALERT uptime=500s heard=1 ble=on"
+    _f = {f"2026-12-01/10{n}_drive{n}_marks.log": f"#MARK drive={n} mark=1 {_hl} bt_sent=100 c5_sent=50\n" for n in (270, 271, 272)}
+    _f["2026-12-01/10273_drive273_marks.log"] = f"#MARK drive=273 mark=1 {_hl} c5_sent=50\n"
+    _f.update({f"2026-12-02/10{n}_drive{n}_marks.log": f"#MARK drive={n} mark=1 {_hl}\n" for n in range(1000001, 1000036)})
+    _dr = _logs(_f).drops()
+    assert [e["drive"] for e in _dr] == list(range(1000035, 1000005, -1)) + [273, 272, 271, 270]
+    assert [e["drive"] for e in _dr if e["incomplete"]] == [273], [e for e in _dr if e["incomplete"]]
+
+    # Automatic quiet and LE sites: a pass without a working 5 GHz board (another car,
+    # an older drive, the board down) says nothing about a 5 GHz router; one with it does.
+    def _five(passes, ch=149, label="Cradlepoint GW", why="[PRF_LO|]"):
+        f = {}
+        for n in range(1, 5):
+            f[f"2026-12-0{n}/10_drive{n}_alerts.log"] = (
+                f"A drive={n} up=990 time=2026-12-0{n}T17:00:00Z tier=LOW src=WIFI mac=00:30:44:00:01:01 best=-60 ch={ch} "
+                f'dur=20 seen=5 label="{label}" ssid="Net" at=37.50000,-77.40000 mph=30 why={why}\n')
+        for n, extra in enumerate(passes, 20):
+            f[f"2026-12-10/10_drive{n}_samples.log"] = (f"#SAMPLE drive={n} n=1 type=NO_ALERT uptime=2000s heard=0 "
+                                                        f"time=2026-12-10T17:00:00Z lat=37.50000 lon=-77.40000 {extra}\n")
+        return [(e["passed"], e["ratio"]) for e in _logs(f).auto_quiet()]
+    assert _five([""] * 6) == [(4, 1.0)], _five([""] * 6)                             # no 5 GHz board
+    assert _five(["c5_sent=900 c5_down_s=900"] * 6) == [(4, 1.0)]                      # down half the drive
+    assert _five(["c5_sent=900 c5_down_s=20"]) == [(5, 0.8)]                           # there, and it was not heard
+    assert _five(["c5_sent=900 c5_down_s=20"] * 2) == []
+    assert _five([""] * 6, ch=6) == []                                                 # 2.4 GHz: every drive could
+
+    # Police sightings: the full record of other drives. "house" was always at this
+    # spot, "mover" in other places, "phone" comes with you; "cruiser" is police-type.
+    _ln = lambda mac, nm, x="": f'WIFI {mac} frames=B ch=6 rssi=-60 secs=9 first=9000ms ago=100ms ssid="{nm}" {x}\n'
+    _pm = lambda n, lat, body: (f"#MARK drive={n} mark=1 saw=POLICE type=NO_ALERT uptime=1000s heard=2 obs_dropped=0 "
+                                f"time=2026-12-01T17:00:00Z lat={lat} lon=-77.40000 mph=30 alerting=NONE\n" + body)
+    _st = lambda mac, nm, lat, start=990: (f"WIFI {mac} frames=B ch=6 rssi=-60 secs=9 start={start}s dur=20s best_at={start}s "
+                                           f'ssid="{nm}" at={lat},-77.40000 mph=30\n')
+    _macs = {"new": "10:00:00:00:00:01", "house": "10:00:00:00:00:02", "mover": "10:00:00:00:00:03",
+             "phone": "10:00:00:00:00:04", "cruiser": "10:00:00:00:00:05"}
+    _f = {"2026-12-01/10_drive1_marks.log": _pm(1, "37.50000", "".join(
+        _ln(m, k, "alerted=LOW" if k == "cruiser" else "") for k, m in _macs.items()))}
+    for n in range(2, 6):
+        _f[f"2026-12-03/10_drive{n}_seen.log"] = (
+            f"#SEEN drive={n} n=1 uptime=2000s lines=4 total=4 lost=0\n" + _st(_macs["house"], "house", "37.50100")
+            + _st(_macs["mover"], "mover", f"37.{5 + n}0000") + _st(_macs["phone"], "phone", "37.50000", 5)
+            + _st(_macs["cruiser"], "cruiser", "37.50000"))
+    _s = _logs(_f)
+    _c = {c["ssid"]: c for c in _s.police()["sightings"][0]["candidates"]}
+    assert _c["new"]["score"] == _c["mover"]["score"] == _c["house"]["score"] + 4 == _c["phone"]["score"] + 4, _c
+    assert _c["cruiser"]["score"] == _c["new"]["score"] + 3, _c                       # officers park in the same spots
+    assert (_c["house"]["record_drives"], _c["house"]["same_spot_drives"], _c["house"]["other_places"]) == (4, 4, 0)
+    assert _c["mover"]["other_places"] == 4 and _c["phone"]["with_you"] and _c["new"]["record_drives"] == 0
+    assert [k for k in _c if _c[k]["lead"]] == ["mover"], _c
+    # ... and what was at a press counts as moving by where the record had it
+    assert [m["mac"] for m in _s.moves()] == [_macs["mover"]], _s.moves()
+
+    # Signature finder: "nothing there" presses made at an alert, on drives with a
+    # full record, still count against a signature.
+    _f = {"2026-12-01/10_drive1_marks.log": _pm(1, "37.50000", _ln("00:30:44:00:00:01", "A", 'wps="Cradle/IBR" alerted=LOW'))}
+    for n in range(1, 12):
+        _f[f"2026-12-03/10_drive{n}_seen.log"] = f"#SEEN drive={n} n=1 uptime=3000s lines=9 total=9 lost=0\n" + "".join(
+            f'WIFI 10:00:00:00:{n:02X}:{k:02X} frames=B ch=6 rssi=-80 secs=5 start={150 + k * 90}s dur=60s best_at=160s ssid="h{n}{k}"\n'
+            for k in range(20))
+        if n > 1:
+            _f[f"2026-12-02/10_drive{n}_marks.log"] = _pm(n, "37.60000", _ln(
+                f"00:30:44:00:01:{n:02X}", f"B{n}", 'wps="Cradle/IBR" alerted=LOW')).replace(
+                "saw=POLICE type=NO_ALERT", "saw=NOTHING type=DURING_ALERT")
+            _f[f"2026-12-02/10_drive{n}_alerts.log"] = (
+                f"A drive={n} up=990 time=2026-12-02T17:00:00Z tier=LOW src=WIFI mac=00:30:44:00:01:{n:02X} best=-60 ch=6 "
+                'dur=20 seen=5 label="Cradlepoint GW" at=37.60000,-77.40000 mph=30 why=[PRF_LO|]\n')
+    _r = _logs(_f).finder()
+    _c = next(c for c in _r["candidates"] if c["type"] == "WPS device")
+    assert (_c["police_marks"], _c["base_hits"], _c["nothing_marks"], _c["nothing_of"]) == (1, 10, 10, 10), _c
+    assert _c["score"] < 0.3 and _r["baseline_windows"] > 500, (_c, _r["baseline_windows"])
+    del os.environ["AIRWATCH_DB"]
+print("full record: police rankings, movers, finder; capture health per car; 5 GHz passes")

@@ -7,6 +7,7 @@ import contextlib
 import datetime
 import functools
 import glob
+import itertools
 import json
 import math
 import os
@@ -207,11 +208,28 @@ SINCE_START_S = 120
 SINCE_START_MIN_S = 300
 SEEN_WINDOW_S = 30        # the finder's baseline unit from the full record: as long as a press covers
 SEEN_PRESS_GAP_S = 300    # windows this close to a police / not-sure press are not "elsewhere"
+CAR_SPAN = 1_000_000      # drive numbers here: car index x this + the car's own number (receiver.py)
 
 
 def since_start(first_ms, uptime):
     return (first_ms is not None and uptime is not None and uptime >= SINCE_START_MIN_S
             and first_ms / 1000.0 >= uptime - SINCE_START_S)
+
+
+def _qs(part):
+    return ",".join("?" * len(part))
+
+
+def _parts(items, n=500):
+    """In pieces small enough for one IN (...) query."""
+    items = list(items)
+    return (items[i:i + n] for i in range(0, len(items), n))
+
+
+def _iso(t0, start):
+    """A full-record time (power-on + seconds) as the logs write it, or None before the first clock fix."""
+    return (datetime.datetime.fromtimestamp(t0 + start, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if t0 is not None else None)
 
 
 def mac_siblings(a, b):
@@ -1122,14 +1140,17 @@ class Store:
                         used, size = int(m.group(1)), int(m.group(2))
                         if used >= e["queues"].get(q, (0, size))[0]:
                             e["queues"][q] = (used, size)
-        # a helper that was there on the drives just before, but not on this one
-        drives = sorted(per)
-        for i, n in enumerate(drives):
-            for tag in ("bt", "c5"):
-                if tag not in per[n] and any(tag in per[m] and not per[m][tag].get("missing")
-                                             for m in drives[max(0, i - 3):i]):
-                    per[n][tag] = {"heard": 0, "sent": 0, "lost": 0, "cut": 0, "down_s": 0, "gone": 0,
-                                   "bad": 0, "setup": "ok", "missing": True}
+        # a helper that was there on the same car's drives just before, but not on this one
+        by_car = {}
+        for n in sorted(per):
+            by_car.setdefault(n // CAR_SPAN, []).append(n)
+        for drives in by_car.values():
+            for i, n in enumerate(drives):
+                for tag in ("bt", "c5"):
+                    if tag not in per[n] and any(tag in per[m] and not per[m][tag].get("missing")
+                                                 for m in drives[max(0, i - 3):i]):
+                        per[n][tag] = {"heard": 0, "sent": 0, "lost": 0, "cut": 0, "down_s": 0, "gone": 0,
+                                       "bad": 0, "setup": "ok", "missing": True}
         out = []
         for e in per.values():
             if not (e["drops"] or e["ble_drops"] or e["obs_dropped"] or e["health"] or "bt" in e or "c5" in e):
@@ -1152,7 +1173,11 @@ class Store:
             e["queue_full"] = bool(worst and worst[1][0] >= worst[1][1])
             del e["queues"]
             out.append(e)
-        return sorted(out, key=lambda e: -e["drive"])[:30]
+        out.sort(key=lambda e: -e["drive"])
+        rows = {}                                # the newest 30 of each car
+        for e in out:
+            rows.setdefault(e["drive"] // CAR_SPAN, []).append(e)
+        return [e for car in sorted(rows, reverse=True) for e in rows[car][:30]]
 
     def marks(self):
         with self.db() as c:
@@ -1597,6 +1622,42 @@ class Store:
         out.sort(key=lambda e: (not e["stationary"], not e["watching"], -len(e["drives"])))
         return out
 
+    @staticmethod
+    def _passes(c):
+        """(where each drive went: everything with a position on it, the drives
+        that could hear 5 GHz, the devices only ever heard on 5 GHz).
+        A drive without a working 5 GHz board (a one-board car, or before it was
+        fitted) says nothing about a 5 GHz router it passed."""
+        track, c5, chs = {}, {}, {}
+        for r in c.execute("SELECT drive, mac, ch, lat, lon, from_lat, from_lon, to_lat, to_lon FROM alerts"):
+            if r["ch"]:
+                chs.setdefault(r["mac"], set()).add(r["ch"] > 14)
+            for la, lo in ((r["lat"], r["lon"]), (r["from_lat"], r["from_lon"]), (r["to_lat"], r["to_lon"])):
+                if la is not None:
+                    track.setdefault(r["drive"], []).append((la, lo))
+        for r in c.execute("SELECT drive, uptime, lat, lon, header FROM marks"):
+            if r["lat"] is not None:
+                track.setdefault(r["drive"], []).append((r["lat"], r["lon"]))
+            if "c5_sent=" in (r["header"] or ""):        # all of them count up over the drive
+                d = logparse.kv(r["header"])
+                e = c5.setdefault(r["drive"], [0, 0, 0])
+                for i, v in enumerate((d.get("c5_sent"), d.get("c5_down_s"), r["uptime"])):
+                    if str(v or "").isdigit():
+                        e[i] = max(e[i], int(v))
+        # down for up to a tenth of the drive (or a minute) still counts as listening
+        hears5 = {d for d, (sent, down, up) in c5.items() if sent > 0 and down <= max(60, up / 10)}
+        return track, hears5, {m for m, over in chs.items() if over == {True}}
+
+    @staticmethod
+    def _heard_of_passed(f, passes, radius_m):
+        """(drives that heard this fixed device, drives that passed its spot and could have)."""
+        track, hears5, only5 = passes
+        on = set(f["drives"])
+        passed = {d for d, pts in track.items()
+                  if (d in on or d in hears5 or f["mac"] not in only5)
+                  and any(dist_m(f["lat"], f["lon"], la, lo) <= radius_m for la, lo in pts)}
+        return on & passed, passed
+
     @cached
     def auto_quiet(self, keep=(), min_days=2, min_ratio=0.8, radius_m=300):
         """Stationary MAYBE routers that quiet themselves (the owner's choice: it is
@@ -1605,7 +1666,8 @@ class Store:
         or a home cable modem known for certain (CABLE_MODEM_*);
         never POLICE; stationary (fixed(): 3+ drives within radius_m); on
         min_days different days; heard on min_ratio of the drives that passed its
-        spot (a car that parks there only sometimes fails this); not heard at or
+        spot and could hear its band (_passes: a car that parks there only
+        sometimes fails this); not heard at or
         within 500 m of a POLICE mark; never seen moving; not on the keep list.
         Silent only within radius_m of its spot on the board, still logged, and
         it drops off by itself as soon as any of this stops being true."""
@@ -1613,7 +1675,7 @@ class Store:
         fx = self.fixed()
         movers = {m["mac"] for m in self.moves(min_places=3)}
         with self.db() as c:
-            labels, whys, ssids, days, track = {}, {}, {}, {}, {}
+            labels, whys, ssids, days = {}, {}, {}, {}
             for r in c.execute("SELECT mac, label, why, ssid, time FROM alerts"):
                 labels.setdefault(r["mac"], set()).add(r["label"] or "")
                 whys.setdefault(r["mac"], set()).add(r["why"] or "")
@@ -1624,13 +1686,7 @@ class Store:
                 labels.setdefault(r["mac"], set()).add(r["label"] or "")
                 whys.setdefault(r["mac"], set()).add(r["why"] or "")
                 ssids.setdefault(r["mac"], set()).add(r["ssid"] or "")
-            # where each drive went: everything with a position on it
-            for r in c.execute("SELECT drive, lat, lon, from_lat, from_lon, to_lat, to_lon FROM alerts"):
-                for la, lo in ((r["lat"], r["lon"]), (r["from_lat"], r["from_lon"]), (r["to_lat"], r["to_lon"])):
-                    if la is not None:
-                        track.setdefault(r["drive"], []).append((la, lo))
-            for r in c.execute("SELECT drive, lat, lon FROM marks WHERE lat IS NOT NULL"):
-                track.setdefault(r["drive"], []).append((r["lat"], r["lon"]))
+            passes = self._passes(c)
         risky = [f for f in fx if f["at_police"] or f["near_police_m"] is not None or f["tier"] == "HIGH"]
         def cable_modem(mac):
             ls, ws, ns = labels.get(mac, set()), whys.get(mac, set()), ssids.get(mac, set()) - {""}
@@ -1654,9 +1710,7 @@ class Store:
                 continue
             if len(days.get(mac, ())) < min_days:
                 continue
-            passed = {d for d, pts in track.items()
-                      if any(dist_m(f["lat"], f["lon"], la, lo) <= radius_m for la, lo in pts)}
-            heard = set(f["drives"]) & passed
+            heard, passed = self._heard_of_passed(f, passes, radius_m)
             ratio = len(heard) / max(len(passed), 1)
             if ratio < min_ratio:
                 continue
@@ -1784,7 +1838,7 @@ class Store:
         broadcast rather than searched counts); it alerted on its network NAME
         only - never its address, WPS or Bluetooth; stationary (fixed(): 3+
         drives within radius_m); on min_days different days; heard on min_ratio
-        of the drives that passed its spot; never seen moving; not on the keep
+        of the drives that passed its spot and could hear its band; never seen moving; not on the keep
         list. Unlike auto_quiet(), a police mark nearby does not stop it: police
         near a police site is expected. The board silences that one radio (and
         its siblings) at that spot only: anything else there - an Axon camera, a
@@ -1792,7 +1846,7 @@ class Store:
         keep = {k.upper() for k in keep}
         movers = {m["mac"] for m in self.moves(min_places=3)}
         with self.db() as c:
-            labels, whys, days, track = {}, {}, {}, {}
+            labels, whys, days = {}, {}, {}
             for r in c.execute("SELECT mac, label, why, time FROM alerts"):
                 labels.setdefault(r["mac"], set()).add(r["label"] or "")
                 whys.setdefault(r["mac"], set()).add(r["why"] or "")
@@ -1801,12 +1855,7 @@ class Store:
             for r in c.execute("SELECT mac, label, why FROM lines WHERE kind IN ('ALERT','EARLIER')"):
                 labels.setdefault(r["mac"], set()).add(r["label"] or "")
                 whys.setdefault(r["mac"], set()).add(r["why"] or "")
-            for r in c.execute("SELECT drive, lat, lon, from_lat, from_lon, to_lat, to_lon FROM alerts"):
-                for la, lo in ((r["lat"], r["lon"]), (r["from_lat"], r["from_lon"]), (r["to_lat"], r["to_lon"])):
-                    if la is not None:
-                        track.setdefault(r["drive"], []).append((la, lo))
-            for r in c.execute("SELECT drive, lat, lon FROM marks WHERE lat IS NOT NULL"):
-                track.setdefault(r["drive"], []).append((r["lat"], r["lon"]))
+            passes = self._passes(c)
 
         def agency_name_only(mac):
             ls, ws = labels.get(mac, set()), whys.get(mac, set())
@@ -1820,9 +1869,7 @@ class Store:
                 continue
             if len(days.get(mac, ())) < min_days:
                 continue
-            passed = {d for d, pts in track.items()
-                      if any(dist_m(f["lat"], f["lon"], la, lo) <= radius_m for la, lo in pts)}
-            heard = set(f["drives"]) & passed
+            heard, passed = self._heard_of_passed(f, passes, radius_m)
             ratio = len(heard) / max(len(passed), 1)
             if ratio < min_ratio:
                 continue
@@ -1864,6 +1911,17 @@ class Store:
             alerted = {}
             for r in c.execute("SELECT mac, tier FROM alerts WHERE tier IN ('HIGH','LOW','ECHO')"):
                 alerted[r["mac"]] = strongest_tier((alerted.get(r["mac"]), r["tier"]))
+            # The full record, for what alerted or was at a police press (all of
+            # it would be every house on every drive): where each was strongest.
+            police = [m["id"] for m in self._marks(c) if m["saw_effective"] == "POLICE"]
+            ask = set(alerted)
+            for part in _parts(police):
+                ask |= {r[0] for r in c.execute("SELECT DISTINCT mac FROM lines WHERE kind IN ('WIFI','BLE') "
+                                                f"AND mark_id IN ({_qs(part)})", part)}
+            for mac, rows in self._record_of(c, ask).items():
+                for r in rows:
+                    if r["lat"] is not None:
+                        pts.setdefault(mac, []).append((r["drive"], _iso(r["t0"], r["start"]), r["lat"], r["lon"]))
             # the ones that qualify (heard in enough places), before anything else is looked up
             # Places: in order, a point more than place_m from every place so far
             # starts a new one. The same as before, but only the places in the
@@ -1925,9 +1983,46 @@ class Store:
         out.sort(key=lambda e: (not (e["alerted"] or e["hint"]), not e["with_you"], -e["places"]))
         return out
 
+    @staticmethod
+    def _record_of(c, macs):
+        """The full record's stays of these devices: {mac: [row]}, in time order."""
+        out = {}
+        for part in _parts(sorted(macs)):
+            for r in c.execute("SELECT mac, drive, t0, start, dur, lat, lon FROM seen "
+                               f"WHERE mac IN ({_qs(part)}) ORDER BY drive, start", part):
+                out.setdefault(r["mac"], []).append(r)
+        return out
+
+    @staticmethod
+    def _elsewhere(rows, drive, uptimes, at, near_m=300, place_m=500):
+        """What the full record says about a device heard at a press on this drive:
+        rows = its stays (_record_of), at = where the press (or the device's own
+        line) was. Its other drives; on how many of those it was at this same
+        spot and nowhere else (a house, a parked car), in how many other places
+        it was heard (it moves), and whether it usually comes with you."""
+        for r in rows:           # where the record had it strongest around the press: closer than the press itself
+            if (r["drive"] == drive and r["lat"] is not None
+                    and any(u is not None and r["start"] - 30 <= u <= r["start"] + (r["dur"] or 0) + 60 for u in uptimes)):
+                at = (r["lat"], r["lon"])
+        others = [r for r in rows if r["drive"] != drive]
+        drives = {r["drive"] for r in others}
+        mine = {r["drive"] for r in others if r["start"] < SINCE_START_S}
+        same, places = set(), []
+        if at and at[0] is not None:
+            for r in others:
+                if r["lat"] is None or r["drive"] in mine:
+                    continue
+                if dist_m(at[0], at[1], r["lat"], r["lon"]) <= near_m:
+                    same.add(r["drive"])
+                elif all(dist_m(p[0], p[1], r["lat"], r["lon"]) > place_m for p in [at] + places):
+                    places.append((r["lat"], r["lon"]))
+        return {"record_drives": len(drives), "same_spot_drives": len(same), "other_places": len(places),
+                "with_you": len(mine) >= 2 and 2 * len(mine) > len(drives)}
+
     @cached
     def police(self):
-        """For each police sighting: what was heard there that is rarely heard anywhere else."""
+        """For each police sighting: what was heard there that is rarely heard
+        anywhere else: at other presses, and in the full record of other drives."""
         with self.db() as c:
             marks = self._marks(c)
             total = len(marks)
@@ -1946,6 +2041,11 @@ class Store:
                 if m["saw_effective"] == "POLICE":
                     groups.setdefault(enc[m["id"]], []).append(m)
             out = []
+            at_police = set()
+            for part in _parts([m["id"] for ms in groups.values() for m in ms]):
+                at_police |= {r[0] for r in c.execute("SELECT DISTINCT mac FROM lines WHERE kind IN ('WIFI','BLE') "
+                                                      f"AND mark_id IN ({_qs(part)})", part)}
+            record = self._record_of(c, at_police)
             for ms in sorted(groups.values(), key=lambda g: (g[0]["drive"], g[0]["uptime"] or 0), reverse=True):
                 m = ms[0]
                 best = {}
@@ -1963,14 +2063,27 @@ class Store:
                     # you passed (a 1 s blip). Stopped, everything nearby is heard long: no weight.
                     move_w = min(1.0, max(0.0, ((m["mph"] or 0) - 5) / 15))
                     heard = min(l["secs"] or 0, 15) / 3 * move_w
+                    # The full record of other drives. Only ever at this same spot: a house you
+                    # pass, so less rare. Not for police-type gear (officers park in the same
+                    # spots), and never for being heard in several places: a patrol car on your
+                    # route is, so that is a lead, not a reason to rank it lower.
+                    rec = self._elsewhere(record.get(l["mac"], ()), m["drive"], up.values(),
+                                          (l["at_lat"], l["at_lon"]) if l["at_lat"] is not None else (m["lat"], m["lon"]))
+                    known = 0
+                    if not hint:
+                        known = (4 if rec["with_you"] else
+                                 rec["same_spot_drives"] if not rec["other_places"] else 0)
                     score = ((3.0 if hint else 0) - (3.0 if home and not hint else 0)
-                             + max(0, 4 - (n - 1)) + max(0, ((l["rssi"] or -100) + 90) / 10) + heard)
+                             + max(0, 4 - (n - 1) - known) + max(0, ((l["rssi"] or -100) + 90) / 10) + heard)
                     if l["mac"] in best and best[l["mac"]]["score"] >= score:
                         continue          # the press where it scored best
                     best[l["mac"]] = {"mac": l["mac"], "kind": l["kind"], "rssi": l["rssi"], "ssid": l["ssid"],
                                       "name": l["name"], "vendor": vendor, "frames": l["frames"], "peer": l["peer"],
                                       "alerted": l["alerted"], "other_marks": n - 1, "nothing_marks": nothing or 0,
-                                      "secs": l["secs"], "hint": hint, "score": round(score, 1)}
+                                      "secs": l["secs"], "hint": hint, "score": round(score, 1), **rec,
+                                      # at a police sighting and in other places, and nothing alerts on it
+                                      "lead": bool(rec["other_places"] and not rec["with_you"] and not home
+                                                   and l["alerted"] not in ALERT_TIERS and not is_random(l["mac"]))}
                 cand = sorted(best.values(), key=lambda x: -x["score"])
                 kinds = {x["kind"] for x in ms}
                 out.append({"id": m["id"], "drive": m["drive"], "mark": m["mark"],
@@ -2128,46 +2241,49 @@ class Store:
             keys.append(("Vendor", v))
         return keys
 
-    def _seen_baseline(self, c, snaps, police, unsure):
+    def _seen_baseline(self, c, drives, snaps, police, unsure, nothing, wanted):
         """The finder's "everywhere else" from the full record: each 30 s window of
         a drive the board was listening in (any stay overlaps it), leaving out the
-        5 minutes either side of a police or not-sure press, and alerts (with 15 s
-        either side): the same span a press covers, on drives that have a record.
-        Stays that began in the first 2 minutes came with you and are left out.
-        Returns (drives with a record, windows counted, {feature key: set(windows)})."""
-        drives = {r[0] for r in c.execute("SELECT DISTINCT drive FROM seen")}
-        if not drives:
-            return set(), 0, {}
+        5 minutes either side of a police or not-sure press, alerts (with 15 s
+        either side) and the 30 s a "nothing there" press covers (it counts as a
+        snapshot of its own). Stays that began in the first 2 minutes came with
+        you and are left out. Only the wanted features (those heard at a police
+        press) are kept: the rest can't be candidates, and with them the memory
+        grew with every drive. Windows are bits of one number per drive.
+        Returns (windows counted, {feature key: windows it was in})."""
         W = SEEN_WINDOW_S
-        bad = {}                     # drive -> set of windows left out
-        for i in police | unsure:
+        bad = {}                     # drive -> bits of the windows left out
+        def bits(first_s, last_s):
+            a, b = max(0, first_s // W), last_s // W
+            return ((1 << (b - a + 1)) - 1) << a if b >= a else 0
+        for i in police | unsure | nothing:
             m = snaps[i]
             if m["drive"] in drives and m["uptime"] is not None:
-                bad.setdefault(m["drive"], set()).update(
-                    range((m["uptime"] - SEEN_PRESS_GAP_S) // W, (m["uptime"] + SEEN_PRESS_GAP_S) // W + 1))
+                u, gap = m["uptime"], SEEN_PRESS_GAP_S
+                bad[m["drive"]] = (bad.get(m["drive"], 0)
+                                   | (bits(u - W, u) if i in nothing else bits(u - gap, u + gap)))
         for a in c.execute("SELECT drive, up, dur FROM alerts WHERE tier IN ('HIGH','LOW','ECHO') AND up IS NOT NULL"):
             if a["drive"] in drives:
-                bad.setdefault(a["drive"], set()).update(
-                    range((a["up"] - 15) // W, (a["up"] + (a["dur"] or 0) + 15) // W + 1))
-        windows, feats, memo = set(), {}, {}
+                bad[a["drive"]] = bad.get(a["drive"], 0) | bits(a["up"] - 15, a["up"] + (a["dur"] or 0) + 15)
+        windows, feats, memo = {}, {}, {}
         for r in c.execute("SELECT drive, kind, mac, start, dur, ssid, name, cid, svc, adv, wps, vie, fp, frames, "
-                           "probes, joined, phone, addr FROM seen"):
-            if r["start"] < SINCE_START_S:
-                continue                                   # with you from the start (or the driveway)
-            skip = bad.get(r["drive"], ())
-            ws = [(r["drive"], w) for w in range(r["start"] // W, (r["start"] + (r["dur"] or 0)) // W + 1)
-                  if w not in skip]
+                           "probes, joined, phone, addr FROM seen WHERE start >= ?", (SINCE_START_S,)):
+            ws = bits(r["start"], r["start"] + (r["dur"] or 0)) & ~bad.get(r["drive"], 0)
             if not ws:
                 continue
-            windows.update(ws)
+            windows[r["drive"]] = windows.get(r["drive"], 0) | ws
             sig = (r["kind"], r["mac"], r["ssid"], r["name"], r["cid"], r["adv"], r["wps"], r["vie"], r["fp"],
                    r["frames"], r["probes"], r["joined"])
             keys = memo.get(sig)
             if keys is None:                 # probes / joined stay "|"-joined, as in lines
-                keys = memo[sig] = self._feature_keys(r, True)
+                if len(memo) >= 20000:       # mostly addresses never heard again: don't keep them all
+                    memo.clear()
+                keys = memo[sig] = [k for k in self._feature_keys(r, True) if k in wanted]
             for k in keys:
-                feats.setdefault(k, set()).update(ws)
-        return drives, len(windows), feats
+                per = feats.setdefault(k, {})
+                per[r["drive"]] = per.get(r["drive"], 0) | ws
+        count = lambda per: sum(bin(b).count("1") for b in per.values())
+        return count(windows), {k: count(per) for k, per in feats.items()}
 
     @cached
     def finder(self):
@@ -2184,22 +2300,32 @@ class Store:
             unsure = {i for i, m in snaps.items() if m["saw_effective"] == "UNSURE"}
             base = set(snaps) - police - during - unsure      # "not sure" is not evidence either way
             # Drives with a full record: their baseline is its 30 s windows instead of
-            # their samples and "nothing" presses (the record covers those moments too).
-            seen_drives, n_seen_w, seen_feats = self._seen_baseline(c, snaps, police, unsure)
-            base = {i for i in base if snaps[i]["drive"] not in seen_drives}
+            # their samples. "Nothing there" presses stay: most were made at an alert,
+            # which the windows leave out, and they are the best evidence against a
+            # signature there is.
+            nothing = {i for i in base if snaps[i]["saw_effective"] == "NOTHING"}
+            seen_drives = {r[0] for r in c.execute("SELECT DISTINCT drive FROM seen")}
+            base = {i for i in base if i in nothing or snaps[i]["drive"] not in seen_drives}
             logs_joins = {i for i, m in snaps.items() if "phone_shed=" in (m["header"] or "")}
             feats = {}   # (type, value) -> {"police": set(mark ids), "base": set(mark ids), "ex": [...], "caught": bool}
-            for l in c.execute("SELECT mark_id, kind, mac, rssi, ssid, name, cid, svc, adv, wps, vie, frames, probes, "
-                               "joined, fp, alerted, addr, first_ms FROM lines WHERE kind IN ('WIFI','BLE')"):
+            cols = ("SELECT mark_id, kind, mac, rssi, ssid, name, cid, svc, adv, wps, vie, frames, probes, "
+                    "joined, fp, alerted, addr, first_ms FROM lines WHERE kind IN ('WIFI','BLE')")
+            # The police presses first: only what was heard there can be a candidate,
+            # so the rest is counted for those features alone.
+            at_police = (l for p in _parts(sorted(police))
+                         for l in c.execute(f"{cols} AND mark_id IN ({_qs(p)}) ORDER BY id", p))
+            for l in itertools.chain(at_police, (l for l in c.execute(cols) if l["mark_id"] in base)):
                 mid = l["mark_id"]
-                if mid not in snaps or mid in during or (mid not in police and mid not in base):
-                    continue
                 if not l["alerted"] and since_start(l["first_ms"], snaps[mid]["uptime"]):
                     continue                     # it came with you: says nothing about this place
                 keys = self._feature_keys(l, mid in logs_joins)
                 for k in keys:
-                    e = feats.setdefault(k, {"police": set(), "base": set(), "ex": [], "caught": False, "macs": set(),
+                    if mid in police:
+                        feats.setdefault(k, {"police": set(), "base": set(), "ex": [], "caught": False, "macs": set(),
                                              "phone": False})
+                    elif k not in feats:
+                        continue
+                    e = feats[k]
                     # The board keeps phone-type adverts (a random address with an
                     # Apple / Microsoft / Samsung ID, no signature) out of background
                     # samples, so they may only be compared with other marks.
@@ -2212,22 +2338,22 @@ class Store:
                     if mid in police and len(e["ex"]) < 3:
                         m = snaps[mid]
                         e["ex"].append({"mac": l["mac"], "rssi": l["rssi"], "drive": m["drive"], "mark": m["mark"]})
+            n_seen_w, seen_feats = self._seen_baseline(c, seen_drives, snaps, police, unsure, nothing, feats)
         enc = encounters(snaps.values())
         n_pol, n_base = len({enc[i] for i in police}), len({enc[i] for i in base})
+        n_nothing = len({enc[i] for i in nothing})
         base_marks = {i for i in base if snaps[i]["saw"] != "AUTO"}
         n_base_marks = len({enc[i] for i in base_marks})
         out = []
         for (typ, val), e in feats.items():
-            if not e["police"]:
-                continue
             pol_e = {enc[i] for i in e["police"]}
             if e["phone"]:                     # marks only: samples never hold these (the full record does)
                 base_e, n_b = {enc[i] for i in e["base"] & base_marks}, n_base_marks
             else:
                 base_e, n_b = {enc[i] for i in e["base"]}, n_base
-            sw = seen_feats.get((typ, val), ())
-            base_e = base_e | {("w",) + w for w in sw}   # the record's windows, counted with the snapshots
+            base_hits = len(base_e) + seen_feats.get((typ, val), 0)   # the record's windows, counted with the snapshots
             n_b += n_seen_w
+            nothing_e = {enc[i] for i in e["base"] & nothing}         # you looked, and there was no police
             # separate places (500 m apart) among the police sightings it was heard at
             # (marks without a GPS fix count together as at most one extra place)
             places, no_fix = [], False
@@ -2241,22 +2367,26 @@ class Store:
                 places.append(None)
             drives = {snaps[i]["drive"] for i in e["police"]}
             rate_p = len(pol_e) / max(n_pol, 1)
-            rate_b = (len(base_e) + 0.5) / (n_b + 1)
+            rate_b = (base_hits + 0.5) / (n_b + 1)
             lift = rate_p / rate_b
             # How much MORE common at police sightings than elsewhere, then how
             # many places: something every car or house has (lift ~1) scores ~0
             # however many places it turns up in, instead of topping the list.
             # Fewer than 3 drives ranks lower: two can be a coincidence.
+            # "Nothing there" presses it was heard at weigh as much as police ones:
+            # among hundreds of other stretches a few of them would not show.
             common, why_common = common_hint(typ, val)
             score = (max(0.0, math.log2(lift)) * math.log2(1 + len(places))
                      * (1.0 if len(drives) >= 3 else 0.5 if len(drives) == 2 else 0.3)
-                     * (0.5 if common == "consumer" else 1.0))
+                     * (0.5 if common == "consumer" else 1.0)
+                     * len(pol_e) / (len(pol_e) + len(nothing_e)))
             # randomized (locally administered) addresses: a phone or hotspot changes it
             # now and then, so several of them can be one device; counted apart
             rnd = sum(1 for m in e["macs"] if is_random(m))
             out.append({"type": typ, "value": val, "label": self._feature_label(typ, val),
                         "places": len(places), "drives": sorted(drives), "police_marks": len(pol_e),
-                        "police_presses": len(e["police"]), "base_hits": len(base_e), "base_of": n_b,
+                        "police_presses": len(e["police"]), "base_hits": base_hits, "base_of": n_b,
+                        "nothing_marks": len(nothing_e), "nothing_of": n_nothing,
                         "lift": round(lift, 1), "score": round(score, 2),
                         "caught": e["caught"], "devices": len(e["macs"]) - rnd, "random_addresses": rnd,
                         "common": common, "common_why": why_common, "examples": e["ex"],
