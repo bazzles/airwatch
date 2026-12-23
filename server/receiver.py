@@ -284,20 +284,116 @@ def _quiet_key():
 
 DRIVE_FILE = re.compile(r"_drive(\d+)_")
 
+# ---- cars: several boards, one receiver ----
+# Each board's firmware names its car (CAR_NAME, from its file in the builder's
+# cars/ folder; none = the first car, which has every drive from before). A car
+# numbers its own drives 1, 2, 3 ...; here each gets a number no other car's
+# drive can have: car index x CAR_SPAN + its own number (the first car's are
+# unchanged). The board's text is renumbered on arrival, so every record, file
+# name and analysis carries the unique number; the review page shows "Accord 5".
+# cars.json keeps each car's index for good: never reused or changed.
+CAR_SPAN = 1_000_000
+CARS_LOCK = threading.Lock()
 
-def drive_last():
-    """The highest drive number the board has uploaded (from the upload file
-    names, <day>/<HHMMSS>_drive<N>_<kind>.log), and when the newest file of
-    that drive arrived (Unix time, 0 when there is none)."""
+
+def car_key(v):
+    return re.sub(r"[^a-z0-9_-]", "", (v or "").strip().lower())[:24]
+
+
+def cars_read():
+    try:
+        with open(os.path.join(DATA, "cars.json"), encoding="utf-8") as f:
+            cars = json.load(f).get("cars") or []
+    except (OSError, ValueError, AttributeError):
+        cars = []
+    if not any(c.get("key") == "" for c in cars):
+        cars.insert(0, {"key": "", "index": 0, "name": "", "owner": ""})
+    return sorted(cars, key=lambda c: c["index"])
+
+
+def cars_write(cars):
+    tmp = os.path.join(DATA, "cars.json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"cars": cars}, f, indent=1)
+    os.replace(tmp, os.path.join(DATA, "cars.json"))
+
+
+def car_index(key, create=True, mac=None):
+    """The car's index (0 = the first car); a new car gets the next one when it
+    first uploads (create), else None."""
+    key = car_key(key)
+    with CARS_LOCK:
+        cars = cars_read()
+        car = next((c for c in cars if c["key"] == key), None)
+        if car is None:
+            if not create:
+                return None
+            car = {"key": key, "index": max(c["index"] for c in cars) + 1, "name": key.capitalize(), "owner": ""}
+            cars.append(car)
+            log(f"a new car, {key!r}: its drives are numbered from {car['index'] * CAR_SPAN + 1} here")
+        if mac and car.get("board") != mac:           # which board it is (for the review page)
+            car["board"] = mac
+        else:
+            mac = None
+        if mac or car not in cars_read():
+            cars_write(cars)
+        return car["index"]
+
+
+def car_of(drive):
+    """(car, its own drive number) for a drive number here."""
+    idx = drive // CAR_SPAN
+    car = next((c for c in cars_read() if c["index"] == idx), None) or {"key": f"car{idx}", "index": idx, "name": ""}
+    return car, drive % CAR_SPAN
+
+
+def car_label(car):
+    return car.get("name") or (car["key"].capitalize() if car["key"] else "Car 1")
+
+
+def remap_drives(body, index):
+    """The board's own drive numbers -> the numbers here, in every record
+    header (#MARK, #SAMPLE, #SEEN, #NOTE, journal "A", and the lines that
+    start with drive=). Device lines carry none and are left as they are."""
+    if index == 0:
+        return bytes(body)
+    out = []
+    for line in bytes(body).split(b"\n"):
+        if line.startswith((b"#", b"A ", b"drive=")):
+            line = re.sub(rb"(^|\s)drive=(\d+)",
+                          lambda m: m.group(1) + b"drive=%d" % (index * CAR_SPAN + int(m.group(2)) % CAR_SPAN),
+                          line, count=1)
+        out.append(line)
+    return b"\n".join(out)
+
+
+def drive_last(index=0):
+    """One car's highest drive number (its own numbering) from the upload file
+    names, <day>/<HHMMSS>_drive<N>_<kind>.log, and when the newest file of that
+    drive arrived (Unix time, 0 when there is none)."""
     last, at = 0, 0
     for path in glob.glob(os.path.join(DATA, "*", "*_drive*_*.log")):
         m = DRIVE_FILE.search(os.path.basename(path))
-        if not m:
+        if not m or int(m.group(1)) // CAR_SPAN != index:
             continue
-        n, t = int(m.group(1)), int(os.path.getmtime(path))
+        n, t = int(m.group(1)) % CAR_SPAN, int(os.path.getmtime(path))
         if n > last or (n == last and t > at):
             last, at = n, t
     return last, at
+
+
+def drives_with_cars():
+    """api/drives, each with its car and its own number."""
+    cars = {c["index"]: c for c in cars_read()}
+    rows = STORE.drives()
+    for r in rows:
+        car = cars.get(r["drive"] // CAR_SPAN) or {"key": f"car{r['drive'] // CAR_SPAN}", "index": r["drive"] // CAR_SPAN}
+        r["car"], r["car_name"], r["owner"] = car["key"], car_label(car), car.get("owner") or ""
+        r["own"] = r["drive"] % CAR_SPAN
+        r["label"] = f"{r['car_name']} {r['own']}"
+    if len(cars) > 1:          # several cars: newest first by time (numbers of different cars don't compare)
+        rows.sort(key=lambda r: (r["last"] or r["first"] or "", r["drive"]), reverse=True)
+    return rows
 
 
 # ---- logs the board keeps compressed (airwatch_v2/airwatch_zlog.h) ----
@@ -513,10 +609,27 @@ def firmware_info(target="current"):
     return None
 
 
+def cars_list():
+    """For the review page: each car, its label, its drives' range, the board it
+    uploaded from last, and its own build and what that board runs (other cars)."""
+    out = []
+    for c in cars_read():
+        e = dict(c, label=car_label(c), first_drive=c["index"] * CAR_SPAN + 1)
+        if c["key"]:
+            e["build"] = firmware_info(f"current-{c['key']}")
+            try:
+                with open(os.path.join(FIRMWARE, f"board-{c['key']}.json"), encoding="utf-8") as f:
+                    e["runs"] = json.load(f)
+            except (OSError, ValueError):
+                e["runs"] = None
+        out.append(e)
+    return out
+
+
 def firmware_status():
     """For the review page: the builds on offer, the builder's last results and
     what each board said it runs."""
-    out = {"current": firmware_info(), "bt": firmware_info("bt"), "c5": firmware_info("c5")}
+    out = {"current": firmware_info(), "bt": firmware_info("bt"), "c5": firmware_info("c5"), "cars": cars_list()}
     for key, name in (("builder", "status.json"), ("board", "board.json"),
                       ("builder_bt", "status_bt.json"), ("board_bt", "board_bt.json"),
                       ("builder_c5", "status_c5.json"), ("board_c5", "board_c5.json")):
@@ -567,8 +680,10 @@ class Handler(BaseHTTPRequestHandler):
     def drive_get(self):
         if not self.token_ok("drive number"):
             return
-        last, at = drive_last()
-        self.reply(200, f"last={last} at={at}\n")
+        car = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("car", [""])[0]
+        idx = car_index(car, create=False)            # a car not seen yet has no drives here
+        last, at = drive_last(idx) if idx is not None else (0, 0)
+        self.reply(200, f"last={last} at={at}\n")     # in the car's own numbering
 
     # ---- firmware for the board (newest build only) ----
     def firmware(self, q):
@@ -578,12 +693,17 @@ class Handler(BaseHTTPRequestHandler):
         if board not in BOARDS:
             return self.reply(404, "no such board")
         target = BOARDS[board]
+        # A main board gets its own car's build only (current-<car>: its screen,
+        # address, boards), never another car's; no car = the first car.
+        car = car_key(q.get("car", [""])[0])
+        if not board and car:
+            target = f"current-{car}"
         chip = q.get("chip", [""])[0] or CHIPS[board][0]
         if chip not in CHIPS[board]:
             return self.reply(404, "no such chip for that board")
         info = firmware_info(target)
         have = q.get("have", [""])[0][:40]
-        seen = "board.json" if not board else f"board_{board}.json"
+        seen = (f"board-{car}.json" if car else "board.json") if not board else f"board_{board}.json"
         try:   # what the board runs, for the review page (and the builder: which chip)
             os.makedirs(FIRMWARE, exist_ok=True)
             with open(os.path.join(FIRMWARE, seen + ".tmp"), "w", encoding="utf-8") as f:
@@ -633,6 +753,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.drive_delete_post()
         if url.path == "/api/mark/delete":
             return self.mark_delete_post()
+        if url.path == "/api/cars":
+            return self.cars_post()
         if url.path != "/upload":
             return self.reply(404, "not found")
         if not self.token_ok("upload"):
@@ -642,6 +764,9 @@ class Handler(BaseHTTPRequestHandler):
         drive = re.sub(r"[^0-9]", "", q.get("drive", ["0"])[0])[:10] or "0"
         if kind not in KINDS:
             return self.reply(400, "bad kind")
+        # which car: its drives are renumbered into its own range here (see CAR_SPAN)
+        car_idx = car_index(q.get("car", [""])[0], mac=(q.get("mac", [""])[0] or "").upper()[:17] or None)
+        drive = str(car_idx * CAR_SPAN + int(drive) % CAR_SPAN)
         try:
             length = int(self.headers.get("Content-Length", "-1"))
         except ValueError:
@@ -672,7 +797,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 raw_z = None                    # unpacked cleanly: the text is the whole of it
             crc_sent = zlib.crc32(body) & 0xFFFFFFFF
-            body = bytearray(text)
+            body = remap_drives(text, car_idx)
             length = len(body)
             with UPLOAD_LOCK:
                 path = self.save_upload(kind, drive, body)
@@ -694,9 +819,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400, "bad compressed body")
             length = len(body)
 
+        crc = zlib.crc32(body) & 0xFFFFFFFF          # what the board sent: confirmed before renumbering
         with UPLOAD_LOCK:
-            path = self.save_upload(kind, drive, body)
-        crc = zlib.crc32(body) & 0xFFFFFFFF
+            path = self.save_upload(kind, drive, remap_drives(body, car_idx))
         log(f"saved {path} ({length} bytes, crc {crc:08x}"
             + (f", sent compressed as {sent} bytes" if sent != length else "") + f") from {self.client_address[0]}")
         return self.upload_saved(path, f"OK {length} {crc:08x}")
@@ -732,6 +857,8 @@ class Handler(BaseHTTPRequestHandler):
             f.write(body)
             f.flush()
             os.fsync(f.fileno())
+        if kind == "seen":          # the full record is big: no second running copy of it
+            return path
         with open(os.path.join(DATA, f"all-{kind}.log"), "ab") as f:
             f.write(body)
             if body and not body.endswith(b"\n"):
@@ -804,7 +931,7 @@ class Handler(BaseHTTPRequestHandler):
             drive, confirm = int(req["drive"]), int(req["confirm"])
         except (KeyError, TypeError, ValueError):
             return self.reply(400, "need drive and confirm")
-        if drive <= 0 or confirm != drive:
+        if drive <= 0 or confirm not in (drive, drive % CAR_SPAN):   # "Accord 5": 5 will do
             return self.reply(400, "confirm must be the same drive number")
         stamp = now_local().strftime("%Y%m%d-%H%M%S")
         where = f"deleted/{stamp}-drive{drive}"
@@ -820,6 +947,23 @@ class Handler(BaseHTTPRequestHandler):
         quiet_inputs_changed()
         log(f"drive {drive} deleted from the review page: {n} record(s) moved to {where}, {rows} indexed row(s) removed")
         return self.json({"ok": True, "records": n, "rows": rows, "moved_to": where})
+
+    def cars_post(self):
+        """A car's name and owner (review page). Its key and index never change."""
+        req = self.page_post_body()
+        if req is None:
+            return
+        key = car_key(req.get("key"))
+        with CARS_LOCK:
+            cars = cars_read()
+            car = next((c for c in cars if c["key"] == key), None)
+            if car is None:
+                return self.reply(404, "no such car")
+            car["name"] = re.sub(r"[\r\n\"<>]", "", str(req.get("name") or ""))[:40].strip()
+            car["owner"] = re.sub(r"[\r\n\"<>]", "", str(req.get("owner") or ""))[:40].strip()
+            cars_write(cars)
+        log(f"car {key or '(first)'!r} is now {car['name']!r} ({car['owner']!r})")
+        return self.json(cars_list())
 
     def mark_delete_post(self):
         """One mark (a press: its header and device lines, and its notes)."""
@@ -968,7 +1112,7 @@ class Handler(BaseHTTPRequestHandler):
         api = {
             "api/summary": STORE.summary, "api/marks": lambda: marks_filtered(q), "api/journal": lambda: journal_filtered(q),
             "api/repeat": STORE.repeat, "api/fixed": STORE.fixed, "api/police": STORE.police,
-            "api/map": STORE.map, "api/drives": STORE.drives, "api/finder": STORE.finder,
+            "api/map": STORE.map, "api/drives": drives_with_cars, "api/finder": STORE.finder, "api/cars": cars_list,
             "api/drops": STORE.drops, "api/firmware": firmware_status, "api/quiet": quiet_read,
             "api/autoquiet": auto_quiet_read,
             "api/resets": resets_read, "api/homelog": homelog_read, "api/scorecard": STORE.scorecard, "api/arrivals": arrivals_read,

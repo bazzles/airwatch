@@ -40,6 +40,7 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
 - [Sending logs home](#sending-logs-home)
 - [BLE 5](#ble-5)
 - [Automatic firmware updates](#automatic-firmware-updates)
+- [Several cars](#several-cars)
 - [Logs](#logs)
 - [Ask Claude about your data (MCP)](#ask-claude-about-your-data-mcp)
 - [Serial commands](#serial-commands)
@@ -941,6 +942,39 @@ server. The builder image on GitHub contains only the public ESP32 toolchain.
 Your `secrets.h` is mounted read-only, and the copy used for a build is
 deleted afterwards. To test your own builds without them being replaced,
 add `#define AUTO_UPDATE 0` to `secrets.h`.
+
+## Several cars
+
+One receiver and one builder can serve boards in several cars, all on the
+same review page. Each car numbers its own drives; the review page shows them
+as "Accord 5", "Element 272", and every analysis (signature finder, known
+police units, quiet lists, the full record) learns from all of them together.
+
+- **The first car** is `secrets.h` on its own (it keeps every drive from
+  before). Name it and its owner on the review page: Board tab, Cars.
+- **Each extra car** gets a file in a `cars/` folder next to `secrets.h`
+  (mounted into the builder: `./cars:/secrets/cars:ro`, already in
+  `server/docker-compose.yml`). The file name is the car's name, lower case
+  (`cars/accord.h`), and it holds only what differs, as `#define` lines; the
+  rest comes from `secrets.h`. A one-board car with the 0.91" screen:
+
+  ```c
+  // cars/accord.h: the one-board build (no helper boards), 0.91" screen
+  #define OLED_TALL      0
+  #define OLED_FLIP      0
+  #define ENABLE_LINK    0
+  #define HOME_STATIC_IP "192.168.20.51"   // its own fixed address (allow it in your firewall)
+  ```
+
+- The builder makes `current-<car>.bin` from each file (with `CAR_NAME` set to
+  the file's name), within a minute of a change. Flash a new car's board by
+  USB once with its own build; after that it updates itself at home like the
+  first car, and the receiver hands each board only its own car's build.
+- On the receiver each car's drives get their own range of numbers (the
+  second car's from 1,000,001), so two cars driving at once never mix. Names
+  and owners can change any time; a car's range never does.
+- A board must never upload before it has its own car's firmware: an old
+  build with your `secrets.h` would file its drives under the first car.
 
 ## Repository layout
 

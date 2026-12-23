@@ -377,6 +377,13 @@
 #ifndef ENABLE_LINK
   #define ENABLE_LINK 1
 #endif
+// Which car this board is in, when one receiver serves several: set by the
+// builder from the car's file (cars/<name>.h: CAR_NAME is that name). Empty =
+// the first car. The receiver numbers each car's drives apart and hands each
+// board only its own car's build.
+#ifndef CAR_NAME
+  #define CAR_NAME ""
+#endif
 #if ENABLE_LINK
   #define LINK_TX_PIN     7          // D8 -> 5 GHz board D7
   #define LINK_TX2_PIN    1          // D0 -> Bluetooth board D7 (same signal)
@@ -6712,6 +6719,7 @@ static void webStatus() {
   j += ",\"marks\":"; j += static_cast<int>(markCount);
   j += ",\"logPct\":"; j += static_cast<int>(markLogPercent);
   j += ",\"logBytes\":"; j += static_cast<unsigned long>(logBytes);
+  j += ",\"car\":"; jsonStr(j, CAR_NAME);
   j += ",\"seen\":"; j += static_cast<unsigned long>(seenLinesTotal);        // full record: devices this drive
   j += ",\"seenLost\":"; j += static_cast<unsigned long>(seenLinesLost);
   j += ",\"uptime\":"; j += now / 1000UL;
@@ -7478,8 +7486,8 @@ static bool uploadFile(const char* path, const char* kind, bool zblocks = false)
     if (!f) return false;
   }
   char url[200];
-  snprintf(url, sizeof(url), "%s?kind=%s&drive=%lu&mac=%s", UPLOAD_URL, kind,
-           static_cast<unsigned long>(bootCount), WiFi.macAddress().c_str());
+  snprintf(url, sizeof(url), "%s?kind=%s&drive=%lu&mac=%s&car=%s", UPLOAD_URL, kind,
+           static_cast<unsigned long>(bootCount), WiFi.macAddress().c_str(), CAR_NAME);
   HTTPClient http;
   http.setTimeout(20000);
   if (!http.begin(url)) { if (f) f.close(); free(z); return false; }
@@ -7582,7 +7590,7 @@ static void syncDriveNumber() {
   if (!markLogReady) return;
   HTTPClient http;
   http.setTimeout(5000);
-  if (!http.begin(serverUrl("/drive"))) return;
+  if (!http.begin(serverUrl("/drive?car=" CAR_NAME))) return;   // this car's drives
   http.addHeader("X-AirWatch-Token", UPLOAD_TOKEN);
   const int code = http.GET();
   const String body = (code == 200) ? http.getString() : String();
@@ -7669,6 +7677,7 @@ static void sendArrivalReport(uint32_t uploadMs) {
 static void checkForUpdate(uint32_t now) {
   String url = serverUrl("/firmware?have=");
   url += AIRWATCH_BUILD;
+  url += "&car="; url += CAR_NAME;   // this car's build only
   if (updateBadBuild[0]) {           // shown on the review page, with why
     url += "&bad="; url += updateBadBuild;
     url += "&bad_why="; url += updateBadWhy[0] ? updateBadWhy : "crashed";
@@ -8825,6 +8834,7 @@ void setup() {
   dimTick(millis(), true);             // dim now if it's already dark (clock + last known position)
   Console.printf("[INIT] Firmware build %s (compiled %s %s)%s\n", AIRWATCH_BUILD, __DATE__, __TIME__,
                 AUTO_UPDATE ? ", updates itself from the log server" : "");
+  if (CAR_NAME[0]) Console.printf("[INIT] Car: %s (its own builds and drive numbers on the receiver)\n", CAR_NAME);
   Console.println(F("\n[INIT] Passive monitor operational"));
   Console.printf("[INIT] Signatures: %u prefixes, %u SSIDs (%u ignored), %u WPS, %u BLE\n",
                 static_cast<unsigned>(NUM_PREFIX_TARGETS),

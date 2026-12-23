@@ -26,6 +26,13 @@ Build name: <short commit of the last firmware change>.<4 hex of secrets.h>,
 so editing secrets.h also reaches the board, and a commit that only touches
 the server does not cause an update.
 
+Several cars, one builder: a file per extra car in the cars/ folder next to
+secrets.h (cars/accord.h, ...) holds only what differs for that car - its
+screen, its fixed address, no helper boards - as #define lines. Each is built
+on top of secrets.h into current-<car>.bin (CAR_NAME set to the file's name),
+and the receiver hands each board only its own car's build. secrets.h alone
+is the first car (current.bin), as before.
+
 Settings (environment):
   AIRWATCH_REPO          default https://github.com/nullexxx/airwatch.git
   AIRWATCH_BRANCH        default main
@@ -34,11 +41,13 @@ Settings (environment):
   AIRWATCH_DATA          default /data
   AIRWATCH_BT_CHIP       s3 / c3 / c6: build the Bluetooth board for this chip
                          whatever the main board reports (default: unset)
+  AIRWATCH_CARS          default /secrets/cars (the extra cars' files)
 """
 import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -47,6 +56,8 @@ REPO = os.environ.get("AIRWATCH_REPO", "https://github.com/nullexxx/airwatch.git
 BRANCH = os.environ.get("AIRWATCH_BRANCH", "main")
 INTERVAL = max(5, int(os.environ.get("AIRWATCH_INTERVAL_MIN", "30"))) * 60
 SECRETS = os.environ.get("AIRWATCH_SECRETS", "/secrets/secrets.h")
+CARS = os.environ.get("AIRWATCH_CARS", "/secrets/cars")
+CAR_FILE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}\.h$")
 DATA = os.environ.get("AIRWATCH_DATA", "/data")
 OUT = os.path.join(DATA, "firmware")
 WORK = os.environ.get("AIRWATCH_WORK", "/work")
@@ -165,9 +176,42 @@ def local_inputs():
         return b""
 
 
+def cars():
+    """The extra cars: (name, file contents), from cars/<name>.h (lower case)."""
+    try:
+        names = sorted(n for n in os.listdir(CARS) if CAR_FILE.match(n))
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        try:
+            with open(os.path.join(CARS, n), "rb") as f:
+                out.append((n[:-2], f.read()))
+        except OSError:
+            pass
+    return out
+
+
+def car_secrets(secrets, car, text):
+    """secrets.h with one car's settings on top: each #define in its file
+    replaces secrets.h's (#undef first), #undef lines pass through, anything
+    else is ignored. CAR_NAME is always the file's name: the receiver serves
+    this build to the board that asks for that car."""
+    lines = [b"", b"// ---- car: " + car.encode() + b" (cars/" + car.encode() + b".h) ----"]
+    for raw in text.splitlines():
+        line = raw.strip()
+        m = re.match(rb"#\s*define\s+([A-Za-z_]\w*)\b(.*)$", line)
+        if m and m.group(1) != b"CAR_NAME":
+            lines += [b"#undef " + m.group(1), b"#define " + m.group(1) + m.group(2)]
+        elif re.match(rb"#\s*undef\s+[A-Za-z_]\w*\s*$", line):
+            lines.append(line)
+    lines += [b"#undef CAR_NAME", b'#define CAR_NAME "' + car.encode() + b'"', b""]
+    return secrets + b"\n".join(lines)
+
+
 def watched():
-    """Checked every minute: secrets.h and the Bluetooth board's chip."""
-    return local_inputs() + b"|" + bt_chip().encode()
+    """Checked every minute: secrets.h, the cars' files and the Bluetooth board's chip."""
+    return local_inputs() + b"|" + b"|".join(n.encode() + b"=" + t for n, t in cars()) + b"|" + bt_chip().encode()
 
 
 def check_once():
@@ -185,6 +229,10 @@ def check_once():
         if not os.path.isdir(os.path.join(SRC, t["sketch"])):
             continue                        # an older repository without that board
         failed = not build_target(resolve(t), secrets) or failed
+    main = TARGETS[0]
+    for car, text in cars():                # each extra car: the main board's firmware with its settings
+        t = {**main, "name": f"main ({car})", "out": f"current-{car}"}
+        failed = not build_target(t, car_secrets(secrets, car, text)) or failed
     return failed
 
 
@@ -254,7 +302,7 @@ def main():
         local = watched()
         if time.time() - last_check >= INTERVAL or local != last_local:
             if last_local is not None and local != last_local:
-                log("secrets.h or the Bluetooth board's chip changed")
+                log("secrets.h, a car's file or the Bluetooth board's chip changed")
                 quick = 0              # new input: its own 3 quick retries
             last_check, last_local = time.time(), local
             try:

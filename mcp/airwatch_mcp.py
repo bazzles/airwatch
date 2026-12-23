@@ -330,7 +330,9 @@ TOOLS = [
 ]
 INSTRUCTIONS = ("AirWatch is a passive Wi-Fi (2.4 GHz, and 5 GHz in the three-board build: channels 36 and up) "
                 "+ Bluetooth detector of police equipment in the owner's car. Times in the data are UTC; tell the owner times in US Eastern. Use miles and feet, never "
-                "km or metres. Silence from the board is not proof no officer was near. These tools only read: "
+                "km or metres. Several cars can share one receiver: a drive number from 1,000,001 up belongs to "
+                "another car (its car = number // 1,000,000; its own number = the rest); get_drives gives each "
+                "drive's label, e.g. \"Accord 5\". Silence from the board is not proof no officer was near. These tools only read: "
                 "corrections and quieting are done by the owner on the review page.")
 
 

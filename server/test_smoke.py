@@ -1136,3 +1136,100 @@ with tempfile.TemporaryDirectory() as d:
     _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
 print("full record: stored blocks, one row per stay, lookups, counts, finder windows, MCP, delete")
+
+# Several cars, one receiver: a board's CAR_NAME (car=) puts its drives in that
+# car's own range here (index x 1,000,000 + its own number), its text renumbered
+# on arrival (the reply still confirms what the board sent), /drive answers in
+# the car's own numbering, /firmware serves only that car's build, the page gets
+# labels, names / owners are set from the page, and "5" deletes Accord drive 5.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "cars.db")
+    import receiver as _rx
+    import zlib as _z
+    import hashlib as _hl
+    _rx.DATA, _rx.FIRMWARE = d, os.path.join(d, "firmware")
+    _rx.STORE = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _srv = _rx.ThreadingHTTPServer(("127.0.0.1", 0), _rx.Handler)
+    threading.Thread(target=_srv.serve_forever, daemon=True).start()
+    _rx.UI_OPEN = True
+    _rx.TOKEN = "t0ken"
+    _base = f"http://127.0.0.1:{_srv.server_port}"
+    def _up(kind, drive, body, car=None, enc=None):
+        q = f"/upload?kind={kind}&drive={drive}&mac=AA:BB:CC:00:00:0{1 if car else 2}" + (f"&car={car}" if car else "")
+        h = {"X-AirWatch-Token": "t0ken", **({"X-AirWatch-Encoding": enc} if enc else {})}
+        return urllib.request.urlopen(urllib.request.Request(_base + q, data=body, method="POST", headers=h)).read().decode()
+    def _get(path, tok=True):
+        req = urllib.request.Request(_base + path, headers={"X-AirWatch-Token": "t0ken"} if tok else {})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+    _mk = lambda drv, mk: (f"#MARK drive={drv} mark={mk} saw=POLICE type=NO_ALERT uptime=300s heard=1 obs_dropped=0 "
+                           f"time=2026-12-23T0{mk}:00:00Z lat=40.50000 lon=-75.50000 mph=30 alerting=NONE\n"
+                           f'WIFI 00:11:22:33:44:5{mk} frames=B ch=6 rssi=-60 secs=5 ago=500ms first=9000ms ssid="Car{drv}"\n').encode()
+    _first = _mk(272, 1)
+    assert _up("marks", 272, _first) == f"OK {len(_first)} {_z.crc32(_first) & 0xFFFFFFFF:08x}"
+    _acc = _mk(5, 2) + b"#NOTE drive=5 mark=2 saw=NOTHING\n"
+    _zc = _z.compress(_acc)
+    # zlib upload: the reply confirms the ORIGINAL text the board sent, before renumbering
+    assert _up("marks", 5, _zc, car="Accord", enc="zlib") == f"OK {len(_acc)} {_z.crc32(_acc) & 0xFFFFFFFF:08x}"
+    _jr = ("A drive=5 up=200 time=2026-12-23T02:00:00Z tier=LOW src=WIFI mac=00:30:44:00:00:05 best=-70 ch=6 dur=3 seen=3 "
+           'label="Cradlepoint GW" why=[PRF_LO|]\n').encode()
+    _up("alerts", 5, _jr, car="accord")
+    _saved = sorted(glob.glob(os.path.join(d, "*", "*_drive1000005_marks.log")))
+    assert len(_saved) == 1 and b"#MARK drive=1000005 mark=2" in open(_saved[0], "rb").read()
+    assert b"#NOTE drive=1000005 mark=2" in open(_saved[0], "rb").read()
+    assert b'ssid="Car5"' in open(_saved[0], "rb").read()                  # device lines untouched
+    assert glob.glob(os.path.join(d, "*", "*_drive272_marks.log"))          # the first car: as before
+    _cars = json.load(open(os.path.join(d, "cars.json")))["cars"]
+    assert [(c["key"], c["index"]) for c in _cars] == [("", 0), ("accord", 1)] and _cars[1]["board"] == "AA:BB:CC:00:00:01"
+    import time as _time
+    for _i in range(100):
+        if {m["drive"] for m in _rx.STORE.marks()} == {272, 1000005} and _rx.STORE.journal()["alerts"]:
+            break
+        _time.sleep(0.05)
+    assert {m["drive"] for m in _rx.STORE.marks()} == {272, 1000005}
+    assert [a["drive"] for a in _rx.STORE.journal()["alerts"]] == [1000005]
+    # /drive: each car in its own numbering; a car not seen yet has none
+    assert _get("/drive")[1].startswith(b"last=272 ")
+    assert _get("/drive?car=accord")[1].startswith(b"last=5 ")
+    assert _get("/drive?car=civic")[1] == b"last=0 at=0\n"
+    # /firmware: the board's own car's build, never another's
+    os.makedirs(_rx.FIRMWARE, exist_ok=True)
+    for _t, _b in (("current", b"FIRST" * 100), ("current-accord", b"ACCORD" * 100)):
+        open(os.path.join(_rx.FIRMWARE, _t + ".bin"), "wb").write(_b)
+        json.dump({"build": _t + ".1", "md5": _hl.md5(_b).hexdigest(), "size": len(_b), "chip": "s3"},
+                  open(os.path.join(_rx.FIRMWARE, _t + ".json"), "w"))
+    assert _get("/firmware?have=x")[1] == b"FIRST" * 100
+    assert _get("/firmware?have=x&car=accord")[1] == b"ACCORD" * 100
+    assert _get("/firmware?have=current-accord.1&car=accord")[0] == 204
+    assert _get("/firmware?have=x&car=civic")[0] == 404                       # no build for that car: nothing
+    assert json.load(open(os.path.join(_rx.FIRMWARE, "board-accord.json")))["have"] == "current-accord.1"
+    # the page: labels, names and owners
+    def _papi(path, body=None):
+        req = urllib.request.Request(_base + path, data=None if body is None else json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", "X-AirWatch": "1"})
+        with urllib.request.urlopen(req) as r:
+            return json.loads(r.read())
+    _papi("/api/cars", {"key": "", "name": "Element", "owner": "Alex"})
+    _cl = _papi("/api/cars", {"key": "accord", "name": "Accord", "owner": "Brittney"})
+    assert [(c["label"], c["owner"], c["first_drive"]) for c in _cl] == [("Element", "Alex", 1), ("Accord", "Brittney", 1000001)]
+    assert _cl[1]["build"]["build"] == "current-accord.1" and _cl[1]["runs"]["have"] == "current-accord.1"
+    _dl = {r["drive"]: r for r in _papi("/api/drives")}
+    assert (_dl[1000005]["label"], _dl[1000005]["owner"], _dl[272]["label"]) == ("Accord 5", "Brittney", "Element 272")
+    assert [r["drive"] for r in _papi("/api/drives")] == [1000005, 272]       # newest first by time
+    # deleting Accord drive 5 by its own number
+    _r = _papi("/api/drive/delete", {"drive": 1000005, "confirm": 5})
+    assert _r["records"] == 3, _r                                              # its mark, note and journal line
+    assert {m["drive"] for m in _rx.STORE.marks()} == {272}
+    # the builder: a car's file on top of secrets.h
+    _bs = _ilu.spec_from_file_location("aw_builder", os.path.join(os.path.dirname(os.path.abspath(__file__)), "builder", "builder.py"))
+    _bm = _ilu.module_from_spec(_bs)
+    _bs.loader.exec_module(_bm)
+    _cs = _bm.car_secrets(b'#define OLED_TALL 1\n', "accord", b'#define OLED_TALL 0\n#define CAR_NAME "x"\nint junk;\n#undef HOME_GATEWAY\n')
+    assert _cs.endswith(b'#undef OLED_TALL\n#define OLED_TALL 0\n#undef HOME_GATEWAY\n#undef CAR_NAME\n#define CAR_NAME "accord"\n')
+    assert b"junk" not in _cs
+    _srv.shutdown()
+    del os.environ["AIRWATCH_DB"]
+print("cars: own drive ranges, renumbered on arrival, per-car drive sync and builds, labels, delete, builder")

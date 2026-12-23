@@ -60,6 +60,8 @@ services:
       # Your secrets.h (the same file you flash with). It must exist before
       # the first start, or Docker makes an empty folder by that name.
       - ./secrets.h:/secrets/secrets.h:ro
+      # Several cars: one file per extra car (cars/accord.h ...), see README "Several cars"
+      - ./cars:/secrets/cars:ro
 
 # volumes:
 #   airwatch-db:
