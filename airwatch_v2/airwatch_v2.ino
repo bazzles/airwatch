@@ -239,6 +239,7 @@
 #include <soc/gpio_sig_map.h>
 #include <MD5Builder.h>
 #include "airwatch_link.h"   // the three-board link (Bluetooth and 5 GHz helper boards)
+#include "airwatch_netcfg.h" // a network's width and security, for the logs (also tested on a PC)
 #include "airwatch_match.h"  // pattern matcher and the fleet rules (also tested on a PC)
 #include "airwatch_room.h"   // room on the log partition (also tested on a PC)
 
@@ -890,6 +891,7 @@ struct Observation {
   uint8_t  ouis[OBS_MAX_VENDOR_OUIS * 3];
   uint8_t  detail[OBS_DETAIL_LEN];   // BLE: raw advert. Wi-Fi: WPS text, NUL-terminated
   uint32_t fp;             // Wi-Fi: layout fingerprint of its beacon / probe (0 = none)
+  NetCfg   net;            // Wi-Fi: channel width and security (beacon / probe answer)
   bool     phone;          // BLE: phone/earbud/tracker-type advert (in marks, not in samples)
   bool     hidden;         // Wi-Fi: beacon / probe answer of a hidden network
   uint8_t  apChannel;      // Wi-Fi: channel it says it is on (DS element), 0 = not given
@@ -919,6 +921,7 @@ struct RecentEntry {
   uint8_t  probedMask;     // bit i: it searched for recentProbes[slot][i] (probe request)
   uint8_t  joinedMask;     // bit i: it asked to join recentProbes[slot][i] (assoc / reassoc)
   uint32_t fp;             // Wi-Fi: layout fingerprint (see obsExtractIeDetail), 0 = none
+  NetCfg   net;            // Wi-Fi: channel width and security, 0 = not known
   bool     phone;          // BLE: phone-type advert: written in marks, left out of samples
   bool     hidden;         // Wi-Fi: a hidden network's beacon / probe answer
   uint8_t  apChannel;      // Wi-Fi: its own channel (DS element) - vs ch= the board was tuned to
@@ -3015,6 +3018,8 @@ static void obsExtractIeDetail(Observation& o, const uint8_t* ies, size_t len, b
     offset += 2 + static_cast<size_t>(tagLen);
   }
   if (fpAny) o.fp = fp ? fp : 1;
+  // mayTrimFcs = the capture is the whole frame (and len is without its FCS now)
+  if (o.kind & (OBS_BEACON | OBS_PROBE_RESP)) o.net = netCfgParse(ies, len, mayTrimFcs);
 }
 
 static void observeWifiFrame(const HeaderEvent& h, const uint8_t* ssid, size_t ssidLen,
@@ -3173,6 +3178,8 @@ static void recentNote(const Observation& o, uint32_t now) {
   if (o.hasPeer) { memcpy(e->peer, o.peer, 6); e->hasPeer = true; }
   if (o.ouiCount) { memcpy(e->ouis, o.ouis, sizeof(e->ouis)); e->ouiCount = o.ouiCount; }
   if (o.fp) e->fp = o.fp;
+  if (o.net.width)    e->net.width    = o.net.width;
+  if (o.net.security) e->net.security = o.net.security;
   if (o.phone) e->phone = true;   // sticky for this stay: one phone-type advert is enough
   if (o.hidden) e->hidden = true;
   if (o.apChannel) e->apChannel = o.apChannel;
@@ -3800,6 +3807,8 @@ static void printRecentDevice(Print& f, const RecentEntry& r, uint32_t now, bool
       }
     }
     if (r.fp) f.printf(" fp=%08lX", static_cast<unsigned long>(r.fp));
+    char net[32];
+    if (netCfgText(r.net, net)[0]) f.printf(" net=%s", net);   // channel width / security
     if (r.apChannel) f.printf(" apch=%u", static_cast<unsigned>(r.apChannel));   // its own channel
     if (r.hidden) f.print(" hidden=yes");
   }
