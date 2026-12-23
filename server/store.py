@@ -2188,16 +2188,12 @@ class Store:
                     v = self.vendor(l["mac"], l["cid"], l["adv"]).upper()
                     if any(h in v for h in POLICE_HINTS):
                         hinted.setdefault(l["mark_id"], set()).add(self.vendor(l["mac"], l["cid"], l["adv"]))
-            with_record = {r[0] for r in c.execute("SELECT DISTINCT drive FROM seen")}
-            stays = {}
-            if with_record:
-                for r in c.execute(f"SELECT drive, mac, start FROM seen WHERE drive IN ({_qs(sorted(with_record))})",
-                                   sorted(with_record)):
-                    stays.setdefault((r["drive"], r["mac"]), []).append(r["start"] or 0)
-                alerts = c.execute(f"SELECT drive, up, mac, src, ch FROM alerts WHERE tier IN {BEEP_SQL} "
-                                   f"AND drive IN ({_qs(sorted(with_record))})", sorted(with_record)).fetchall()
-            else:
-                alerts = []
+            with_record = c.execute("SELECT COUNT(DISTINCT drive) FROM seen").fetchone()[0]
+            # each alert with the start of its device's stay (the latest one begun by then):
+            # only alerting devices' rows, matched in SQLite (seen_mac index)
+            alerts = c.execute(f"SELECT a.src, a.ch, a.up, MAX(s.start) AS start FROM alerts a "
+                               f"JOIN seen s ON s.drive = a.drive AND s.mac = a.mac AND s.start <= COALESCE(a.up, 0) + 2 "
+                               f"WHERE a.tier IN {BEEP_SQL} GROUP BY a.id").fetchall()
 
         tot = {"police": 0, "hit": 0, "miss": 0, "nothing": 0, "false": 0, "quiet": 0}
         by_setup, by_band, misses, falses = {}, {}, [], []
@@ -2232,10 +2228,7 @@ class Store:
 
         delays = {}
         for a in alerts:
-            starts = [s for s in stays.get((a["drive"], a["mac"]), []) if s <= (a["up"] or 0) + 2]
-            if not starts:
-                continue
-            delays.setdefault(band(a["src"], a["ch"]), []).append(max(0, (a["up"] or 0) - max(starts)))
+            delays.setdefault(band(a["src"], a["ch"]), []).append(max(0, (a["up"] or 0) - (a["start"] or 0)))
 
         def pct(a, b):
             return round(100 * a / b) if b else None
@@ -2255,7 +2248,7 @@ class Store:
                 "by_setup": [dict(setup=k, hit_rate=pct(v["hit"], v["police"]), false_rate=pct(v["false"], v["nothing"]), **v)
                              for k, v in sorted(by_setup.items(), key=lambda kv: -(kv[1]["police"] + kv[1]["nothing"]))],
                 "hits_by_band": by_band,
-                "delay": {"drives": len(with_record), "by_band": {k: spread(v) for k, v in sorted(delays.items())}},
+                "delay": {"drives": with_record, "by_band": {k: spread(v) for k, v in sorted(delays.items())}},
                 "misses": sorted(misses, key=newest, reverse=True)[:40],
                 "false_alarms": sorted(falses, key=newest, reverse=True)[:40]}
 

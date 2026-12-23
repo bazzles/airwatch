@@ -817,7 +817,7 @@ function carsCard(cars){
    ${cars.map(c=>`<tr data-car="${esc(c.key)}"><td><input class="cn" value="${esc(c.name||"")}" placeholder="${esc(c.label)}" style="width:120px"></td>
     <td><input class="co" value="${esc(c.owner||"")}" style="width:120px"></td><td><code>${c.key?esc(c.key)+".h":"secrets.h"}</code></td>
     <td>from ${c.first_drive}</td><td><code>${esc(c.board||"")}</code></td>
-    <td>${c.key?(c.build?`${esc(c.build.build)}${c.runs?` <span class="msg">${c.runs.have===c.build.build?"installed":"board has "+esc(c.runs.have||"?")}</span>`:""}`:'<span class="msg">no build yet</span>'):'<span class="msg">see Firmware</span>'}</td>
+    <td>${c.key?(c.build?`<a href="firmware/current-${esc(c.key)}.bin" title="This car's own build, for a first install by USB or the board's update page">${esc(c.build.build)}</a>${c.runs?` <span class="msg">${c.runs.have===c.build.build?"installed":"board has "+esc(c.runs.have||"?")}</span>`:""}`:'<span class="msg">no build yet</span>'):'<span class="msg">see Firmware</span>'}</td>
     <td><button class="b" data-carsave="1">save</button></td></tr>`).join("")}</tbody></table></div></div>`}
 document.addEventListener("click",async ev=>{const b=ev.target.closest("[data-carsave]");if(!b)return;const tr=b.closest("tr");
   b.disabled=true;try{CARS=await post("api/cars",{key:tr.dataset.car,name:tr.querySelector(".cn").value,owner:tr.querySelector(".co").value});b.textContent="saved"}

@@ -1260,6 +1260,16 @@ with tempfile.TemporaryDirectory() as d:
     _cl = _papi("/api/cars", {"key": "accord", "name": "Accord", "owner": "Brittney"})
     assert [(c["label"], c["owner"], c["first_drive"]) for c in _cl] == [("Element", "Alex", 1), ("Accord", "Brittney", 1000001)]
     assert _cl[1]["build"]["build"] == "current-accord.1" and _cl[1]["runs"]["have"] == "current-accord.1"
+    # a car's own build by hand (first install), only for a car that exists
+    def _dl_fw(path):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(_base + path, headers={"X-AirWatch": "1"})) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, b""
+    assert _dl_fw("/firmware/current-accord.bin") == (200, b"ACCORD" * 100)
+    assert _dl_fw("/firmware/current.bin") == (200, b"FIRST" * 100)
+    assert _dl_fw("/firmware/current-civic.bin")[0] == 404 and _dl_fw("/firmware/current-..%2fx.bin")[0] == 404
     _dl = {r["drive"]: r for r in _papi("/api/drives")}
     assert (_dl[1000005]["label"], _dl[1000005]["owner"], _dl[272]["label"]) == ("Accord 5", "Brittney", "Element 272")
     assert [r["drive"] for r in _papi("/api/drives")] == [1000005, 272]       # newest first by time

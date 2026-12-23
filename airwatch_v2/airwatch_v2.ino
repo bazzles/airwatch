@@ -2869,13 +2869,13 @@ static void alertTick(uint32_t now) {
     for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
       TrackedDevice& d = deviceCache[i];
       if (!d.valid || d.suppressed || d.quietCap || d.echoOnly || d.tier != TIER_LOW || !d.role) continue;
-      if (!alertSoundAllowed(d, d.tier)) continue;      // ALERT_SOUND: a cluster is still MAYBE
       if ((now - d.lastSeen) >= PRESENCE_TIMEOUT_MS || !timeReached(now, d.holdUntil)) continue;
-      if (!d.cluster) {
+      if (!d.cluster) {                 // logged whatever ALERT_SOUND says: it only changes what is heard
         d.cluster = true;
         Console.printf("[ALERT] cruiser cluster: %s is in range with other police-type gear\n",
                        d.label ? d.label : "?");
       }
+      if (!alertSoundAllowed(d, d.tier)) continue;      // ALERT_SOUND: a cluster is still MAYBE
       if (!audioLead) {                 // a POLICE heartbeat, if any, stays in charge
         audioLead = &d;
         audioLeadLingering = (LINGER_MS != 0) && ((now - d.firstSeen) >= LINGER_MS);

@@ -1198,12 +1198,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Disposition", f'attachment; filename="{name}"')
             self.end_headers()
             return self.wfile.write(body)
-        if rel == "firmware/current.bin":   # for the first install by hand (board web page > update)
-            info = firmware_info()
+        m_fw = re.fullmatch(r"firmware/(current(?:-([a-z0-9_-]+))?)\.bin", rel)
+        if m_fw:      # for the first install by hand (board web page > update, or USB): any car's own build
+            target = m_fw.group(1)
+            if m_fw.group(2) is not None and m_fw.group(2) not in {c["key"] for c in cars_read() if c["key"]}:
+                return self.reply(404, "no such car")
+            info = firmware_info(target)
             if not info:
                 return self.reply(404, "no build yet")
             try:
-                with open(os.path.join(FIRMWARE, "current.bin"), "rb") as f:
+                with open(os.path.join(FIRMWARE, f"{target}.bin"), "rb") as f:
                     data = f.read()
             except OSError:
                 return self.reply(503, "build being replaced")
@@ -1213,7 +1217,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(len(data)))
-            self.send_header("Content-Disposition", f'attachment; filename="airwatch-{info["build"]}.bin"')
+            self.send_header("Content-Disposition", f'attachment; filename="airwatch-{target}-{info["build"]}.bin"')
             self.end_headers()
             return self.wfile.write(data)
         if rel == "files":

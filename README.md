@@ -1,7 +1,8 @@
 # AirWatch
 
-A passive 2.4 GHz Wi-Fi + Bluetooth LE detector for police equipment, built on a
-Seeed XIAO ESP32-S3. It sits on the dash, listens for the radios that patrol cars
+A passive Wi-Fi + Bluetooth LE detector for police equipment, built on a Seeed
+XIAO ESP32-S3: 2.4 GHz and Bluetooth on one board, or with two helper boards
+(full-time Bluetooth, and 5 GHz Wi-Fi on a XIAO ESP32-C5). It sits on the dash, listens for the radios that patrol cars
 and their gear carry (in-vehicle routers, body and fleet cameras, rugged laptops,
 TASER/Axon Bluetooth), and beeps when one is near. It has a mark button, so you
 can record what was really there; a log you can review later; optional GPS
@@ -160,7 +161,7 @@ Pins for the XIAO ESP32-S3.
 | GPS TX | GPS VCC to 3V3. GPS RX stays unconnected. | D7 (GPIO44) |
 | Antenna | U.FL pigtail | antenna socket |
 
-Planned three-board version (a second XIAO for Bluetooth, an S3, C3 or C6, and a
+Three-board version (a second XIAO for Bluetooth, an S3, C3 or C6, and a
 XIAO ESP32-C5 for 5 GHz, side by side on one perfboard; same pins for the parts above):
 [docs/perfboard.md](docs/perfboard.md). Bench tests for the new boards: [bench/](bench/).
 
@@ -1021,7 +1022,8 @@ police units, quiet lists, the full record) learns from all of them together.
 
 - The builder makes `current-<car>.bin` from each file (with `CAR_NAME` set to
   the file's name), within a minute of a change. Flash a new car's board by
-  USB once with its own build; after that it updates itself at home like the
+  USB once with its own build (the review page's Cars card links each car's
+  build for download); after that it updates itself at home like the
   first car, and the receiver hands each board only its own car's build.
 - On the receiver each car's drives get their own range of numbers (the
   second car's from 1,000,001), so two cars driving at once never mix. Names
