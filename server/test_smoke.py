@@ -1289,6 +1289,35 @@ with tempfile.TemporaryDirectory() as d:
     _blk = lambda t: b"AZ\x01\x00" + len(_z.compress(t)).to_bytes(4, "little") + _z.compress(t)
     _t, _i2 = _rx.zlog_unpack(_blk(b"x" * 1000) + _blk(b"y" * 1000), 1500)
     assert _i2.get("over") and _t.startswith(b"x" * 1000) and len(_t) <= 1500, (_i2, len(_t))
+# net=: a network's settings, with its maker, are one more detail the finder counts,
+# in marks and in the full record alike
+with tempfile.TemporaryDirectory() as _d:
+    _files = {
+        "120000_drive500_marks.log":
+            "#MARK drive=500 mark=1 saw=POLICE type=NO_ALERT uptime=900s heard=3 obs_dropped=0 time=2026-12-01T12:15:00Z lat=40.6 lon=-75.4 mph=5 alerting=NONE\n"
+            'WIFI 00:30:44:AA:00:01 frames=B ch=149 rssi=-60 secs=9 ago=500ms first=9000ms net=20/psk apch=149 hidden=yes\n'
+            'WIFI 02:30:44:AA:00:02 frames=B ch=149 rssi=-60 secs=9 ago=500ms first=9000ms net=20/psk apch=149 hidden=yes\n'
+            'WIFI 00:30:44:AA:00:03 frames=B ch=6 rssi=-60 secs=9 ago=500ms first=9000ms ssid="Bus" net=40/open apch=6\n'
+            'WIFI 00:30:44:AA:00:04 frames=D ch=6 rssi=-60 secs=9 ago=500ms first=9000ms\n',
+        "120000_drive501_seen.log":
+            "#SEEN drive=501 uptime=2000s time=2026-12-02T12:00:00Z\n"
+            'WIFI 00:30:44:BB:00:01 frames=B ch=6 rssi=-70 secs=9 start=600s dur=20s best_at=605s ssid="Truck" net=40/open apch=6\n',
+    }
+    os.makedirs(os.path.join(_d, "2026-12-01"))
+    for _n, _t in _files.items():
+        with open(os.path.join(_d, "2026-12-01", _n), "w") as _f:
+            _f.write(_t)
+    _v = Vendors(_d, log=lambda *a: None)
+    _v.mac["003044"] = "Cradlepoint"
+    _s = Store(_d, _v, log=lambda *a: None)
+    _s.ingest_all()
+    _r = {c["value"]: c for c in _s.finder()["candidates"] if c["type"] == "Router settings"}
+    assert set(_r) == {"Cradlepoint: 5 GHz 20/psk, hidden", "Cradlepoint: 2.4 GHz 40/open"}, _r
+    _ax = _r["Cradlepoint: 5 GHz 20/psk, hidden"]     # its extra network (local address bit set) too
+    assert (_ax["devices"], _ax["random_addresses"], _ax["base_hits"]) == (1, 1, 0), _ax
+    assert _r["Cradlepoint: 2.4 GHz 40/open"]["base_hits"] >= 1, _r        # the truck in the full record
+    print("router settings: counted with their maker, in marks and the full record")
+
 print("review fixes: deletes reach the running copies; unpacking stops at its limit")
 
 # The full record in the analyses, and several cars / a missing 5 GHz board.

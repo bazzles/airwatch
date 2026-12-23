@@ -20,7 +20,7 @@ import time
 import fleet
 import logparse
 
-SCHEMA_VERSION = 13   # 13: rebuilt once so rows of records the first drive delete moved away (whole files) go too
+SCHEMA_VERSION = 14   # 14: net= (a network's channel width and security)
 # (the full record's table, seen, is new in the same layout: created on start, nothing to rebuild)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS lines(
   ssid TEXT, name TEXT, cid TEXT, svc TEXT, wps TEXT, vie TEXT, frames TEXT, peer TEXT,
   secs INT, first_ms INT, addr TEXT, adv TEXT, alerted TEXT, tier TEXT, src TEXT, label TEXT,
   why TEXT, at_lat REAL, at_lon REAL, at_mph REAL, ago_ms INT, tl TEXT,
-  from_lat REAL, from_lon REAL, to_lat REAL, to_lon REAL, probes TEXT, joined TEXT, fp TEXT, apch INT, hidden INT, raw TEXT);
+  from_lat REAL, from_lon REAL, to_lat REAL, to_lon REAL, probes TEXT, joined TEXT, fp TEXT, net TEXT, apch INT, hidden INT, raw TEXT);
 CREATE INDEX IF NOT EXISTS lines_mac ON lines(mac);
 CREATE INDEX IF NOT EXISTS lines_mark ON lines(mark_id);
 CREATE INDEX IF NOT EXISTS lines_kind ON lines(kind, tier);
@@ -52,7 +52,7 @@ CREATE INDEX IF NOT EXISTS alerts_tier ON alerts(tier);
 CREATE TABLE IF NOT EXISTS seen(
   id INTEGER PRIMARY KEY, drive INT, kind TEXT, mac TEXT, start INT, dur INT, best_at INT, t0 REAL,
   best INT, secs INT, ch INT, apch INT, frames TEXT, ssid TEXT, name TEXT, addr TEXT, cid TEXT, svc TEXT,
-  adv TEXT, wps TEXT, vie TEXT, fp TEXT, peer TEXT, probes TEXT, joined TEXT, hidden INT, phone INT,
+  adv TEXT, wps TEXT, vie TEXT, fp TEXT, net TEXT, peer TEXT, probes TEXT, joined TEXT, hidden INT, phone INT,
   lat REAL, lon REAL, mph REAL, from_lat REAL, from_lon REAL, ongoing INT, cut INT,
   UNIQUE(drive, kind, mac, start));
 CREATE INDEX IF NOT EXISTS seen_mac ON seen(mac);
@@ -60,7 +60,7 @@ CREATE INDEX IF NOT EXISTS seen_drive ON seen(drive);
 """
 
 SEEN_COLS = ("drive", "kind", "mac", "start", "dur", "best_at", "t0", "best", "secs", "ch", "apch", "frames",
-             "ssid", "name", "addr", "cid", "svc", "adv", "wps", "vie", "fp", "peer", "probes", "joined",
+             "ssid", "name", "addr", "cid", "svc", "adv", "wps", "vie", "fp", "net", "peer", "probes", "joined",
              "hidden", "phone", "lat", "lon", "mph", "from_lat", "from_lon", "ongoing", "cut")
 
 KINDS = {("POLICE", "DURING_ALERT"): "hit", ("POLICE", "NO_ALERT"): "miss",
@@ -392,7 +392,7 @@ def common_hint(typ, val):
         cid = v.split(":")[0].upper()
         if cid in _CONSUMER_CID:
             return "consumer", f"{_CONSUMER_CID[cid]}: in most phones / gadgets"
-    elif typ == "Vendor" and _CONSUMER_VENDOR.search(v):
+    elif typ in ("Vendor", "Router settings") and _CONSUMER_VENDOR.search(v):
         return "consumer", "consumer electronics maker"
     return None, None
 
@@ -914,8 +914,8 @@ class Store:
                     c.executemany(
                         "INSERT INTO lines(mark_id,kind,mac,rssi,best,ch,ssid,name,cid,svc,wps,vie,frames,peer,"
                         "secs,first_ms,addr,adv,alerted,tier,src,label,why,at_lat,at_lon,at_mph,ago_ms,tl,"
-                        "from_lat,from_lon,to_lat,to_lon,probes,joined,fp,apch,hidden,raw) "
-                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        "from_lat,from_lon,to_lat,to_lon,probes,joined,fp,net,apch,hidden,raw) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         [(mid, l["kind"], l["mac"], l["rssi"], l["best"], l["ch"], l["ssid"], l["name"],
                           l["cid"], l["svc"], l["wps"], l["vie"], l["frames"], l["peer"], l["secs"],
                           l["first_ms"], l["addr"], l["adv"], l["alerted"], l["tier"], l["src"], l["label"],
@@ -923,7 +923,7 @@ class Store:
                           json.dumps(l["tl"]) if l["tl"] else None, *l["from"], *l["to"],
                           "|".join(l["probes"]) if l["probes"] else None,
                           "|".join(l["joined"]) if l["joined"] else None,
-                          None if bad_ie else l["fp"], l["apch"],
+                          None if bad_ie else l["fp"], l["net"], l["apch"],
                           0 if bad_ie else int(l["hidden"]), l["raw"])
                          for l in m["lines"]])
                 c.executemany("INSERT OR IGNORE INTO notes(drive,mark,saw,text,raw) VALUES(?,?,?,?,?)",
@@ -2227,6 +2227,19 @@ class Store:
                     keys.append(("Beacon vendor code", o.upper()))
             if l["fp"]:
                 keys.append(("Wi-Fi fingerprint", l["fp"]))
+            if l["net"]:
+                # The maker with how its network is set up: "Cradlepoint: 5 GHz 20/psk, hidden".
+                # Axon tells agencies to set the in-car camera network up as 5 GHz, 20 MHz,
+                # WPA2 with a password. An extra network of a router has the same address
+                # with the "local" bit set: its maker is read without it.
+                mac = l["mac"]
+                v = self.vendors.for_mac(mac)
+                if v == "(random)":
+                    v = self.vendors.for_mac(f"{int(mac[:2], 16) & ~2:02X}{mac[2:]}")
+                ch = l["apch"] or l["ch"]
+                if v and v != "(random)" and ch:
+                    keys.append(("Router settings", f"{v}: {'5' if ch > 14 else '2.4'} GHz {l['net']}"
+                                                    + (", hidden" if l["hidden"] else "")))
         else:
             if l["name"] and len(re.sub(r"[^0-9A-Za-z]", "", l["name"])) >= 3:   # not "." junk
                 keys.append(("Bluetooth name", l["name"]))
@@ -2267,13 +2280,13 @@ class Store:
                 bad[a["drive"]] = bad.get(a["drive"], 0) | bits(a["up"] - 15, a["up"] + (a["dur"] or 0) + 15)
         windows, feats, memo = {}, {}, {}
         for r in c.execute("SELECT drive, kind, mac, start, dur, ssid, name, cid, svc, adv, wps, vie, fp, frames, "
-                           "probes, joined, phone, addr FROM seen WHERE start >= ?", (SINCE_START_S,)):
+                           "probes, joined, phone, addr, net, ch, apch, hidden FROM seen WHERE start >= ?", (SINCE_START_S,)):
             ws = bits(r["start"], r["start"] + (r["dur"] or 0)) & ~bad.get(r["drive"], 0)
             if not ws:
                 continue
             windows[r["drive"]] = windows.get(r["drive"], 0) | ws
             sig = (r["kind"], r["mac"], r["ssid"], r["name"], r["cid"], r["adv"], r["wps"], r["vie"], r["fp"],
-                   r["frames"], r["probes"], r["joined"])
+                   r["frames"], r["probes"], r["joined"], r["net"], r["ch"], r["apch"], r["hidden"])
             keys = memo.get(sig)
             if keys is None:                 # probes / joined stay "|"-joined, as in lines
                 if len(memo) >= 20000:       # mostly addresses never heard again: don't keep them all
@@ -2309,7 +2322,7 @@ class Store:
             logs_joins = {i for i, m in snaps.items() if "phone_shed=" in (m["header"] or "")}
             feats = {}   # (type, value) -> {"police": set(mark ids), "base": set(mark ids), "ex": [...], "caught": bool}
             cols = ("SELECT mark_id, kind, mac, rssi, ssid, name, cid, svc, adv, wps, vie, frames, probes, "
-                    "joined, fp, alerted, addr, first_ms FROM lines WHERE kind IN ('WIFI','BLE')")
+                    "joined, fp, alerted, addr, first_ms, net, ch, apch, hidden FROM lines WHERE kind IN ('WIFI','BLE')")
             # The police presses first: only what was heard there can be a candidate,
             # so the rest is counted for those features alone.
             at_police = (l for p in _parts(sorted(police))
@@ -2424,6 +2437,8 @@ class Store:
             return f'{{"{q(val)}", "<label>", CAT_LOW_CONF, MATCH_SUBSTRING}},   // bleNameTargets'
         if typ == "Microsoft device":
             return "(review hint only: the address changes, so the board cannot alert on it)"
+        if typ == "Router settings":
+            return "(logged for comparison only: no table for it; ask Claude)"
         if typ == "Vendor":
             pre = sorted({m.replace(":", "")[:6] for m in macs if not is_random(m)})
             return " ".join(f'{{0x{p}ULL, 24, "<label>", CAT_LOW_CONF}},' for p in pre[:3]) + "   // prefixTargets"

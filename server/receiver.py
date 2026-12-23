@@ -466,10 +466,10 @@ def record_drive(first):
 
 def moved_name(name, first):
     """The file name for records moved out of an upload: its time and kind, the
-    drive they belong to, and "deleted" with the time now. The file they came from
+    drive they belong to, and "deleted" with the time now (to the microsecond: two deletes in a row differ). The file they came from
     can still be there with other drives' records: moved back under the same name,
     these would have replaced it (and would not have been read again)."""
-    drive, stamp = record_drive(first), now_local().strftime("%Y%m%d%H%M%S")
+    drive, stamp = record_drive(first), now_local().strftime("%Y%m%d%H%M%S%f")
     if drive is not None:
         name = re.sub(r"_drive\d+_", f"_drive{drive}_", name, count=1)
     return re.sub(r"(_(?:review_)?[a-z]+(?:[-_.]\d+)?\.log)$", rf"_deleted{stamp}\1", name, count=1)
