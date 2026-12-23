@@ -94,6 +94,12 @@ jobs:
           g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/sig_test tools/sig_test.cpp
           /tmp/sig_test
 
+      - name: Room on the log partition (the board's own rules against tools/room_test.cpp)
+        if: matrix.config == 'no-secrets' && !cancelled()
+        run: |
+          g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/room_test tools/room_test.cpp
+          /tmp/room_test
+
       - name: No repeat beeps while stopped (the board's own rule against tools/hush_test.cpp)
         if: matrix.config == 'no-secrets' && !cancelled()
         run: |
