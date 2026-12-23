@@ -93,6 +93,12 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
   heard without its network name, the board stays on that channel ~150 ms
   longer (once per stop), so the next beacon shows the name. That name is also
   what lets Fire/EMS be silenced.
+- **Tracking.** While a Wi-Fi target waits for its name, or leads an alert,
+  its channel (where its signal was strongest) gets a short extra visit
+  (~150 ms) after every sweep stop, for up to 10 s per device: more sightings
+  for the name, the heartbeat and presence, while the sweep keeps about five
+  eighths of the time. A 5 GHz target
+  is revisited the same way by the 5 GHz board, at the main board's request.
 - **Fleet filter.** Fire, EMS, transit and school-bus routers are recognised by
   their network names and silenced, along with their sibling radios. A
   police-specific signature always wins, and so does a police agency's name
@@ -698,7 +704,7 @@ Three boards, one job each, managed as one device:
 |---|---|---|---|
 | Main (XIAO ESP32-S3, PSRAM) | `airwatch_v2/` | 2.4 GHz Wi-Fi, full time | GPS, screen, button, alerts, logs, home sync, updates for all three |
 | Bluetooth (XIAO ESP32-S3, C3 or C6) | `airwatch_bt/` | Bluetooth LE, full time, passive | sends every advert to the main board |
-| 5 GHz (XIAO ESP32-C5) | `airwatch_c5/` | 5 GHz Wi-Fi (36-48, 149-165, one radar channel per round) | sends what it hears to the main board |
+| 5 GHz (XIAO ESP32-C5) | `airwatch_c5/` | 5 GHz Wi-Fi (36-48, 149-165 at 120 ms a stop, one radar channel after each round; revisits a target's channel when the main board asks) | sends what it hears to the main board |
 
 - **The helpers only listen and forward.** The main board runs what they send
   through the same matching as its own radio: the signatures, the Fire/EMS

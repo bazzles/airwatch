@@ -9,8 +9,10 @@
  * It never transmits: listen-only mode on 5 GHz, it never joins a network.
  * Fit a DUAL-BAND antenna (2.4/5 GHz).
  *
- * Channels: the ones vehicle routers use (36-48, 149-165), plus one of the
- * radar-shared (DFS) channels after each round, 150 ms each (a round ~1.5 s).
+ * Channels: the ones vehicle routers use (36-48, 149-165), 120 ms each (a
+ * round ~1.1 s), plus one of the radar-shared (DFS) channels after each
+ * round; and a target's channel between the others while the main board asks
+ * (LinkConfig.focus5g).
  *
  * First install by USB (once; after that the main board updates it at home):
  *   arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C5 --upload -p PORT airwatch_c5
@@ -34,8 +36,18 @@
 static const uint8_t BASE_CH[] = {36, 40, 44, 48, 149, 153, 157, 161, 165};
 static const uint8_t DFS_CH[]  = {52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144};
 constexpr size_t NUM_BASE = sizeof(BASE_CH), NUM_DFS = sizeof(DFS_CH);
-constexpr uint32_t DWELL_MS = 150;     // > one beacon interval (102.4 ms)
+constexpr uint32_t DWELL_MS = 120;     // > one beacon interval (102.4 ms) + the channel change; no Bluetooth sharing the radio here
+// Radar (DFS) channels: one per DFS_EVERY rounds (1 = after every round). Each
+// is revisited only every 16 rounds; a larger DFS_EVERY gives the base
+// channels more of the time (moving routers rarely use radar channels).
+constexpr uint32_t DFS_EVERY = 1;     // every round, as before (tools/sched_sim.py: no case worse, ch100 0.33 -> 0.39 at 10 s)
 static bool dfsOn = true;
+// Focus (LinkConfig.focus5g): a channel the main board wants revisited between
+// the other stops, for a target it is waiting on or alerting on.
+static uint8_t  focusCh = 0;
+static uint32_t focusAt = 0;           // millis() of the last CONFIG that set it
+static uint32_t focusStops = 0;
+static uint8_t  refusedFocus = 0;      // a focus channel the radio refused: not tried again while asked for
 static uint8_t lockedCh = 0;           // 0 = cycle
 static volatile uint8_t curCh = 36;
 static volatile uint32_t perCh[166];
@@ -161,17 +173,42 @@ static void helperListenStop() {
   hListening = false;
 }
 
-static void helperConfig(const LinkConfig&) {}   // nothing to set on this board yet
+static void helperConfig(const LinkConfig& c) {
+  const uint8_t ch = (c.focus5g >= 32 && link5gIndex(c.focus5g) >= 0) ? c.focus5g : 0;
+  if (ch != focusCh) refusedFocus = 0;
+  focusCh = ch;
+  focusAt = millis();
+}
 
 static void hop(uint32_t now) {
   static uint32_t lastHop = 0;
-  static size_t baseIdx = 0, dfsIdx = 0;
+  static size_t baseIdx = 0, dfsIdx = 0, rounds = 0;
+  static bool onFocus = false;         // this stop was a focus visit
   if (lockedCh || hUpdating || now - lastHop < DWELL_MS) return;
   lastHop = now;
+  // signed: focusAt can be a moment after `now` (set by a CONFIG handled since)
+  const uint8_t focus = (focusCh && static_cast<int32_t>(now - focusAt) < static_cast<int32_t>(LINK_FOCUS_TTL_MS) &&
+                         focusCh != refusedFocus) ? focusCh : 0;
+  // After a cycle stop, the focus channel first, unless the radio is on it
+  // already or the cycle goes there next.
+  // (At the end of a round the next stop is base 36 or a radar channel: both counted.)
+  const uint8_t nextCycle = baseIdx < NUM_BASE ? BASE_CH[baseIdx]
+                          : (dfsOn && ((rounds + 1) % DFS_EVERY) == 0) ? DFS_CH[dfsIdx] : BASE_CH[0];
+  if (focus && !onFocus && focus != curCh && focus != nextCycle) {
+    onFocus = true;
+    if (setChannel(focus)) { ++focusStops; return; }
+    refusedFocus = focus;              // carry on with the cycle at once
+  }
+  onFocus = false;
   uint8_t ch;
-  if (baseIdx < NUM_BASE) ch = BASE_CH[baseIdx++];
-  else { ch = DFS_CH[dfsIdx]; dfsIdx = (dfsIdx + 1) % NUM_DFS; baseIdx = 0; }
-  if (baseIdx >= NUM_BASE && !dfsOn) baseIdx = 0;
+  if (baseIdx < NUM_BASE) {
+    ch = BASE_CH[baseIdx++];
+  } else if (dfsOn && (++rounds % DFS_EVERY) == 0) {   // the end of a round: now and then a radar channel
+    ch = DFS_CH[dfsIdx]; dfsIdx = (dfsIdx + 1) % NUM_DFS; baseIdx = 0;
+  } else {
+    baseIdx = 0;
+    ch = BASE_CH[baseIdx++];
+  }
   if (!setChannel(ch)) {               // stayed on the last one: that channel was not covered this time
     ++hChFail;
     const int i = link5gIndex(ch);
@@ -199,11 +236,13 @@ static void summary(uint32_t now) {
   const float secs = (now - lastAt) / 1000.0f;
   const uint32_t heard = hHeard, sent = hSent;
   Serial.printf("[5G] %.0f frames/s heard, %.0f/s sent, repeats left out %lu, lost %lu, cut short %lu, setup %s, "
-                "channel changes refused %lu, %s on %u, main board %s, build %s, free %u KB\n",
+                "channel changes refused %lu, %s on %u, focus %u (visits %lu), main board %s, build %s, free %u KB\n",
                 lastAt ? (heard - lastHeard) / secs : 0.0f, lastAt ? (sent - lastSent) / secs : 0.0f,
                 static_cast<unsigned long>(hShed), static_cast<unsigned long>(hDropped),
                 static_cast<unsigned long>(hCut), linkSetupName(hSetup), static_cast<unsigned long>(hChFail),
                 hListening ? (lockedCh ? "staying" : "cycling") : "NOT listening", static_cast<unsigned>(curCh),
+                static_cast<unsigned>(focusCh && static_cast<int32_t>(now - focusAt) < static_cast<int32_t>(LINK_FOCUS_TTL_MS) ? focusCh : 0),
+                static_cast<unsigned long>(focusStops),
                 hConfigAt && static_cast<int32_t>(now - hConfigAt) < 12000 ? "connected" : "not heard",
                 AIRWATCH_BUILD, static_cast<unsigned>(ESP.getFreeHeap() / 1024));
   Serial.print(F("[5G] frames per channel:"));

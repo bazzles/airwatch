@@ -372,7 +372,7 @@ async board(){
     <td>${helperCell(d)}</td></tr>`).join("")}</tbody></table></div>`
    :'<p class="msg">Nothing recorded yet. (From this firmware version on, every mark and sample carries these numbers.)</p>'}</div>
    <div class="card"><b>Wi-Fi channels heard</b>${help(`Networks by the channel they say they're on, and how many were only caught while the board
-   listened on a neighbouring channel ("off-centre"). 2.4 GHz: the main board stops on 1, 3, 6, 9 and 11; many devices on 2, 4, 5, 7, 8 or 10 with few caught would say the plan misses them. 5 GHz (36 and up, three-board build): the 5 GHz board cycles 36-48 and 149-165, plus one radar channel (52-144) per round.`)}
+   listened on a neighbouring channel ("off-centre"). 2.4 GHz: the main board stops on 1, 3, 6, 9 and 11; many devices on 2, 4, 5, 7, 8 or 10 with few caught would say the plan misses them. 5 GHz (36 and up, three-board build): the 5 GHz board cycles 36-48 and 149-165, at 120 ms a stop, plus one radar channel (52-144) every fourth round, and revisits a target's channel when the main board asks.`)}
    ${chs.length?`<div class="scroll"><table><tbody><tr><td class="msg">channel</td>${chs.map(c=>`<td><b>${c.channel}</b></td>`).join("")}</tr>
     <tr><td class="msg">devices</td>${chs.map(c=>`<td>${c.devices}</td>`).join("")}</tr>
     <tr><td class="msg">off-centre</td>${chs.map(c=>`<td>${c.off_centre}</td>`).join("")}</tr></tbody></table></div>`
