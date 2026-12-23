@@ -674,6 +674,8 @@ import importlib.util as _ilu
 _spec = _ilu.spec_from_file_location("airwatch_mcp", os.path.join(_root, "mcp", "airwatch_mcp.py"))
 _mcp = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_mcp)
 assert set(_mcp.POLICE_HINTS) == set(_st.POLICE_HINTS), set(_st.POLICE_HINTS) ^ set(_mcp.POLICE_HINTS)
+_two = [{"drive": _st.CAR_SPAN + n} for n in range(30, 0, -1)] + [{"drive": n} for n in range(271, 241, -1)]
+assert [r["drive"] for r in _mcp.per_car(_two, 2)] == [_st.CAR_SPAN + 30, _st.CAR_SPAN + 29, 271, 270]   # both cars
 print("MCP police hints match the store's")
 
 # The review page's police-maker hints are the store's too, and the sibling

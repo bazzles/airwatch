@@ -162,7 +162,7 @@ def worth(l):
 def t_overview():
     s, fw = get("api/summary"), get("api/firmware")
     aq = get("api/autoquiet")
-    return {"summary": s, "firmware": fw, "capture_health_latest": get("api/drops")[:5],
+    return {"summary": s, "firmware": fw, "capture_health_latest": per_car(get("api/drops"), 5),
             "resets_latest": get("api/resets")[:10], "home_wifi_log_latest": get("api/homelog")[:10],
             "auto_quiet": len(aq.get("auto", [])), "le_sites": len(aq.get("sites", [])),
             "kept_alerting": aq.get("keep", []), "quiet_by_hand": len(get("api/quiet"))}
@@ -266,8 +266,20 @@ def t_moving(limit=30):
     return get("api/moves")[:limit]
 
 
+def per_car(rows, n):
+    """The first n rows of each car. Each car numbers its drives in its own million
+    (server/store.py CAR_SPAN), so cutting the whole list would show one car only."""
+    out, have = [], {}
+    for r in rows:
+        car = (r.get("drive") or 0) // 1_000_000
+        have[car] = have.get(car, 0) + 1
+        if have[car] <= n:
+            out.append(r)
+    return out
+
+
 def t_health(limit=20):
-    return {"capture_health": get("api/drops")[:limit], "channels": get("api/channels"), "resets": get("api/resets")[:limit],
+    return {"capture_health": per_car(get("api/drops"), limit), "channels": get("api/channels"), "resets": get("api/resets")[:limit],
             "arrivals": get("api/arrivals")[:limit]}
 
 
