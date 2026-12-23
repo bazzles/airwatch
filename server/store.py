@@ -2296,7 +2296,7 @@ class Store:
                 per = feats.setdefault(k, {})
                 per[r["drive"]] = per.get(r["drive"], 0) | ws
         count = lambda per: sum(bin(b).count("1") for b in per.values())
-        return count(windows), {k: count(per) for k, per in feats.items()}
+        return ({d: count({d: b}) for d, b in windows.items()}, {k: count(per) for k, per in feats.items()})
 
     @cached
     def finder(self):
@@ -2351,12 +2351,19 @@ class Store:
                     if mid in police and len(e["ex"]) < 3:
                         m = snaps[mid]
                         e["ex"].append({"mac": l["mac"], "rssi": l["rssi"], "drive": m["drive"], "mark": m["mark"]})
-            n_seen_w, seen_feats = self._seen_baseline(c, seen_drives, snaps, police, unsure, nothing, feats)
+            seen_w, seen_feats = self._seen_baseline(c, seen_drives, snaps, police, unsure, nothing, feats)
+            # Boards log net= from some version on: router settings are compared among those drives only
+            net_drives = {r[0] for r in c.execute("SELECT DISTINCT m.drive FROM lines l JOIN marks m ON m.id = l.mark_id "
+                                                  "WHERE l.net IS NOT NULL UNION SELECT DISTINCT drive FROM seen WHERE net IS NOT NULL")}
         enc = encounters(snaps.values())
         n_pol, n_base = len({enc[i] for i in police}), len({enc[i] for i in base})
         n_nothing = len({enc[i] for i in nothing})
         base_marks = {i for i in base if snaps[i]["saw"] != "AUTO"}
         n_base_marks = len({enc[i] for i in base_marks})
+        n_seen_w = sum(seen_w.values())
+        on_net = lambda ids: len({enc[i] for i in ids if snaps[i]["drive"] in net_drives})
+        net_pol, net_base, net_nothing = on_net(police), on_net(base), on_net(nothing)
+        net_seen_w = sum(n for d, n in seen_w.items() if d in net_drives)
         out = []
         for (typ, val), e in feats.items():
             pol_e = {enc[i] for i in e["police"]}
@@ -2366,6 +2373,9 @@ class Store:
                 base_e, n_b = {enc[i] for i in e["base"]}, n_base
             base_hits = len(base_e) + seen_feats.get((typ, val), 0)   # the record's windows, counted with the snapshots
             n_b += n_seen_w
+            n_p, n_no = n_pol, n_nothing
+            if typ == "Router settings":
+                n_p, n_b, n_no = net_pol, net_base + net_seen_w, net_nothing
             nothing_e = {enc[i] for i in e["base"] & nothing}         # you looked, and there was no police
             # separate places (500 m apart) among the police sightings it was heard at
             # (marks without a GPS fix count together as at most one extra place)
@@ -2379,7 +2389,7 @@ class Store:
             if no_fix:
                 places.append(None)
             drives = {snaps[i]["drive"] for i in e["police"]}
-            rate_p = len(pol_e) / max(n_pol, 1)
+            rate_p = len(pol_e) / max(n_p, 1)
             rate_b = (base_hits + 0.5) / (n_b + 1)
             lift = rate_p / rate_b
             # How much MORE common at police sightings than elsewhere, then how
@@ -2399,7 +2409,7 @@ class Store:
             out.append({"type": typ, "value": val, "label": self._feature_label(typ, val),
                         "places": len(places), "drives": sorted(drives), "police_marks": len(pol_e),
                         "police_presses": len(e["police"]), "base_hits": base_hits, "base_of": n_b,
-                        "nothing_marks": len(nothing_e), "nothing_of": n_nothing,
+                        "nothing_marks": len(nothing_e), "nothing_of": n_no,
                         "lift": round(lift, 1), "score": round(score, 2),
                         "caught": e["caught"], "devices": len(e["macs"]) - rnd, "random_addresses": rnd,
                         "common": common, "common_why": why_common, "examples": e["ex"],

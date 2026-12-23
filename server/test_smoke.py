@@ -1316,7 +1316,25 @@ with tempfile.TemporaryDirectory() as _d:
     _ax = _r["Cradlepoint: 5 GHz 20/psk, hidden"]     # its extra network (local address bit set) too
     assert (_ax["devices"], _ax["random_addresses"], _ax["base_hits"]) == (1, 1, 0), _ax
     assert _r["Cradlepoint: 2.4 GHz 40/open"]["base_hits"] >= 1, _r        # the truck in the full record
-    print("router settings: counted with their maker, in marks and the full record")
+    # drives from before net= was logged, with the same routers and police presses of
+    # their own: they say nothing about the settings, so its numbers do not move
+    _was = {k: (c["lift"], c["score"], c["base_of"], c["nothing_of"]) for k, c in _r.items()}
+    for _dr in range(510, 516):
+        for _n, _t in ((f"120000_drive{_dr}_marks.log",
+                        f"#MARK drive={_dr} mark=1 saw=POLICE type=NO_ALERT uptime=900s heard=1 obs_dropped=0 time=2026-11-{_dr - 500}T12:15:00Z lat=40.6 lon=-75.4 mph=5 alerting=NONE\n"
+                        "WIFI 00:30:44:CC:00:01 frames=B ch=149 rssi=-60 secs=9 ago=500ms first=9000ms apch=149 hidden=yes\n"
+                        f"#MARK drive={_dr} mark=2 saw=NOTHING type=NO_ALERT uptime=3000s heard=0 obs_dropped=0 time=2026-11-{_dr - 500}T12:50:00Z lat=40.7 lon=-75.4 mph=5 alerting=NONE\n"),
+                       (f"120000_drive{_dr}_seen.log",
+                        f"#SEEN drive={_dr} uptime=4000s time=2026-11-{_dr - 500}T13:00:00Z\n"
+                        'WIFI 00:30:44:BB:00:02 frames=B ch=6 rssi=-70 secs=9 start=1500s dur=900s best_at=1505s ssid="Truck" apch=6\n')):
+            with open(os.path.join(_d, "2026-12-01", _n), "w") as _f:
+                _f.write(_t)
+    _s.ingest_all()
+    _all = _s.finder()["candidates"]
+    assert {c["value"]: (c["lift"], c["score"], c["base_of"], c["nothing_of"])
+            for c in _all if c["type"] == "Router settings"} == _was
+    assert any(c["type"] == "Vendor" and c["base_of"] > 100 for c in _all)
+    print("router settings: counted with their maker, in marks and the full record, among drives that logged them")
 
 print("review fixes: deletes reach the running copies; unpacking stops at its limit")
 
