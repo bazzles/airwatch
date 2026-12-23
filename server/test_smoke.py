@@ -56,6 +56,9 @@ for _l, (_eq, _, _) in LABELS.items():
                 assert strength(_t, _ev, _l) != "police equipment ID", (_l, _t, _ev)
 assert strength("HIGH", "Wi-Fi network name", "VA State Police") == "agency network"
 assert strength("HIGH", "Wi-Fi address", "Axon") == "police equipment ID"
+# a rugged laptop identified is the equipment, not the agency; a known unit is learned, not a signature
+assert strength("HIGH", "WPS", "Panasonic Toughbook") == "equipment family" == strength("HIGH", "WPS", "Getac System HW")
+assert strength("HIGH", "Wi-Fi address", "Known police unit") == "known unit"
 assert strength("HIGH", "Wi-Fi address", "Axon? (WNC)") == "possible"           # uncertain ID: never more
 assert strength("HIGH", "Wi-Fi address + network name", "Police Dept") == "police-type name"
 assert strength("LOW", "echo only", "Axon") == "indirect" and strength("HIGH", "BT company", "Axon/TASER BLE") == "maker code only"
@@ -99,6 +102,10 @@ with tempfile.TemporaryDirectory() as d:
     assert "GRTC-MT Wifi" in s.export([7])
     sc = {r["label"]: r for r in s.scorecard()}
     assert sc["Cradlepoint GW"]["alerts"] == 1 and sc["Cradlepoint GW"]["confirmed"] == 1
+    assert sc["Cradlepoint GW"]["strength"] == "possible" and sc["Cradlepoint GW"]["equipment"] == "Cellular router"
+    _pf = s.performance()
+    assert (_pf["police"], _pf["hit"], _pf["miss"], _pf["hit_rate"]) == (1, 1, 0, 100), _pf
+    assert _pf["hits_by_band"] == {"2.4 GHz": 1} and sum(x["police"] for x in _pf["by_setup"]) == 1, _pf
     # movement shows a device is mobile, not that it is in a vehicle; only its kind says "vehicle"
     import store
     assert store.vehicle_association("Cradlepoint GW", "moves").startswith("mobile: in a vehicle or carried"), \
@@ -482,6 +489,8 @@ with tempfile.TemporaryDirectory() as d:
     s.ingest_all()
     ku = s.known_units()
     assert [u["mac"] for u in ku] == ["00:30:44:67:00:01"] and ku[0]["span_m"] > 1609, ku
+    assert ku[0]["presses"] == [(43, 1)] and ku[0]["one_press"] and ku[0]["against"] == 0, ku
+    assert ku[0]["leads"] == ["Cradlepoint R1900"] and "lead" in ku[0]["why"], ku
     assert s.known_units(forget=["00:30:44:67:00:01"]) == []
     import receiver as _rcv2
     _rcv2.STORE = s
@@ -1460,3 +1469,32 @@ with tempfile.TemporaryDirectory() as _tmp:
     assert _c["score"] < 0.3 and _r["baseline_windows"] > 500, (_c, _r["baseline_windows"])
     del os.environ["AIRWATCH_DB"]
 print("full record: police rankings, movers, finder; capture health per car; 5 GHz passes")
+# The performance report: a miss says why; time to alert comes from the full record
+# (after the first frame recorded, not after coming into range).
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "perf.db")
+    day = os.path.join(d, "2026-12-20")
+    os.makedirs(day)
+    with open(os.path.join(day, "1_drive400_marks.log"), "w") as f:
+        f.write('#MARK drive=400 mark=1 saw=POLICE type=NO_ALERT uptime=900s heard=1 obs_dropped=0 ble=on '
+                'time=2026-12-20T17:30:00Z lat=40.5 lon=-75.5 mph=30\n'
+                'WIFI 00:0B:A5:00:00:01 frames=B ch=6 rssi=-70 secs=3 ago=200ms first=3000ms\n'
+                '#MARK drive=400 mark=2 saw=NOTHING type=DURING_ALERT uptime=1500s heard=1 obs_dropped=0 ble=on '
+                'time=2026-12-20T17:40:00Z lat=40.6 lon=-75.6 mph=30 alerting=LOW lead="Cradlepoint GW"\n'
+                'ALERT 00:30:44:43:00:09 tier=LOW src=WIFI rssi=-80 ch=149 ago=900ms seen=3 in_range_for=5s beeped=yes '
+                'label="Cradlepoint GW" best=-80 why=[PRF_LO|]\n')
+    with open(os.path.join(day, "1_drive400_alerts.log"), "w") as f:
+        f.write('A drive=400 up=1490 time=2026-12-20T17:39:50Z tier=LOW src=WIFI mac=00:30:44:43:00:09 best=-80 ch=149 '
+                'dur=10 seen=3 label="Cradlepoint GW" why=[PRF_LO|]\n')
+    with open(os.path.join(day, "1_drive400_seen.log"), "w") as f:
+        f.write("#SEEN drive=400 n=1 uptime=1600s lines=1 total=1 lost=0\n"
+                "WIFI 00:30:44:43:00:09 frames=B ch=149 rssi=-80 secs=4 start=1486s dur=20s best_at=1495s\n")
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _s.ingest_all()
+    _pf = _s.performance()
+    assert (_pf["police"], _pf["hit"], _pf["miss"], _pf["nothing"], _pf["false"]) == (1, 0, 1, 1, 1), _pf
+    assert len(_pf["misses"]) == 1 and _pf["misses"][0]["why"] in _pf["miss_why"], _pf["misses"]
+    assert _pf["delay"]["by_band"] == {"5 GHz": {"alerts": 1, "median_s": 4, "p90_s": 4, "over_5s": 0}}, _pf["delay"]
+    assert _pf["false_alarms"][0]["lead"] == "Cradlepoint GW"
+    del os.environ["AIRWATCH_DB"]
+print("performance: hits, misses and why, false alarms, time to alert; equipment family and known-unit evidence")

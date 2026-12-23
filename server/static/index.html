@@ -206,9 +206,11 @@ let stackQueued=false;new MutationObserver(()=>{if(stackQueued)return;stackQueue
 // ---- shared pieces ----
 // One line per alert, three separate questions: WHAT it is, HOW strong the
 // evidence is, WHERE it was (fixed / moves / with you / you stopped / drove past).
-const STRENGTH={"police equipment ID":"var(--high)","police-type name":"var(--low)","maker code only":"var(--low)","possible":"var(--low)",
+const STRENGTH={"police equipment ID":"var(--high)","known unit":"var(--high)","equipment family":"var(--low)","police-type name":"var(--low)","maker code only":"var(--low)","possible":"var(--low)",
   "agency network":"var(--echo)","indirect":"var(--echo)","silenced":"var(--mute)"};
 const STRENGTH_HELP={"police equipment ID":"The device itself identified as police-type equipment (its address, Bluetooth service, WPS model)",
+  "known unit":"This exact device alerted where you confirmed police before and has moved since: learned from your own presses, not from a police-specific signature (Analysis > Known police units shows why, and forget undoes it)",
+  "equipment family":"The device itself was identified (a Getac or Toughbook rugged laptop), but police are not the only ones who use these (utilities, EMS, fire, the military): equipment identified, agency unconfirmed",
   "police-type name":"Matched on a name (a network called PD-..., patrol ...), not the device itself",
   "maker code only":"A Bluetooth maker code: who made it, not which device",
   "possible":"A clue ordinary things can share: maker, model, or a name",
@@ -412,20 +414,42 @@ async marks(){
 },
 // ---------------- Analysis ----------------
 async score(){
-  const r=await get("api/scorecard");
+  const [r,pf]=await Promise.all([get("api/scorecard"),get("api/performance")]);
   const pct=v=>v==null?'<span class="msg">—</span>':`<b style="color:${v>=50?"var(--hit)":"var(--false)"}">${v}%</b>`;
-  $("#score").innerHTML=`${help(`Every signature that has alerted, and how its alerts lined up with your marks. One row per signature <i>and</i> what it
+  const of=(a,b)=>`<b>${a}</b> of ${b}${b?` <span class="msg">(${Math.round(100*a/b)}%)</span>`:""}`;
+  const few=n=>n<30?` <span class="msg" title="Too few to be a measured rate: a few more presses can move it a lot">small sample</span>`:"";
+  const dl=pf.delay.by_band;
+  const perf=`<div class="card"><b>How it did</b> ${help(`Counted against your presses, in encounters (presses within 2 minutes on one drive that say the same are one).
+   <b>Police sightings</b>: an alert at the press (detected) or none (missed). <b>"Nothing there"</b>: an alert at the press (false alarm) or quiet.
+   These are counts of what you happened to mark, not a measured detection rate: police you never noticed are not here, and with a few dozen presses
+   one more can move a percentage a lot. <b>Time to alert</b> is from the full record: seconds between the first frame the board recorded from a device
+   and its alert - not from when it came within range, which nothing can measure.`)}
+   <div>Police sightings: detected ${of(pf.hit,pf.police)}${few(pf.police)}${pf.hit?` · on ${Object.entries(pf.hits_by_band).map(([k,v])=>`${esc(k)} ${v}`).join(", ")}`:""}</div>
+   <div>"Nothing there": false alarm at ${of(pf.false,pf.nothing)}${few(pf.nothing)}</div>
+   ${pf.miss?`<div>Missed sightings: ${Object.entries(pf.miss_why).map(([k,v])=>`${esc(k)} ${v}`).join(" · ")}</div>`:""}
+   <div class="scroll"><table><thead><tr><th>Listening</th><th>Police sightings</th><th>Detected</th><th>"Nothing there"</th><th>False alarms</th></tr></thead><tbody>
+   ${pf.by_setup.map(s=>`<tr><td>${esc(s.setup)}</td><td>${s.police}</td><td>${s.hit}</td><td>${s.nothing}</td><td>${s.false}</td></tr>`).join("")}</tbody></table></div>
+   ${Object.keys(dl).length?`<div class="scroll"><table><thead><tr><th>Time to alert (full record, ${pf.delay.drives} drives)</th><th>Alerts</th><th>Median</th><th>9 in 10 within</th><th>Over 5 s</th></tr></thead><tbody>
+   ${Object.entries(dl).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v.alerts}</td><td>${v.median_s} s</td><td>${v.p90_s} s</td><td>${v.over_5s}</td></tr>`).join("")}</tbody></table></div>`
+   :'<p class="msg">Time to alert: needs drives with the full record.</p>'}
+   ${pf.misses.length?`<details><summary>Missed sightings (${pf.misses.length})</summary><div class="scroll"><table><thead><tr><th>Drive</th><th>When</th><th>Speed</th><th>Listening</th><th>Why</th></tr></thead><tbody>
+   ${pf.misses.map(e=>`<tr><td><a href="#drives/${e.drive}">${DN(e.drive)}</a> · ${e.presses.join(", ")}</td><td>${when(e.time)}</td><td>${e.mph!=null?Math.round(e.mph)+" mph":""}</td><td>${esc(e.setup)}</td>
+    <td>${esc(e.why)}${e.makers.length?` <span class="msg">(${e.makers.map(esc).join(", ")})</span>`:""}</td></tr>`).join("")}</tbody></table></div></details>`:""}
+   ${pf.false_alarms.length?`<details><summary>False alarms (${pf.false_alarms.length})</summary><div class="scroll"><table><thead><tr><th>Drive</th><th>When</th><th>Alerting on</th><th>Listening</th></tr></thead><tbody>
+   ${pf.false_alarms.map(e=>`<tr><td><a href="#drives/${e.drive}">${DN(e.drive)}</a> · ${e.presses.join(", ")}</td><td>${when(e.time)}</td><td>${esc(e.lead||"")}</td><td>${esc(e.setup)}</td></tr>`).join("")}</tbody></table></div></details>`:""}</div>`;
+  $("#score").innerHTML=perf+`${help(`Every signature that has alerted, and how its alerts lined up with your marks. One row per signature <i>and</i> what it
    rested on (<b>Evidence</b>): a device's own address, its network name, a name it searched for, WPS, Bluetooth address / service / company, or
    <b>echo only</b> (only traffic sent to it was heard, never the device itself). <b>Confirmed</b> = it was alerting when you saw police;
    <b>false alarm</b> = alerting when you said nothing was there. Both count encounters: several presses within 2 minutes on one drive are one. <b>Moved</b> is how far you usually drove while hearing it
    (a roadside router: a few hundred feet). Silenced Fire/EMS and quiet routers never count as false alarms. <b>Cluster</b> = alerts heard together with other police-type gear. A "?" signature that collects false alarms
    and no confirmations after a few weeks is a candidate to delete; one with confirmations, a candidate to promote. Click a column to sort.`)}
-   <div class="scroll"><table><thead><tr><th class="s">Signature</th><th class="s">Evidence</th><th class="s">Alerts</th><th class="s">Drives</th><th class="s">Devices</th>
+   <div class="scroll"><table><thead><tr><th class="s">Signature</th><th class="s">Evidence</th><th class="s" title="What the evidence says, as on each alert: police equipment ID, equipment family (identified, agency unconfirmed), known unit (learned from your presses), a name, possible, indirect">Points to</th><th class="s">Alerts</th><th class="s">Drives</th><th class="s">Devices</th>
    <th class="s">Confirmed</th><th class="s">False alarms</th><th class="s">Hit rate</th><th class="s">Cluster</th><th class="s">Moved (median)</th></tr></thead><tbody>
-   ${r.map(s=>`<tr><td>${s.tiers.map(t=>tier(t)).join(" ")} ${esc(s.label)}</td><td>${esc(s.evidence||"")}</td><td>${s.alerts}</td><td>${s.drives}</td><td>${s.devices}</td>
+   ${r.map(s=>`<tr><td>${s.tiers.map(t=>tier(t)).join(" ")} ${esc(s.label)}<div class="msg">${esc(s.equipment||"")}${s.uncertain?" (unconfirmed)":""}</div></td><td>${esc(s.evidence||"")}</td>
+    <td><span style="color:${STRENGTH[s.strength]||"inherit"}" title="${esc(STRENGTH_HELP[s.strength]||"")}">${esc(s.strength||"")}</span></td><td>${s.alerts}</td><td>${s.drives}</td><td>${s.devices}</td>
     <td title="${s.hit_presses} presses">${s.confirmed}</td><td title="${s.false_presses} presses">${s.false}</td><td data-v="${s.hit_rate??-1}">${pct(s.hit_rate)}</td><td>${s.cluster||""}</td>
     <td data-v="${s.moved_median??-1}">${s.moved_median!=null?dist(s.moved_median):""}</td></tr>`).join("")
-    ||'<tr><td colspan="10" class="msg">No alerts yet.</td></tr>'}</tbody></table></div>`;
+    ||'<tr><td colspan="11" class="msg">No alerts yet.</td></tr>'}</tbody></table></div>`;
 },
 async police(){
   const p=await get("api/police");
@@ -580,9 +604,12 @@ async fixed(){
    heard a mile or more away - so it travels, it is not a building's router near where police park. The board alerts on that exact device, and its
    other radios, as <b>POLICE</b> wherever it is heard, even when the signature it matches is only MAYBE. Never a device silenced as Fire/EMS, one
    alerting at as many "nothing there" encounters as police ones (what was alerting when you pressed, not what ended earlier), or a changing address. <b>forget</b> stops it for one; the board gets the list on its next arrival home.`)}
-   ${(aq.units||[]).length?`<div class="scroll"><table><thead><tr><th>Device</th><th>Vendor</th><th>Confirmed</th><th>Heard on drives</th><th>Farthest apart</th><th>Last heard</th><th></th></tr></thead><tbody>
+   ${(aq.units||[]).length?`<div class="scroll"><table><thead><tr><th>Device</th><th>Vendor</th><th>Confirmed</th><th>Why it counts</th><th>Heard on drives</th><th>Farthest apart</th><th>Last heard</th><th></th></tr></thead><tbody>
    ${aq.units.map(e=>`<tr><td>${esc(e.label||"")} ${e.ssid?`"${esc(e.ssid)}"`:""}<div class="mac">${esc(e.mac)}</div></td><td>${vend(e.vendor)}</td>
-    <td>${e.confirmed} <span class="msg">(${e.confirmed_drives.map(DNum).join(", ")})</span></td><td>${e.drives.join(", ")}</td><td>${dist(e.span_m)}</td>
+    <td>${e.confirmed} <span class="msg">(${e.confirmed_drives.map(DNum).join(", ")})</span></td>
+    <td>${esc(e.why||"")}${e.one_press?' <span class="tag k-unsure" title="It rests on one police sighting: if that press was a mistake, forget it">one sighting</span>':""}
+     <div class="msg">${(e.presses||[]).map(([d,m])=>`<a href="#drives/${d}">${DN(d)}</a> mark ${m}`).join(", ")}${(e.leads||[]).length?` · alerting on ${e.leads.map(esc).join(", ")}`:""}
+     · ${e.against?`alerting at ${e.against} "nothing there" sighting${e.against>1?"s":""}`:'never at a "nothing there" press'}</div></td><td>${e.drives.join(", ")}</td><td>${dist(e.span_m)}</td>
     <td data-v="${esc(e.last||"")}">${when(e.last)}</td><td><button class="b" data-forget="${esc(e.mac)}">forget</button></td></tr>`).join("")}</tbody></table></div>`
    :'<p class="msg">None yet: it needs a press where the board was alerting on something that later turns up a mile or more away.</p>'}
    ${(aq.forgotten||[]).length?`<p class="msg">Forgotten: ${aq.forgotten.map(m=>`<span class="mono">${esc(m)}</span> <button class="b" data-unforget="${esc(m)}">allow</button>`).join(" ")}</p>`:""}

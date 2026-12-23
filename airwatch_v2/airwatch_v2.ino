@@ -2142,19 +2142,23 @@ static void printDeviceLine(const char* tag, const TrackedDevice& d, uint32_t no
 // fleets of every kind, and one beside a driver's Zebra scanner would count as
 // a cruiser. It still beeps once as MAYBE. Give it a role once one is matched
 // to a police unit.
-enum : uint8_t { GEAR_ROUTER = 1, GEAR_RADIO = 2, GEAR_COMPUTER = 4, GEAR_CAMERA = 8 };
+// Roles are kinds of equipment, so two of them really are two different things:
+// Federal Signal makes lights and sirens (not radios), and radar and plate
+// readers are sensors, not cameras.
+enum : uint8_t { GEAR_ROUTER = 1, GEAR_RADIO = 2, GEAR_COMPUTER = 4, GEAR_CAMERA = 8, GEAR_LIGHTS = 16,
+                 GEAR_SENSOR = 32 };
 struct GearRole { const char* text; uint8_t role; };
 const GearRole gearRoles[] = {
   {"Cradlepoint", GEAR_ROUTER}, {"Sierra", GEAR_ROUTER}, {"Peplink", GEAR_ROUTER}, {"Pepwave", GEAR_ROUTER},
   {"FirstNet", GEAR_ROUTER}, {"GRTC", GEAR_ROUTER}, {"Patrol", GEAR_ROUTER}, {"Sheriff", GEAR_ROUTER},
   {"State Police", GEAR_ROUTER}, {"VA State", GEAR_ROUTER}, {"Fleet Router", GEAR_ROUTER},
   {"Motorola", GEAR_RADIO}, {"Harris", GEAR_RADIO}, {"L-3", GEAR_RADIO}, {"Cobham", GEAR_RADIO},
-  {"Federal Signal", GEAR_RADIO},
+  {"Federal Signal", GEAR_LIGHTS},
   {"Panasonic", GEAR_COMPUTER}, {"Getac", GEAR_COMPUTER}, {"Gamber", GEAR_COMPUTER}, {"Havis", GEAR_COMPUTER},
   {"Zebra", GEAR_COMPUTER},
   {"Axon", GEAR_CAMERA}, {"WatchGuard", GEAR_CAMERA}, {"Coban", GEAR_CAMERA}, {"BodyWorn", GEAR_CAMERA},
   {"Arbitrator", GEAR_CAMERA}, {"PRO-Vision", GEAR_CAMERA}, {"i-PRO", GEAR_CAMERA}, {"Vievu", GEAR_CAMERA},
-  {"Stalker", GEAR_CAMERA}, {"ALPR", GEAR_CAMERA},
+  {"Stalker", GEAR_SENSOR}, {"Kustom", GEAR_SENSOR}, {"Decatur", GEAR_SENSOR}, {"ALPR", GEAR_SENSOR},
 };
 static uint8_t gearRole(const char* label) {
   if (!label) return 0;

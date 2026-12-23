@@ -545,6 +545,10 @@ LABELS = {
     "Patrol Unit": (_E["named"], "unknown", False),
 }
 NAME_ONLY_FAMILIES = (_E["agency"], _E["named"])
+# Identified for certain, but a kind of equipment that police use a lot and so do
+# others (utilities, EMS, fire, the military): the device, not the agency.
+FAMILY_ONLY = (_E["laptop"],)
+KNOWN_UNIT_LABEL = "Known police unit"
 
 
 def label_info(label):
@@ -570,9 +574,13 @@ def strength(tier, ev, label=None):
         return "agency network"      # context: a site or an agency's Wi-Fi, not an officer by itself
     if eq == _E["named"]:            # "PD-R1900", "PatrolCar42": its police part is the name, even
         return "police-type name" if tier == "HIGH" else "possible"   # when its maker also matched
+    if label == KNOWN_UNIT_LABEL and tier == "HIGH":
+        return "known unit"          # learned from your own presses, not a police-specific signature
     if uncertain:
         return "possible"            # "Axon? (WNC)", "Motorola Solutions": the identification is the doubt
     ident = any(k in ev for k in ("address", "service", "WPS", "Remote ID")) or ev.startswith("BT name")
+    if tier == "HIGH" and ident and eq in FAMILY_ONLY:
+        return "equipment family"    # a Getac or Toughbook identified: police use them a lot, so do others
     if tier == "HIGH" and ident:
         return "police equipment ID"
     if tier == "HIGH" and ev == "BT company":
@@ -1793,11 +1801,13 @@ class Store:
             # (with several, say "Cradlepoint GW" twice, which one was police
             # can't be told) - or have alerted at two separate confirmed encounters.
             led = set()
+            led_at = {}
             for mid, rows in at_hit.items():
                 lead = marks[mid].get("lead")
                 cands = {r["mac"] for r in rows if lead and r["label"] == lead}
                 if len(cands) == 1:
                     led |= cands
+                    led_at.setdefault(next(iter(cands)), set()).add(mid)
             seen = {m: ids for m, ids in seen.items() if m in led or len({enc[i] for i in ids}) >= 2}
             for m, encs in at_false.items():     # as many "nothing there" encounters as confirmed ones: not a unit
                 if m not in seen or len(encs) >= len({enc[i] for i in seen[m]}):
@@ -1826,8 +1836,15 @@ class Store:
             span = _span_m(p, moved_m) if len(p) > 1 else 0
             if span < moved_m:
                 continue
+            n_enc = len({enc[i] for i in mids})
             out.append({"mac": mac, "label": label.get(mac), "ssid": ssid.get(mac), "vendor": self.vendor(mac),
-                        "confirmed": len({enc[i] for i in mids}), "confirmed_drives": sorted({marks[i]["drive"] for i in mids}),
+                        "confirmed": n_enc, "confirmed_drives": sorted({marks[i]["drive"] for i in mids}),
+                        # why it was promoted: the presses, and the rule that let it in
+                        "presses": sorted((marks[i]["drive"], marks[i]["mark"]) for i in mids),
+                        "leads": sorted({marks[i].get("lead") or "" for i in mids} - {""}),
+                        "why": "alerted at 2+ police sightings" if n_enc >= 2 else "the only alert under the lead at one police sighting",
+                        "one_press": n_enc < 2,
+                        "against": len(at_false.get(mac, ())),     # "nothing there" sightings it was alerting at
                         "drives": sorted({x[2] for x in p}), "span_m": round(span), "last": last.get(mac)})
         out.sort(key=lambda e: e["last"] or "", reverse=True)     # newest first ...
         out.sort(key=lambda e: -e["confirmed"])                  # ... within the most confirmed
@@ -2130,6 +2147,118 @@ class Store:
             return {"sightings": out, "total_marks": total, "encounters": len(set(enc.values()))}
 
     @cached
+    def performance(self):
+        """How the detector did against your presses, counted in encounters (presses
+        within 2 minutes on one drive that say the same thing are one): police
+        sightings with an alert (hit) or without (miss), "nothing there" presses
+        with an alert (false alarm) or without; split by what was listening (both
+        helper boards, or the main board alone) and, for hits, by the radio the
+        alert came on. From the full record: how long after a device was first heard
+        it alerted. Counts, not a probability: misses are only known where you pressed."""
+        health = {r["drive"]: r for r in self.drops()}
+
+        def setup(drive):
+            h = health.get(drive)
+            if not h or not h.get("health"):
+                return "unknown (older firmware)"
+            both = all(t in h and not h[t].get("missing") for t in ("bt", "c5"))
+            name = "three boards" if both else "main board only" if not ("bt" in h or "c5" in h) else "helper missing"
+            return name + ("" if not h.get("incomplete") else ", incomplete")
+
+        def band(src, ch):
+            return "Bluetooth" if src == "BLE" else "5 GHz" if (ch or 0) > 14 else "2.4 GHz"
+
+        with self.db() as c:
+            marks = [m for m in self._marks(c) if m["kind"] in ("hit", "miss", "false", "none")]
+            enc = encounters(marks)
+            groups = {}
+            for m in marks:
+                groups.setdefault(enc[m["id"]], []).append(m)
+            alert_lines = {}
+            for l in c.execute("SELECT mark_id, label, src, ch, rssi, best FROM lines WHERE kind = 'ALERT' "
+                               f"AND tier IN {BEEP_SQL}"):
+                alert_lines.setdefault(l["mark_id"], []).append(l)
+            # at a miss: was police-type gear heard that nothing alerted on (a vendor hint)?
+            miss_ids = [m["id"] for m in marks if m["kind"] == "miss"]
+            hinted = {}
+            for part in _parts(miss_ids):
+                for l in c.execute(f"SELECT mark_id, mac, cid, adv FROM lines WHERE kind IN ('WIFI','BLE') "
+                                   f"AND mark_id IN ({_qs(part)})", part):
+                    v = self.vendor(l["mac"], l["cid"], l["adv"]).upper()
+                    if any(h in v for h in POLICE_HINTS):
+                        hinted.setdefault(l["mark_id"], set()).add(self.vendor(l["mac"], l["cid"], l["adv"]))
+            with_record = {r[0] for r in c.execute("SELECT DISTINCT drive FROM seen")}
+            stays = {}
+            if with_record:
+                for r in c.execute(f"SELECT drive, mac, start FROM seen WHERE drive IN ({_qs(sorted(with_record))})",
+                                   sorted(with_record)):
+                    stays.setdefault((r["drive"], r["mac"]), []).append(r["start"] or 0)
+                alerts = c.execute(f"SELECT drive, up, mac, src, ch FROM alerts WHERE tier IN {BEEP_SQL} "
+                                   f"AND drive IN ({_qs(sorted(with_record))})", sorted(with_record)).fetchall()
+            else:
+                alerts = []
+
+        tot = {"police": 0, "hit": 0, "miss": 0, "nothing": 0, "false": 0, "quiet": 0}
+        by_setup, by_band, misses, falses = {}, {}, [], []
+        for ms in groups.values():
+            m0 = min(ms, key=lambda m: (m["uptime"] or 0, m["mark"]))
+            kinds = {m["kind"] for m in ms}
+            police = kinds & {"hit", "miss"}
+            kind = ("hit" if "hit" in kinds else "miss") if police else ("false" if "false" in kinds else "quiet")
+            row = by_setup.setdefault(setup(m0["drive"]), {"police": 0, "hit": 0, "miss": 0, "nothing": 0, "false": 0, "quiet": 0})
+            for t in (tot, row):
+                t["police" if police else "nothing"] += 1
+                t[kind] += 1
+            info = {"drive": m0["drive"], "mark": m0["mark"], "presses": sorted(m["mark"] for m in ms),
+                    "time": m0["time"], "mph": m0["mph"], "lead": m0["lead"], "setup": setup(m0["drive"])}
+            if kind == "hit":
+                lines = [l for m in ms for l in alert_lines.get(m["id"], [])]
+                lead = [l for l in lines if m0["lead"] and l["label"] == m0["lead"]] or lines
+                if lead:
+                    l = max(lead, key=lambda l: l["best"] if l["best"] is not None else (l["rssi"] or -127))
+                    b = band(l["src"], l["ch"])
+                    by_band[b] = by_band.get(b, 0) + 1
+            elif kind == "miss":
+                makers = sorted(set().union(*(hinted.get(m["id"], set()) for m in ms)))
+                st = info["setup"]
+                info["why"] = ("capture incomplete: can't be judged" if "incomplete" in st or "missing" in st
+                               else "police-type maker heard, nothing alerted" if makers
+                               else "nothing police-type heard")
+                info["makers"] = makers[:6]
+                misses.append(info)
+            elif kind == "false":
+                falses.append(info)
+
+        delays = {}
+        for a in alerts:
+            starts = [s for s in stays.get((a["drive"], a["mac"]), []) if s <= (a["up"] or 0) + 2]
+            if not starts:
+                continue
+            delays.setdefault(band(a["src"], a["ch"]), []).append(max(0, (a["up"] or 0) - max(starts)))
+
+        def pct(a, b):
+            return round(100 * a / b) if b else None
+
+        def spread(v):
+            v = sorted(v)
+            return {"alerts": len(v), "median_s": v[len(v) // 2], "p90_s": v[min(len(v) - 1, (len(v) * 9) // 10)],
+                    "over_5s": sum(x > 5 for x in v)}
+        newest = lambda e: (e["drive"], e["mark"])
+        why = {}
+        for e in misses:
+            why[e["why"]] = why.get(e["why"], 0) + 1
+        return {"police": tot["police"], "hit": tot["hit"], "miss": tot["miss"], "hit_rate": pct(tot["hit"], tot["police"]),
+                "miss_why": why,
+                "nothing": tot["nothing"], "false": tot["false"], "quiet": tot["quiet"],
+                "false_rate": pct(tot["false"], tot["nothing"]),
+                "by_setup": [dict(setup=k, hit_rate=pct(v["hit"], v["police"]), false_rate=pct(v["false"], v["nothing"]), **v)
+                             for k, v in sorted(by_setup.items(), key=lambda kv: -(kv[1]["police"] + kv[1]["nothing"]))],
+                "hits_by_band": by_band,
+                "delay": {"drives": len(with_record), "by_band": {k: spread(v) for k, v in sorted(delays.items())}},
+                "misses": sorted(misses, key=newest, reverse=True)[:40],
+                "false_alarms": sorted(falses, key=newest, reverse=True)[:40]}
+
+    @cached
     def channels(self):
         """Wi-Fi channels heard: for devices that say which channel they are on
         (apch=), how many, and how many were caught while the board was tuned
@@ -2190,7 +2319,11 @@ class Store:
         for e in rows.values():
             mv = sorted(e["moved"])
             hit, false = len(e["hit"]), len(e["false"])
+            top = next((t for t in ("HIGH", "LOW", "ECHO") if t in e["tiers"]), None)
+            eq, _, unsure = label_info(e["label"])
             out.append({"label": e["label"], "evidence": e["evidence"], "tiers": sorted(e["tiers"]), "alerts": e["alerts"],
+                        "equipment": eq, "uncertain": unsure,
+                        "strength": strength(top, e["evidence"], e["label"]) if top else None,
                         "hit_presses": e["hit_presses"], "false_presses": e["false_presses"],
                         "drives": len(e["drives"]), "devices": len(e["macs"]), "cluster": e["cluster"],
                         "moved_median": mv[len(mv) // 2] if mv else None, "confirmed": hit, "false": false,

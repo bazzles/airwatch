@@ -240,6 +240,10 @@ def t_scorecard():
     return get("api/scorecard")
 
 
+def t_performance():
+    return get("api/performance")
+
+
 def t_finder(limit=40, kind=None, min_places=1):
     f = get("api/finder")
     c = [x for x in f["candidates"] if (not kind or x["type"] == kind) and x["places"] >= min_places]
@@ -320,6 +324,11 @@ TOOLS = [
      {"drive": INT, "mac": {"type": "string"}, "q": {"type": "string"}, "limit": INT}),
     ("scorecard", t_scorecard, "Every signature that alerted, split by what it rested on, with confirmed / "
      "false-alarm encounters and hit rate.", {}),
+    ("performance", t_performance, "How the detector did against the owner's presses, in encounters: police "
+     "sightings detected / missed (and why each miss: capture incomplete, police-type maker heard but nothing "
+     "alerted, nothing police-type heard), false alarms at \"nothing there\" presses, split by what was listening "
+     "and by radio band, and time to alert from the full record (after the first recorded frame, not after "
+     "coming into range). Counts from a few dozen presses: not a measured rate.", {}),
     ("signature_finder", t_finder, "Details heard at police sightings far more than elsewhere: candidate new "
      "signatures, with a suggested firmware line.",
      {"limit": INT, "kind": {"type": "string"}, "min_places": INT}),
