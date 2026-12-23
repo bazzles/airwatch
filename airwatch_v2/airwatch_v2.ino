@@ -602,10 +602,16 @@ constexpr uint32_t SEEN_FLUSH_MS              = 60000;   // a block a minute (or
 constexpr size_t   SEEN_FLUSH_BYTES           = 96 * 1024;    // ... or once this much text is waiting
 constexpr size_t   SEEN_PENDING_MAX           = 512 * 1024;   // waiting text past this is counted, not kept
 constexpr uint32_t SEEN_ONGOING_MS            = 5UL * 60UL * 1000UL;   // a long stay: a progress line this often
-constexpr size_t   SEEN_FLOOR_BYTES           = 2 * MARK_LOG_RESERVE_BYTES;   // stops after samples, before marks
 constexpr size_t   SEEN_COMPRESS_CHUNK        = 8 * 1024;    // a block is compressed this much at a time
-// What stops first when storage runs low: samples, then marks, then alerts.
-constexpr size_t   SAMPLES_FLOOR_BYTES        = 3 * MARK_LOG_RESERVE_BYTES;  // samples stop: room kept for marks
+// What stops first when storage runs low: samples, then the full record, then
+// marks, then alerts. The full record is by far the biggest log (a few hours of
+// dense traffic fill everything it may use), so it leaves a quarter of the
+// storage: with the usual 3.9 MB that is ~730 KB of marks, some 40 crowded
+// presses (it was 256 KB, about 14). A small partition keeps the 512 KB it had.
+constexpr size_t   SEEN_FLOOR_MIN_BYTES       = 2 * MARK_LOG_RESERVE_BYTES;
+constexpr size_t   seenFloorBytes(size_t total) { return total / 4 > SEEN_FLOOR_MIN_BYTES ? total / 4 : SEEN_FLOOR_MIN_BYTES; }
+constexpr size_t   samplesFloorBytes(size_t total) { return seenFloorBytes(total) + MARK_LOG_RESERVE_BYTES; }
+static_assert(seenFloorBytes(0x3E0000) == 992 * 1024 && seenFloorBytes(1408 * 1024) == 512 * 1024, "full record's floor");
 constexpr size_t   JOURNAL_FLOOR_BYTES        = 32 * 1024;   // the alert journal (a few KB a drive) goes on until here
 constexpr uint8_t  LOG_WARN_PERCENT           = 80;     // screen and console say so: get home to upload
 // Copies set aside while uploading on arrival (see uploadOnArrival)
@@ -3468,7 +3474,7 @@ static void markLogSetPercent(size_t used) {
   // Crossing LOG_WARN_PERCENT (not at power-on): say so while there is time
   // to get home and upload. The idle screen keeps showing it (LOG nn%).
   if (was < LOG_WARN_PERCENT && markLogPercent >= LOG_WARN_PERCENT && markLogPercent < 100 && millis() > 30000) {
-    Console.printf("[LOG] storage %u%% full: background samples stop soon, then marks at 100%% - "
+    Console.printf("[LOG] storage %u%% full: background samples and the full record stop about now, marks at 100%% - "
                    "upload at home to clear it\n", static_cast<unsigned>(markLogPercent));
     showNotice("LOG 80% FULL", "upload at home soon", millis());
   }
@@ -3847,7 +3853,10 @@ static void seenSweep(uint32_t now, bool all) {
     if (!x.key) continue;
     RecentEntry& r = recentTable[i];
     if (!r.valid || r.seenDone) continue;
-    const bool gone = (now - x.lastSeen) >= MARK_WINDOW_MS;
+    // Signed: a mark or sample written just before runs the detector between its
+    // pieces, so lastSeen can be a moment after this now. Unsigned, that read as
+    // 49 days of silence and cut short every stay heard during the write.
+    const bool gone = static_cast<int32_t>(now - x.lastSeen) >= static_cast<int32_t>(MARK_WINDOW_MS);
     if (gone)      seenRecord(i, now, SEEN_ENDED);
     else if (all)  seenRecord(i, now, SEEN_LAST);
     else if ((now - (r.seenWrittenAt ? r.seenWrittenAt : r.firstSeen)) >= SEEN_ONGOING_MS)
@@ -3863,7 +3872,7 @@ static void seenWriteBlock(uint32_t now) {
   seenPending.clear();
   const uint32_t lines = seenWriting.lines;
   bool stored = false;
-  if (markLogFreeBytes() > SEEN_FLOOR_BYTES) {           // room is kept for marks and alerts
+  if (markLogFreeBytes() > seenFloorBytes(LittleFS.totalBytes())) {   // room is kept for marks and alerts
     LogWriter f(SEEN_PATH, SEEN_Z_PATH);
     if (f.ok() && f.compressed()) {
       char tag[100];
@@ -3927,7 +3936,7 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
 
   if (sample) {        // samples stop first: past their cap, or when room is getting short for marks
     if (logFileSize(SAMPLES_PATH) + logFileSize(SAMPLES_Z_PATH) >= SAMPLES_FILE_MAX ||
-        markLogFreeBytes() <= SAMPLES_FLOOR_BYTES) return false;   // until uploaded
+        markLogFreeBytes() <= samplesFloorBytes(LittleFS.totalBytes())) return false;   // until uploaded
   }
   LogWriter f(sample ? SAMPLES_PATH : MARK_LOG_PATH, sample ? SAMPLES_Z_PATH : MARKS_Z_PATH);
   if (!f.ok()) return false;
@@ -3986,8 +3995,10 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
   // stored compressed (the power-on self-test passed) or plain: checkable from the receiver
   f.printf(" store=%s", f.compressed() ? "z" : "plain");
   f.printf(" loop_stack=%u", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));   // lowest free, bytes
-  if (seenReady()) f.printf(" seen=%lu seen_lost=%lu", static_cast<unsigned long>(seenLinesTotal),
-                            static_cast<unsigned long>(seenLinesLost));
+  // the full record: devices, those not kept, and what it has stored this drive (how fast it fills)
+  if (seenReady()) f.printf(" seen=%lu seen_lost=%lu seen_kb=%lu", static_cast<unsigned long>(seenLinesTotal),
+                            static_cast<unsigned long>(seenLinesLost),
+                            static_cast<unsigned long>(seenStoredBytes / 1024));
 #if ENABLE_LINK
   // Helper boards: their build while connected, "off" when not (or never) heard.
   {
@@ -7701,15 +7712,22 @@ static void uploadOnArrival(uint32_t now) {
   }
   // The full record: on its own, so a receiver too old for it never makes the
   // main upload look failed. It stays on the board until one takes it.
-  if (ok && uploadSeen) ok = uploadLog(SEEN_Z_PATH, SEEN_Z_PENDING_PATH, "seen", true);
-  else if (ok && (LittleFS.exists(SEEN_Z_PATH) || LittleFS.exists(SEEN_Z_PENDING_PATH)))
+  // Twice, like the others: it is the biggest and goes last, so it is the one an
+  // arrival cut short leaves behind, and this drive's must not wait for the next.
+  for (int pass = 0; pass < 2 && ok && uploadSeen; ++pass)
+    ok = uploadLog(SEEN_Z_PATH, SEEN_Z_PENDING_PATH, "seen", true);
+  const bool seenLeft = LittleFS.exists(SEEN_Z_PATH) || LittleFS.exists(SEEN_Z_PENDING_PATH);
+  if (ok && !uploadSeen && seenLeft)
     Console.println(F("[UPLOAD] seen: the receiver is too old for the full record - kept on the board; update the receiver"));
   // Crash / brownout history: on its own, so a receiver too old to accept it
   // never makes the main upload look failed.
-  if (ok) uploadLog(RESET_LOG_PATH, RESETS_PENDING_PATH, "resets");
-  if (ok) uploadLog(HOME_LOG_PATH, HOME_LOG_PENDING_PATH, "homelog");
+  for (int pass = 0; pass < 2 && ok; ++pass)
+    if (!uploadLog(RESET_LOG_PATH, RESETS_PENDING_PATH, "resets")) break;
+  for (int pass = 0; pass < 2 && ok; ++pass)
+    if (!uploadLog(HOME_LOG_PATH, HOME_LOG_PENDING_PATH, "homelog")) break;
   markLogRefreshUsage();
-  showNotice(ok ? "UPLOADED" : "UPLOAD FAIL", ok ? "logs cleared" : "kept, retry next time", millis());
+  showNotice(ok ? "UPLOADED" : "UPLOAD FAIL",
+             !ok ? "kept, retry next time" : seenLeft ? "full record kept" : "logs cleared", millis());
   if (!ok) audioPlay(JINGLE_MARK_NOTHING, sizeof(JINGLE_MARK_NOTHING) / sizeof(Note),
                      AUDIO_PRIO_BOOT, millis());   // two long beeps: not sent, still on the board
 }
@@ -9169,7 +9187,7 @@ void loop() {
 #if ENABLE_MARK_LOG
   markButtonTick(now);
   sampleTick(now);
-  seenTick(now);
+  seenTick(millis());            // fresh: a mark or sample above can take a while
 #endif
 
   // 6. Display state machine

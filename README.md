@@ -218,9 +218,12 @@ automatically. It gives two 2 MB firmware slots (for wireless updates) and about
 - Keep the same layout from then on.
 - Marks, notes and background samples are stored compressed (under a third of
   their size: a three-board press of 62 KB keeps 18 KB, a sample of 56 KB keeps
-  16 KB; `airwatch_zlog.h`), so the 3.9 MB holds roughly 12 MB of logs: about
-  6 hours of background samples and some 90 presses between uploads, more
-  presses on shorter trips. The console's `l` and the board's Marks page show them as text; the
+  16 KB; `airwatch_zlog.h`), so the 3.9 MB holds roughly 12 MB of logs. The
+  full record (below) fills most of it: an estimated 2 hours of nonstop dense
+  traffic, several times that on quiet roads. It leaves about 1 MB, so some 40
+  crowded presses still fit after it has stopped. Each mark's header says what
+  it has stored this drive (`seen_kb=`). The console's `l` and the board's
+  Marks page show marks as text; the
   receiver unpacks them on upload (it needs to be as new as the board).
 - When room runs low, background samples stop first, then the full record, then
   marks, and the alert journal last. From 80% full the screen shows `LOG nn%`:
@@ -403,7 +406,8 @@ home Wi-Fi.
   board only deletes its copy if both match.
 - If the receiver is down or the transfer breaks, the logs stay on the board and
   are sent first on the next arrival.
-- The screen shows `UPLOADED`, or `UPLOAD FAIL` with two long beeps.
+- The screen shows `UPLOADED`, or `UPLOAD FAIL` with two long beeps. `full
+  record kept` under `UPLOADED` means the receiver is too old to take it.
 - Logs are sent compressed (about a third of their size) when the receiver
   supports it; it unpacks them and confirms the original size and checksum.
   During the transfer Bluetooth scanning pauses, and with a weak home signal
