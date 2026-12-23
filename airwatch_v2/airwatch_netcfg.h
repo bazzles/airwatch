@@ -28,13 +28,20 @@ enum : uint8_t {
   NET_SEC_OTHER= 0x40,   // RSN with something else
 };
 
+// VHT Operation width 1: the centres of its two 80 MHz halves (second 0 = one half only).
+inline uint8_t netCfgVhtWidth(uint8_t seg0, uint8_t seg1) {
+  const int gap = seg1 ? (seg1 > seg0 ? seg1 - seg0 : seg0 - seg1) : 0;
+  return gap == 0 ? NET_W_80 : gap == 8 ? NET_W_160 : NET_W_80P80;
+}
+
 // The information elements of a beacon or probe answer (from the network name
 // on). whole = false: the frame was cut short, so an element not found may still
 // have been there, and nothing is concluded from its absence.
 inline NetCfg netCfgParse(const uint8_t* ies, size_t len, bool whole) {
   NetCfg c = {0, 0};
   bool wpa1 = false, rsn = false, ht40 = false, htOp = false;
-  uint8_t vhtWidth = 0;
+  uint8_t vhtWidth = 0, htSeg = 0, seg0 = 0;
+  bool vht80 = false;
   size_t off = 0;
   while (off + 2 <= len) {
     const uint8_t id = ies[off], n = ies[off + 1];
@@ -44,10 +51,13 @@ inline NetCfg netCfgParse(const uint8_t* ies, size_t len, bool whole) {
       htOp = true;
       const uint8_t second = p[1] & 0x03;
       ht40 = (second == 1 || second == 3) && (p[1] & 0x04);
+      // some 160 MHz networks give the second centre here, not in VHT Operation
+      if (n >= 4) htSeg = static_cast<uint8_t>(((p[2] | (p[3] << 8)) >> 5) & 0xFF);
     } else if (id == 192 && n >= 3) {                        // VHT Operation
       if (p[0] == 1) {
-        const int gap = p[2] ? (p[2] > p[1] ? p[2] - p[1] : p[1] - p[2]) : 0;
-        vhtWidth = gap == 0 ? NET_W_80 : gap == 8 ? NET_W_160 : NET_W_80P80;
+        vhtWidth = netCfgVhtWidth(p[1], p[2]);
+        vht80 = p[2] == 0;
+        seg0 = p[1];
       } else if (p[0] == 2) {
         vhtWidth = NET_W_160;
       } else if (p[0] == 3) {
@@ -80,8 +90,10 @@ inline NetCfg netCfgParse(const uint8_t* ies, size_t len, bool whole) {
     off += 2 + static_cast<size_t>(n);
   }
   if (!rsn && whole) c.security = wpa1 ? NET_SEC_WPA : NET_SEC_NONE;
+  if (vht80) vhtWidth = netCfgVhtWidth(seg0, htSeg);
   if (vhtWidth)   c.width = vhtWidth;
-  else if (htOp)  c.width = ht40 ? NET_W_40 : NET_W_20;
+  else if (htOp && !ht40) c.width = NET_W_20;
+  else if (htOp && whole) c.width = NET_W_40;                // cut short: it may be 80 or more
   else if (whole) c.width = NET_W_20;                        // no HT at all: 802.11a/b/g
   return c;
 }
