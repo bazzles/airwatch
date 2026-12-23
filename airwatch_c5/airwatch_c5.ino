@@ -12,8 +12,8 @@
  * Channels: the ones vehicle routers use (36-48, 149-165), 120 ms each (a
  * round ~1.1 s), plus one of the radar-shared (DFS) channels after each
  * round; and a target's channel between the others while the main board asks
- * (LinkConfig.focus5g). Driving fast, a radar channel only after every fifth
- * round (LINK_CFG_FAST).
+ * (LinkConfig.focus5g). Driving fast (LINK_CFG_FAST) the radar channels can
+ * get less time (DFS_EVERY_FAST; 1 = no change, the setting in use).
  *
  * First install by USB (once; after that the main board updates it at home):
  *   arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C5 --upload -p PORT airwatch_c5
@@ -44,12 +44,12 @@ constexpr uint32_t DWELL_MS = 120;     // > one beacon interval (102.4 ms) + the
 // is revisited only every 16 rounds; a larger DFS_EVERY gives the base
 // channels more of the time (moving routers rarely use radar channels).
 constexpr uint32_t DFS_EVERY = 1;     // every round, as before (tools/sched_sim.py: no case worse, ch100 0.33 -> 0.39 at 10 s)
-// ... and while the main board says the car is driving fast (LINK_CFG_FAST):
-// a car passed at speed is in range for a second or two, and then the base
-// channels need the time (sched_sim.py, "5GHz fast": ch36 0.86 -> 0.89 at 2 s,
-// 0.62 -> 0.67 at 1 s; ch100 0.07 -> 0.02 at 2 s, 0.39 -> 0.08 at 10 s). Not off: some routers do use
-// the radar channels.
-constexpr uint32_t DFS_EVERY_FAST = 5;
+// ... and while the main board says the car is driving fast (LINK_CFG_FAST).
+// 1 = the same as DFS_EVERY: the owner keeps the radar channels at full rate at
+// any speed. 5 would give the base channels more of a pass at speed
+// (sched_sim.py, "5GHz fast": ch36 0.86 -> 0.89 at 2 s, 0.62 -> 0.67 at 1 s)
+// at the radar channels' cost (ch100 0.39 -> 0.08 at 10 s).
+constexpr uint32_t DFS_EVERY_FAST = 1;
 static bool driveFast = false;         // the main board's last CONFIG (loop() only)
 static bool dfsOn = true;
 // Focus (LinkConfig.focus5g): a channel the main board wants revisited between
