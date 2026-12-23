@@ -1403,6 +1403,7 @@ bool     trackingActive            = false;
 uint32_t nextHeartbeatAt           = 0;
 uint32_t lastAnnounceAt[4]         = {0};
 bool     announcedOnce[4]          = {false};
+bool     announcedLate[4]          = {false};   // that last one was a held-back beep sounding late
 
 volatile uint8_t currentChannel    = 0;
 bool     dwellExtendWanted         = false; // stay longer on this channel once (see noteSighting)
@@ -2171,6 +2172,26 @@ uint32_t   hushedBeeps = 0;                     // beeps held back since power-o
 
 static bool stoppedWithFix(uint32_t now) { return gpsFixFresh(now) && gps.speedMph < HOME_STOPPED_MPH; }
 
+// A beep that was held back: has the device come closer, or along with you, so
+// that it should sound after all? Asked every HUSH_RECHECK_MS, and only for one
+// heard since the last time (not for the seconds it lingers after it has gone).
+constexpr uint32_t HUSH_RECHECK_MS = 1000;
+static bool hushedBeepDue(const TrackedDevice& d, uint32_t now) {
+  if (!d.hushed || d.quietCap || (now - d.lastSeen) > HUSH_RECHECK_MS) return false;
+  uint32_t since = d.firstSeen;                 // when the first of this router's radios came into range
+  for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
+    const TrackedDevice& o = deviceCache[i];
+    if (!o.valid || o.suppressed || (now - o.lastSeen) >= ENCOUNTER_GAP_MS) continue;
+    if (macsAreSiblings(o.mac, d.mac) && static_cast<int32_t>(o.firstSeen - since) < 0) since = o.firstSeen;
+  }
+  const float lat = static_cast<float>(gps.lat), lon = static_cast<float>(gps.lon);
+  BeepRecord first{};                           // where it was first heard this time
+  first.lat = d.fromLat;
+  first.lon = d.fromLon;
+  const bool along = d.hasTrail && !beepWasHere(first, lat, lon);
+  return beepRecheck(beepMemory, d.mac, since, gpsFixFresh(now), lat, lon, d.bestRssi, d.tier, along);
+}
+
 static void startEncounter(TrackedDevice& d, const uint8_t mac[6], uint32_t now) {
   // the slot's last encounter, before it is cleared: its strongest signal counts as "before"
   if (d.valid && d.announcedTier != TIER_NONE) beepEncounterBest(beepMemory, d.mac, d.bestRssi);
@@ -2484,6 +2505,7 @@ static void announceDevice(TrackedDevice& d, uint32_t now) {
   d.soundPending = false;
   if (d.suppressed) return;
   const uint8_t tier = d.tier;
+  if (tier > d.announcedTier) d.hushed = false;   // more serious than what was held back: a new alert
   d.announcedTier = tier;
   if (!d.hasPos && gpsFixFresh(now)) setDevicePos(d);
   if (tier == TIER_NONE || tier > TIER_HIGH) return;
@@ -2498,7 +2520,7 @@ static void announceDevice(TrackedDevice& d, uint32_t now) {
   }
   d.soundOff = false;
   if (sound < TIER_HIGH && beepHush(beepMemory, d.mac, now, stoppedWithFix(now), static_cast<float>(gps.lat),
-                                     static_cast<float>(gps.lon), d.bestRssi)) {   // stopped where it beeped already
+                                     static_cast<float>(gps.lon), d.bestRssi, sound)) {   // stopped where it beeped already
     d.hushed = true;
     ++hushedBeeps;
     if (detLogReady()) printDeviceLine("[DET] HUSHED (stopped, beeped here already)", d, now);
@@ -2506,7 +2528,12 @@ static void announceDevice(TrackedDevice& d, uint32_t now) {
   }
   const bool rateOk = !announcedOnce[sound] ||
                       ((now - lastAnnounceAt[sound]) >= ALERT_RETRIGGER_MS);
-  if (!rateOk) return;   // the heartbeat still covers it
+  if (!rateOk) {         // the heartbeat still covers it
+    // ... but a new alert must not be lost to a held-back one that has just sounded late
+    // (d.hushed: this is a held-back one itself, asked about again anyway)
+    if (!d.hushed && announcedLate[sound]) d.soundPending = true;
+    return;
+  }
 
   const Note* jingle = JINGLE_NEW_ECHO;
   uint8_t count      = sizeof(JINGLE_NEW_ECHO) / sizeof(Note);
@@ -2524,9 +2551,10 @@ static void announceDevice(TrackedDevice& d, uint32_t now) {
   if (audioPlay(jingle, count, priority, now)) {
     lastAnnounceAt[sound] = now;
     announcedOnce[sound]  = true;
+    announcedLate[sound]  = d.hushed;
     d.hushed              = false;   // it beeped after all (e.g. it rose to POLICE)
     beepNote(beepMemory, d.mac, now, gpsFixFresh(now), static_cast<float>(gps.lat), static_cast<float>(gps.lon),
-             d.bestRssi);
+             d.bestRssi, sound);
     // Let the jingle finish before the heartbeat takes over.
     nextHeartbeatAt = now + jingleDurationMs(jingle, count) + 250;
   } else if (!audioMuted) {
@@ -2689,6 +2717,9 @@ static void alertTick(uint32_t now) {
   const TrackedDevice* graceTrack5 = nullptr;  // ... a 5 GHz one (the 5 GHz board is asked to focus)
   uint8_t freshCount = 0;
   uint8_t clusterRoles = 0;     // GEAR_* roles of MAYBE devices in range right now
+  static uint32_t lastHushCheck = 0;
+  const bool hushCheck = (now - lastHushCheck) >= HUSH_RECHECK_MS;
+  if (hushCheck) lastHushCheck = now;
 
 #if ENABLE_MARK_LOG
   // An alert that has ended goes into the journal once. One per pass, and
@@ -2705,6 +2736,7 @@ static void alertTick(uint32_t now) {
     }
 #endif
     if (!d.valid || d.suppressed || d.tier == TIER_NONE) continue;
+    if (hushCheck && !d.hushed && d.announcedTier != TIER_NONE) beepEncounterBest(beepMemory, d.mac, d.bestRssi);
     if ((now - d.lastSeen) >= PRESENCE_TIMEOUT_MS) continue;
     if (!timeReached(now, d.holdUntil)) {              // still in fleet-check grace
       // waiting for its beacon name: the most recently heard one gets tracked
@@ -2715,7 +2747,8 @@ static void alertTick(uint32_t now) {
       continue;
     }
 
-    if (d.tier > d.announcedTier || d.soundPending) announceDevice(d, now);
+    // (hushed stays set until it has really sounded, so a late beep refused here is tried again)
+    if (d.tier > d.announcedTier || d.soundPending || (hushCheck && hushedBeepDue(d, now))) announceDevice(d, now);
     if (d.quietCap) continue;        // silent: no screen, LED or heartbeat either
 
     if (freshCount < 255) ++freshCount;

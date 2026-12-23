@@ -74,8 +74,11 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
   beep again: a faint network at the edge of range drops in and out while you
   wait. It still shows on the screen and LED and is logged; the journal marks
   it `hushed=stopped` and the review page says "no beep". It beeps anyway when
-  it comes back 10 dB stronger than before (getting closer), when it beeped
-  somewhere else, and whenever you are moving or there is no GPS fix. POLICE
+  it is 10 dB stronger than before (getting closer), when it beeped somewhere
+  else, when it first appears while you are moving, and when there is no GPS
+  fix. A beep held back is checked again every second while the device is
+  heard: it sounds after all if the device gets that much closer, or comes
+  along with you for 1,000 ft. A MINOR tick never holds back a MAYBE. POLICE
   is never held back: its beep and its heartbeat work as always. The rule is
   in `airwatch_v2/airwatch_hush.h`, tested on a PC by `tools/hush_test.cpp`.
 - **Cruiser cluster.** MAYBE devices from two or more different roles in range
