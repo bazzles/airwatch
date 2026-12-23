@@ -1221,7 +1221,7 @@ with tempfile.TemporaryDirectory() as d:
     assert [r["drive"] for r in _papi("/api/drives")] == [1000005, 272]       # newest first by time
     # deleting Accord drive 5 by its own number
     _r = _papi("/api/drive/delete", {"drive": 1000005, "confirm": 5})
-    assert _r["records"] == 3, _r                                              # its mark, note and journal line
+    assert _r["records"] == 6, _r            # its mark, note and journal line: in the day's files and the all-*.log copies
     assert {m["drive"] for m in _rx.STORE.marks()} == {272}
     # the builder: a car's file on top of secrets.h
     _bs = _ilu.spec_from_file_location("aw_builder", os.path.join(os.path.dirname(os.path.abspath(__file__)), "builder", "builder.py"))
@@ -1233,3 +1233,40 @@ with tempfile.TemporaryDirectory() as d:
     _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
 print("cars: own drive ranges, renumbered on arrival, per-car drive sync and builds, labels, delete, builder")
+
+# Review fixes: deleting a drive takes its records out of the all-*.log running
+# copies too, and an upload that unpacks past its limit stops there (kept raw).
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "rf.db")
+    import receiver as _rx
+    import zlib as _z
+    _rx.DATA, _rx.FIRMWARE = d, os.path.join(d, "firmware")
+    _rx.STORE = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _srv = _rx.ThreadingHTTPServer(("127.0.0.1", 0), _rx.Handler)
+    threading.Thread(target=_srv.serve_forever, daemon=True).start()
+    _rx.UI_OPEN, _rx.TOKEN = True, "t0ken"
+    _base = f"http://127.0.0.1:{_srv.server_port}"
+    for _drv in (400, 401):
+        _b = (f"#MARK drive={_drv} mark=1 saw=POLICE type=NO_ALERT uptime=300s heard=1 obs_dropped=0 "
+              f"time=2026-12-23T03:00:00Z alerting=NONE\nWIFI 00:11:22:33:44:55 frames=B ch=6 rssi=-60 secs=5 ago=1ms first=9000ms\n").encode()
+        urllib.request.urlopen(urllib.request.Request(_base + f"/upload?kind=marks&drive={_drv}", data=_b, method="POST",
+                                                      headers={"X-AirWatch-Token": "t0ken"})).read()
+    assert open(os.path.join(d, "all-marks.log")).read().count("#MARK") == 2
+    import time as _time
+    for _i in range(100):
+        if len(_rx.STORE.marks()) == 2:
+            break
+        _time.sleep(0.05)
+    _req = urllib.request.Request(_base + "/api/drive/delete", data=json.dumps({"drive": 400, "confirm": 400}).encode(),
+                                  headers={"Content-Type": "application/json", "X-AirWatch": "1"})
+    _r = json.loads(urllib.request.urlopen(_req).read())
+    assert _r["records"] == 2, _r                         # the day's file and the running copy
+    _all = open(os.path.join(d, "all-marks.log")).read()
+    assert "drive=400" not in _all and "drive=401" in _all
+    assert "drive=400" in open(os.path.join(d, _r["moved_to"], "all-marks.log")).read()
+    _srv.shutdown()
+    del os.environ["AIRWATCH_DB"]
+    _blk = lambda t: b"AZ\x01\x00" + len(_z.compress(t)).to_bytes(4, "little") + _z.compress(t)
+    _t, _i2 = _rx.zlog_unpack(_blk(b"x" * 1000) + _blk(b"y" * 1000), 1500)
+    assert _i2.get("over") and _t.startswith(b"x" * 1000) and len(_t) <= 1500, (_i2, len(_t))
+print("review fixes: deletes reach the running copies; unpacking stops at its limit")

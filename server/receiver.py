@@ -398,7 +398,7 @@ def drives_with_cars():
 
 # ---- logs the board keeps compressed (airwatch_v2/airwatch_zlog.h) ----
 def zlog_unpack(data, limit):
-    """A run of blocks: 'A' 'Z' version 0 length(4, little-endian), then that
+    """A run of blocks: 'A' 'Z' version (1) 0 length(4, little-endian), then that
     many bytes of one zlib stream each. Returns (text, info): every block that
     unpacks, in order; a damaged one is skipped (its length says where the next
     starts); anything that is not a frame stops the reading (info["lost"])."""
@@ -420,11 +420,17 @@ def zlog_unpack(data, limit):
         if len(chunk) < length:
             info["partial"] = True
             break
+        if len(out) >= limit:              # unpacked as much as an upload may be: the rest is kept raw
+            info["over"] = True
+            break
         try:
             d = zlib.decompressobj()
-            text = d.decompress(chunk, max(1, limit - len(out)))
-            if not d.eof or d.unconsumed_tail:
-                raise ValueError("incomplete or too large")
+            text = d.decompress(chunk, limit - len(out))
+            if d.unconsumed_tail and len(out) + len(text) >= limit:
+                info["over"] = True             # this block would pass the limit: stop, the rest is kept raw
+                break
+            if not d.eof:
+                raise ValueError("incomplete")
             out += text
             info["blocks"] += 1
         except (zlib.error, ValueError):
@@ -461,13 +467,15 @@ def record_drive(first):
 
 def move_records(hit, dest):
     """Moves every record whose first line hit() accepts out of the uploaded
-    logs (the date folders and notes/) into dest, at the same relative path.
+    logs (the date folders, notes/ and the all-*.log running copies) into dest,
+    at the same relative path.
     A file left empty is removed. Returns (records moved, files emptied)."""
     moved, emptied = 0, []
     folders = [d for d in os.listdir(DATA) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) or d == "notes"]
-    for folder in sorted(folders):
+    # "" = the data folder itself: the running copies (all-marks.log ...) hold the same records
+    for folder in [""] + sorted(folders):
         for name in sorted(os.listdir(os.path.join(DATA, folder))):
-            if not name.endswith(".log"):
+            if not name.endswith(".log") or (folder == "" and not re.fullmatch(r"all-\w+\.log", name)):
                 continue
             path = os.path.join(DATA, folder, name)
             with open(path, encoding="utf-8", errors="replace", newline="") as f:
@@ -791,7 +799,7 @@ class Handler(BaseHTTPRequestHandler):
             # arrived whole); then they are unpacked into the usual text.
             raw_z = bytes(body)
             text, info = zlog_unpack(raw_z, 4 * MAX_BYTES)
-            if info["damaged"] or info["lost"] or info["partial"]:
+            if info["damaged"] or info["lost"] or info["partial"] or info.get("over"):
                 log(f"compressed {kind} upload from {self.client_address[0]}: {info} - "
                     "the raw upload is kept next to the text")
             else:

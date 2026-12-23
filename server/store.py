@@ -1059,6 +1059,7 @@ class Store:
         out.sort(key=lambda e: (not e["silenced"], not e["word_continues"], -e["drives"], e["name"]))
         return out[:300]
 
+    @cached
     def drops(self):
         """Per drive, the highest drop counters any mark or sample header
         reported (they count up from power-on): target frames lost (drops,

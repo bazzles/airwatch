@@ -580,6 +580,7 @@ constexpr size_t   JOURNAL_FILE_MAX           = 128 * 1024;
 #define LFS_ROOT        "/littlefs"       // LittleFS.begin()'s mount point, for truncate()
 constexpr int      ZLOG_PROBES                = 64;     // compression effort (as the uploads used)
 constexpr size_t   ZLOG_SPARE_BYTES           = 16 * 1024;   // left free after appending a block
+constexpr uint32_t LINK_UPD_MAX_MS            = 120000;   // a helper update (1 MB: ~13 s) gives up after this
 constexpr size_t   LOG_WRITE_CHUNK            = 4096;   // a block goes to flash this much at a time
 // The full record (SEEN LOG): one line per device per stay in range.
 #define SEEN_PATH       "/seen.log"       // plain: never written (the record needs PSRAM), read if present
@@ -3409,14 +3410,34 @@ static void markLogSetPercent(size_t used) {
 
 // This drive's number from now on (and the next drive's is one more). Lines
 // already written this drive keep the number they were written with.
+// The drive counter is written to a copy and renamed over the old one, so a
+// power dip (cranking the engine right after power-on) leaves the old number or
+// the new one, never an empty file: an empty one read back as drive 1, and
+// that drive's records would have gone up as a long-gone drive's.
+#define BOOT_COUNT_TMP_PATH "/boot.txt.tmp"
+static bool writeBootCount(uint32_t n) {
+  File f = LittleFS.open(BOOT_COUNT_TMP_PATH, FILE_WRITE);
+  if (!f) return false;
+  const bool wrote = f.printf("%lu\n", static_cast<unsigned long>(n)) > 0;
+  f.close();
+  if (!wrote) return false;
+  if (LittleFS.rename(BOOT_COUNT_TMP_PATH, BOOT_COUNT_PATH)) return true;
+  LittleFS.remove(BOOT_COUNT_PATH);            // a rename that will not replace: then remove first
+  return LittleFS.rename(BOOT_COUNT_TMP_PATH, BOOT_COUNT_PATH);
+}
+
+static uint32_t readBootCount(const char* path) {
+  File f = LittleFS.open(path, FILE_READ);
+  if (!f) return 0;
+  const long v = f.parseInt();
+  f.close();
+  return v > 0 ? static_cast<uint32_t>(v) : 0;
+}
+
 static bool setDriveNumber(uint32_t n) {
   if (n == 0 || !markLogReady) return false;
   bootCount = n;
-  File f = LittleFS.open(BOOT_COUNT_PATH, FILE_WRITE);
-  if (!f) return false;
-  f.printf("%lu\n", static_cast<unsigned long>(bootCount));
-  f.close();
-  return true;
+  return writeBootCount(bootCount);
 }
 
 static void markLogBegin() {
@@ -3425,17 +3446,10 @@ static void markLogBegin() {
   markLogRefreshUsage();
   zlogReady();                           // the self-test, now rather than at the first mark
 
-  File f = LittleFS.open(BOOT_COUNT_PATH, FILE_READ);
-  if (f) {
-    bootCount = static_cast<uint32_t>(f.parseInt());
-    f.close();
-  }
+  bootCount = readBootCount(BOOT_COUNT_PATH);
+  if (!bootCount) bootCount = readBootCount(BOOT_COUNT_TMP_PATH);   // the rename never happened
   ++bootCount;
-  f = LittleFS.open(BOOT_COUNT_PATH, FILE_WRITE);
-  if (f) {
-    f.printf("%lu\n", static_cast<unsigned long>(bootCount));
-    f.close();
-  }
+  writeBootCount(bootCount);
 }
 
 // Appends one mark to the log:
@@ -6571,7 +6585,7 @@ function render(){const q=$('#q').value.trim().toLowerCase(),box=$('#marks');box
 $('#q').oninput=render;$('#reload').onclick=loadMarks;
 $('#erase').onclick=async()=>{const v=prompt('This deletes every saved mark and note. Download first if you want a copy.\nType ERASE to confirm:');
  if(v!=='ERASE')return;const r=await fetch('/erase',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-AirWatch':'1'},body:'confirm=ERASE'});
- alert(await r.text());loadMarks()};
+ alert(r.status==401?'Needs the web password (WEB_USER / WEB_PASSWORD). In road access the sign-in window may not ask for it: open this page in the phone’s browser.':await r.text());loadMarks()};
 // ---- alert journal ----
 let jLoaded=false,JR=[];
 const TIERW={HIGH:['POLICE','t-miss'],LOW:['MAYBE','t-false'],ECHO:['MINOR','t-none'],QUIET:['QUIET','t-none']};
@@ -6634,7 +6648,7 @@ let conNext=null;
 async function pollCon(){try{const r=await fetch('/console'+(conNext!=null?'?since='+conNext:''));const t=await r.text();
  conNext=+r.headers.get('X-Next');if(!t)return;const c=$('#con');c.append(document.createTextNode(t));
  while(c.textContent.length>200000)c.removeChild(c.firstChild);if($('#follow').checked)c.scrollTop=c.scrollHeight}catch(e){}}
-async function sendCmd(x){await fetch('/cmd',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-AirWatch':'1'},body:'c='+encodeURIComponent(x)});setTimeout(pollCon,300)}
+async function sendCmd(x){const r=await fetch('/cmd',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-AirWatch':'1'},body:'c='+encodeURIComponent(x)});if(r.status==401)alert('Needs the web password (WEB_USER / WEB_PASSWORD). In road access the sign-in window may not ask for it: open this page in the phone’s browser.');setTimeout(pollCon,300)}
 document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>sendCmd(b.dataset.c));
 $('#cform').onsubmit=e=>{e.preventDefault();const v=$('#cin').value.trim();if(!v)return;
  if(v=='ERASE'&&!confirm('Erase every saved mark?'))return;sendCmd(v);$('#cin').value=''};
@@ -6644,7 +6658,7 @@ $('#up').onclick=()=>{const f=$('#bin').files[0];if(!f)return alert('Pick the .b
  if(!/\.bin$/.test(f.name)||/bootloader|partitions|merged/.test(f.name))return alert('Pick airwatch_v2.ino.bin, not the bootloader, partitions or merged file.');
  const fd=new FormData();fd.append('firmware',f,f.name);const x=new XMLHttpRequest();const pr=$('#prog');pr.hidden=false;
  x.upload.onprogress=e=>{if(e.lengthComputable)pr.value=100*e.loaded/e.total};
- x.onload=()=>{$('#fwmsg').textContent=x.status==200?'Installed. Rebooting… reload this page in about a minute.':'Failed: '+x.responseText};
+ x.onload=()=>{$('#fwmsg').textContent=x.status==200?'Installed. Rebooting… reload this page in about a minute.':x.status==401?'Needs the web password (WEB_USER / WEB_PASSWORD). In road access the sign-in window may not ask for it: open this page in the phone’s browser.':'Failed: '+x.responseText};
  x.onerror=()=>{$('#fwmsg').textContent='Upload interrupted.'};x.open('POST','/update');x.setRequestHeader('X-AirWatch','1');x.send(fd);$('#fwmsg').textContent='Uploading…'};
 show(store.get('tab')||'st');
 </script></body></html>
@@ -6696,6 +6710,20 @@ static bool webAuth() {
   // Android's sign-in window does not cope well with a login prompt.
   if (maintRoad || webServer.authenticate(WEB_USER, WEB_PASSWORD)) {
     maintLastRequestAt = millis();     // only a logged-in page keeps it here
+    webLogRequest(true);
+    return true;
+  }
+  webLogRequest(false);
+  webServer.requestAuthentication(BASIC_AUTH, "AirWatch");
+  return false;
+}
+
+// Erase, commands and firmware: the web password always, in road access too
+// (there the board's Wi-Fi password alone opens the rest of the page).
+static bool webAuthAdmin() {
+  if (!webPostAllowed()) return false;
+  if (webServer.authenticate(WEB_USER, WEB_PASSWORD)) {
+    maintLastRequestAt = millis();
     webLogRequest(true);
     return true;
   }
@@ -6886,7 +6914,7 @@ static void webJournal() {
 }
 
 static void webErase() {
-  if (!webAuth()) return;
+  if (!webAuthAdmin()) return;
 #if ENABLE_MARK_LOG
   if (webServer.arg("confirm") == "ERASE") {
     eraseMarkLog();
@@ -6963,7 +6991,7 @@ static void webConsole() {
   if (n > first) webServer.sendContent(consoleRing, n - first);
 }
 static void webCmd() {
-  if (!webAuth()) return;
+  if (!webAuthAdmin()) return;
   String c = webServer.arg("c");
   c.trim();
   if (c.length() == 0 || c.length() > 15) { webServer.send(400, "text/plain", "Bad command"); return; }
@@ -6977,7 +7005,7 @@ static void webUpdateChunk() {
   HTTPUpload& up = webServer.upload();
   if (up.status == UPLOAD_FILE_START) {
     uploadAuthed = webServer.header("X-AirWatch") == "1" &&
-                   (maintRoad || webServer.authenticate(WEB_USER, WEB_PASSWORD));
+                   webServer.authenticate(WEB_USER, WEB_PASSWORD);     // in road access too
     if (!uploadAuthed) return;
     maintLastRequestAt = millis();
     Console.printf("[WEB] firmware upload: %s\n", up.filename.c_str());
@@ -7001,7 +7029,7 @@ static void webUpdateDone() {
   if (!webPostAllowed()) return;           // 403, not a login prompt, without the page's header
   if (!authed) {
     // logged in but no file came with it: a bad request, not a login prompt
-    if (maintRoad || webServer.authenticate(WEB_USER, WEB_PASSWORD)) webServer.send(400, "text/plain", "No firmware file");
+    if (webServer.authenticate(WEB_USER, WEB_PASSWORD)) webServer.send(400, "text/plain", "No firmware file");
     else webServer.requestAuthentication(BASIC_AUTH, "AirWatch");
     return;
   }
@@ -7521,7 +7549,7 @@ static bool uploadFile(const char* path, const char* kind, bool zblocks = false)
   snprintf(url, sizeof(url), "%s?kind=%s&drive=%lu&mac=%s&car=%s", UPLOAD_URL, kind,
            static_cast<unsigned long>(bootCount), WiFi.macAddress().c_str(), CAR_NAME);
   HTTPClient http;
-  http.setTimeout(20000);
+  http.setTimeout(10000);     // 10 s with nothing moving: give up (the files are kept for next time)
   if (!http.begin(url)) { if (f) f.close(); free(z); return false; }
   http.addHeader("Content-Type", "text/plain; charset=utf-8");
   http.addHeader("X-AirWatch-Token", UPLOAD_TOKEN);
@@ -7568,7 +7596,10 @@ static bool uploadLog(const char* livePath, const char* pendingPath, const char*
     if (!LittleFS.exists(livePath)) return true;
     if (!LittleFS.rename(livePath, pendingPath)) return false;
   }
-  if (!uploadFile(pendingPath, kind, zblocks)) return false;
+  feedLoopWatchdog();          // each file is its own wait: they must not add up to the freeze limit
+  const bool sent = uploadFile(pendingPath, kind, zblocks);
+  feedLoopWatchdog();
+  if (!sent) return false;
   LittleFS.remove(pendingPath);
   return true;
 }
@@ -7817,9 +7848,12 @@ static int linkPushImage(LinkPeer& peer, const uint8_t* img, size_t len, const c
   size_t off = 0;
   int fails = 0, lastTenth = -1;
   uint32_t timeouts = 0, stalls = 0;           // for the report if it stops
+  uint32_t backs = 0;                          // answers that went back to an earlier piece
+  bool     timedOut = false;
   bool answered = false;
   LinkUpdReply last{};
   while (off < len) {
+    if ((millis() - t0) > LINK_UPD_MAX_MS) { timedOut = true; break; }
     const size_t n = std::min(LINK_UPD_CHUNK, len - off);
     LinkUpdData h{static_cast<uint32_t>(off)};
     seq = linkReplySeq;
@@ -7833,7 +7867,11 @@ static int linkPushImage(LinkPeer& peer, const uint8_t* img, size_t len, const c
     last = r;
     if (r.code != LINK_UPD_OK || r.offset > len) break;
     if (r.offset == off) ++stalls;
-    fails = (r.offset == off) ? fails + 1 : 0;
+    // A helper asks for an earlier piece again by answering with its offset:
+    // allowed, but a helper that keeps going back (or never gets anywhere)
+    // stops the push, and so does LINK_UPD_MAX_MS overall.
+    if (r.offset < off && ++backs > 16) break;
+    fails = (r.offset <= off) ? fails + 1 : 0;
     if (fails > 8) break;
     off = r.offset;
     const int tenth = static_cast<int>(off * 10 / len);
@@ -7846,7 +7884,11 @@ static int linkPushImage(LinkPeer& peer, const uint8_t* img, size_t len, const c
     // What the helper said last: an error (it is no longer updating, or its
     // flash write failed), "still at <offset>" (it did not take the piece), or nothing.
     char said[64];
-    if (!answered)                      snprintf(said, sizeof(said), "no answer");
+    if (timedOut)                       snprintf(said, sizeof(said), "too slowly (over %lu s)",
+                                                 static_cast<unsigned long>(LINK_UPD_MAX_MS / 1000UL));
+    else if (backs > 16)                snprintf(said, sizeof(said), "going back too often (%lu times)",
+                                                 static_cast<unsigned long>(backs));
+    else if (!answered)                 snprintf(said, sizeof(said), "no answer");
     else if (last.code != LINK_UPD_OK)  snprintf(said, sizeof(said), "error %u at %lu", static_cast<unsigned>(last.code),
                                                  static_cast<unsigned long>(last.offset));
     else                                snprintf(said, sizeof(said), "still at %lu", static_cast<unsigned long>(last.offset));
