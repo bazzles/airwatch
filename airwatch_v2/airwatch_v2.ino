@@ -2895,13 +2895,17 @@ static void obsExtractIeDetail(Observation& o, const uint8_t* ies, size_t len, b
   size_t offset = 0;
   uint32_t fp = 2166136261UL;
   bool fpAny = false;
+  bool dsSeen = false;          // a DS element (tag 3): 2.4 GHz access points send it, most 5 GHz ones do not
   while (offset + 2 <= len) {
     const uint8_t tagId  = ies[offset];
     const uint8_t tagLen = ies[offset + 1];
     if (offset + 2 + tagLen > len) break;
     const uint8_t* p = ies + offset + 2;
 
-    if (tagId == 3 && tagLen >= 1) o.apChannel = p[0];   // the channel it says it is on
+    if (tagId == 3 && tagLen >= 1) { o.apChannel = p[0]; dsSeen = true; }   // the channel it says it is on
+    // 5 GHz: the primary channel of its HT Operation element (tag 61) instead
+    // (it comes after tag 3 when both are there: the DS element wins)
+    else if (tagId == 61 && tagLen >= 1 && !dsSeen && p[0]) o.apChannel = p[0];
     // The network name is always the first element; only it says "hidden".
     if (tagId == 0 && offset == 0 && (o.kind & (OBS_BEACON | OBS_PROBE_RESP))) {
       bool allZero = true;
@@ -2917,6 +2921,12 @@ static void obsExtractIeDetail(Observation& o, const uint8_t* ies, size_t len, b
         fpMix(fp, p[0]); fpMix(fp, p[1]);
       } else if (tagId == 221 && tagLen >= 4) {        // vendor element: whose, and which type
         fpMix(fp, p[0]); fpMix(fp, p[1]); fpMix(fp, p[2]); fpMix(fp, p[3]);
+      } else if (tagId == 191 && tagLen >= 4) {        // VHT (802.11ac) capability bits
+        fpMix(fp, p[0]); fpMix(fp, p[1]); fpMix(fp, p[2]); fpMix(fp, p[3]);
+      } else if (tagId == 255 && tagLen >= 1) {        // an extension element: which one
+        fpMix(fp, p[0]);
+        if (p[0] == 35 && tagLen >= 7)                 // HE (802.11ax) capabilities: its 6 MAC capability bytes
+          for (uint8_t i = 1; i <= 6; ++i) fpMix(fp, p[i]);
       }
     }
 

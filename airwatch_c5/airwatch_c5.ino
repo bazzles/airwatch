@@ -44,8 +44,11 @@ constexpr uint32_t DFS_EVERY = 1;     // every round, as before (tools/sched_sim
 static bool dfsOn = true;
 // Focus (LinkConfig.focus5g): a channel the main board wants revisited between
 // the other stops, for a target it is waiting on or alerting on.
-static uint8_t  focusCh = 0;
-static uint32_t focusAt = 0;           // millis() of the last CONFIG that set it
+static volatile uint8_t  focusCh = 0;  // read by the Wi-Fi callback too
+static volatile uint32_t focusAt = 0;  // millis() of the last CONFIG that set it
+// On the focus channel the repeat filter lets the same device through this
+// often (the main board asked for these visits: its signal, timeline, presence)
+constexpr uint32_t FOCUS_REPEAT_MS = 200;
 static uint32_t focusStops = 0;
 static uint8_t  refusedFocus = 0;      // a focus channel the radio refused: not tried again while asked for
 static uint8_t lockedCh = 0;           // 0 = cycle
@@ -115,6 +118,12 @@ static void onFrame(void* buf, wifi_promiscuous_pkt_type_t) {
     fwd = std::min(sig, HEADER_BYTES);
     key = fnv(f + 10, 6, fnv(f + 4, 6, 0x5A5A5A5AUL));   // per sender and receiver
     windowMs = 500;
+  }
+  {
+    const uint8_t fc = focusCh;
+    if (fc && ch == fc && static_cast<int32_t>(now - focusAt) < static_cast<int32_t>(LINK_FOCUS_TTL_MS) &&
+        windowMs > FOCUS_REPEAT_MS)
+      windowMs = FOCUS_REPEAT_MS;
   }
   if (isRepeat(key, windowMs, now)) { hBump(hShed); return; }
 
