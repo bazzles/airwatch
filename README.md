@@ -964,7 +964,14 @@ police units, quiet lists, the full record) learns from all of them together.
   #define OLED_FLIP      0
   #define ENABLE_LINK    0
   #define HOME_STATIC_IP "192.168.20.51"   // its own fixed address (allow it in your firewall)
+  #define ALERT_SOUND    2   // optional: sound only known police units (1 = POLICE alerts, 0 = all)
   ```
+
+  `ALERT_SOUND` changes only what is heard: the screen, the LED and every log
+  are the same, and the journal marks such alerts `sound=off`. A known police
+  unit is an exact device already confirmed by a police press (Routers and
+  sites on the review page); the receiver sends the list to every board at
+  home. Press and mode beeps still sound.
 
 - The builder makes `current-<car>.bin` from each file (with `CAR_NAME` set to
   the file's name), within a minute of a change. Flash a new car's board by

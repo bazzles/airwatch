@@ -377,6 +377,15 @@
 #ifndef ENABLE_LINK
   #define ENABLE_LINK 1
 #endif
+// Which alerts make a sound (the screen, LED and every log are the same either way):
+//   0 = all of them (default)
+//   1 = POLICE alerts only
+//   2 = known police units only: exact devices you confirmed before, that the
+//       receiver sends each board at home - for a car that collects data and
+//       only speaks up for a sure thing. Press beeps and mode sounds stay.
+#ifndef ALERT_SOUND
+  #define ALERT_SOUND 0
+#endif
 // Which car this board is in, when one receiver serves several: set by the
 // builder from the car's file (cars/<name>.h: CAR_NAME is that name). Empty =
 // the first car. The receiver numbers each car's drives apart and hands each
@@ -980,6 +989,7 @@ struct TrackedDevice {
   bool        quietCap;        // quiet-list router: LOW evidence counts as one tick only
   bool        quietSite;       // ... and it is quiet as an LE site (an agency network at its spot)
   bool        hushed;          // its new-alert beep was held back: stopped, it beeped here already (journal hushed=stopped)
+  bool        soundOff;        // no sound by ALERT_SOUND (journal sound=off)
   uint8_t     mac[6];
   uint8_t     src;             // radio of the most recent direct sighting
   uint8_t     tier;            // best tier this encounter
@@ -2423,6 +2433,20 @@ static void applyQuietCap(TrackedDevice& d, uint32_t now, bool site) {
   }
 }
 
+// ALERT_SOUND: may this alert be heard? (sound = the tier it would sound as)
+static bool alertSoundAllowed(const TrackedDevice& d, uint8_t sound) {
+#if ALERT_SOUND >= 2
+  (void)sound;
+  return d.label && strcmp(d.label, KNOWN_UNIT_LABEL) == 0;
+#elif ALERT_SOUND == 1
+  (void)d;
+  return sound >= TIER_HIGH;
+#else
+  (void)d; (void)sound;
+  return true;
+#endif
+}
+
 static void announceDevice(TrackedDevice& d, uint32_t now) {
   d.soundPending = false;
   if (d.suppressed) return;
@@ -2435,6 +2459,11 @@ static void announceDevice(TrackedDevice& d, uint32_t now) {
   // At a known police spot a MAYBE gets the POLICE sound (only the sound:
   // the journal still says what it matched).
   const uint8_t sound = (tier == TIER_LOW && atPoliceSpot) ? static_cast<uint8_t>(TIER_HIGH) : tier;
+  if (!alertSoundAllowed(d, sound)) {   // ALERT_SOUND: shown and logged, not heard
+    d.soundOff = true;
+    return;
+  }
+  d.soundOff = false;
   if (sound < TIER_HIGH && beepHush(beepMemory, d.mac, now, stoppedWithFix(now), static_cast<float>(gps.lat),
                                      static_cast<float>(gps.lon), d.bestRssi)) {   // stopped where it beeped already
     d.hushed = true;
@@ -2651,6 +2680,7 @@ static void alertTick(uint32_t now) {
     if (d.tier == TIER_LOW && !d.echoOnly) clusterRoles |= d.role;
 
     if (d.tier < HEARTBEAT_MIN_TIER) continue;
+    if (!alertSoundAllowed(d, d.tier)) continue;   // ALERT_SOUND: no heartbeat for it either
     const bool lingering = (LINGER_MS != 0) && ((now - d.firstSeen) >= LINGER_MS);
     if (lingering && d.tier < TIER_HIGH) continue;
     if (!audioLead || deviceOutranks(d, *audioLead, now)) {
@@ -2671,6 +2701,7 @@ static void alertTick(uint32_t now) {
     for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
       TrackedDevice& d = deviceCache[i];
       if (!d.valid || d.suppressed || d.quietCap || d.echoOnly || d.tier != TIER_LOW || !d.role) continue;
+      if (!alertSoundAllowed(d, d.tier)) continue;      // ALERT_SOUND: a cluster is still MAYBE
       if ((now - d.lastSeen) >= PRESENCE_TIMEOUT_MS || !timeReached(now, d.holdUntil)) continue;
       if (!d.cluster) {
         d.cluster = true;
@@ -4124,6 +4155,7 @@ static void journalAlert(const TrackedDevice& d, uint32_t now, bool ongoing, con
   if (ended)      w.printf(" ended=%s", ended); // e.g. fleet: silenced as Fire/EMS mid-alert
   if (d.quietCap) w.print(d.quietSite ? " quiet=site" : " quiet=router");   // why it was silent
   if (d.hushed)   w.print(" hushed=stopped");   // its beep was held back: stopped where it beeped already
+  if (d.soundOff) w.print(" sound=off");        // ALERT_SOUND: this car does not sound alerts like it
   printTimeline(w, d);
   w.printf(" why=%s\n", why);
   w.flush();
