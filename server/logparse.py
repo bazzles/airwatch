@@ -116,7 +116,7 @@ def parse_marks(text):
                 "tl": _timeline(d.get("tl")), "from": _latlon(d.get("from")), "to": _latlon(d.get("to")),
                 "probes": [x for x in (d.get("probes") or "").split("|") if x] or None,
                 "joined": [x for x in (d.get("joined") or "").split("|") if x] or None,
-                "fp": (d.get("fp") or "").upper() or None,
+                "fp": (d.get("fp") or "").upper() or None, "net": d.get("net"),
                 "apch": _int(d.get("apch")), "hidden": d.get("hidden") == "yes",
                 "raw": line,
             })
@@ -134,7 +134,7 @@ def parse_seen(text):
     """The full record: #SEEN blocks, each a header (drive, uptime and, with a
     clock, time= / lat= / lon=) and one line per device per stay in range:
       WIFI <mac> frames=BP ch=6 rssi=<best> secs=<n> start=<s> dur=<s> best_at=<s>
-           [ssid= probes= joined= peer= wps= vie= fp= apch= hidden=] [at=lat,lon mph=] [from=lat,lon]
+           [ssid= probes= joined= peer= wps= vie= fp= net= apch= hidden=] [at=lat,lon mph=] [from=lat,lon]
            [ongoing=yes] [cut=yes]
       BLE  <mac> addr=random rssi= secs= start= dur= best_at= [name= cid= svc= adv=] ... [phone=yes]
     start / best_at are seconds since power-on; "t0" is the clock time of
@@ -176,7 +176,7 @@ def parse_seen(text):
             "ch": _int(d.get("ch")), "apch": _int(d.get("apch")), "frames": d.get("frames"),
             "ssid": d.get("ssid"), "name": d.get("name"), "addr": d.get("addr"),
             "cid": d.get("cid"), "svc": d.get("svc"), "adv": d.get("adv"), "wps": d.get("wps"),
-            "vie": d.get("vie"), "fp": (d.get("fp") or "").upper() or None,
+            "vie": d.get("vie"), "fp": (d.get("fp") or "").upper() or None, "net": d.get("net"),
             "peer": (d.get("peer") or "").upper() or None,
             "probes": [x for x in (d.get("probes") or "").split("|") if x] or None,
             "joined": [x for x in (d.get("joined") or "").split("|") if x] or None,

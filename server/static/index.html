@@ -431,14 +431,17 @@ async police(){
   const p=await get("api/police");
   $("#police").innerHTML=`${help(`Every time you saw police (presses within 2 minutes on one drive are one sighting; what each press heard is merged). Under each, what was heard there ranked by how interesting it is:
    heard rarely anywhere else, strong (close), heard for a while as you drove (more likely in the vehicle than a house you passed),
-   a police-type vendor (<span class="hint">green</span>), and not home internet gear.
+   a police-type vendor (<span class="hint">green</span>), and not home internet gear. <b>Other drives</b> is from the full record:
+   heard only at this same spot (within 1,000 ft) on other drives = a house or a parked car, ranked lower. Heard in <b>other places</b>
+   = it moves: never ranked lower, since a patrol car on your route does too. <span class="tag k-unsure">lead</span> = it moves, it was at this sighting, and nothing alerts on it yet.
    This is the comparison to use when the board missed a cruiser.`)}`+(p.sightings.length?p.sightings.map(s=>`<div class="card fcard">
    <b>${DNC(s.drive)} · mark${s.presses&&s.presses.length>1?"s "+s.presses.join(", "):" "+s.mark}</b> ${kindTag(s.kind)} <span class="msg">${when(s.time)} · ${s.mph!=null?Math.round(s.mph)+" mph":""}
    ${s.lead?" · alerting on "+esc(s.lead):""}</span> ${mapLink(s.lat,s.lon)} · <a href="#drives/${s.drive}">${DN(s.drive)}</a>
-   <div class="scroll"><table><thead><tr><th>Score</th><th>Transmitter</th><th>Vendor</th><th>Name</th><th>Signal</th><th title="Seconds it was heard in the 30 s before the mark">Heard</th><th title="Other sightings (encounters) it was heard at">Other sightings</th></tr></thead><tbody>
+   <div class="scroll"><table><thead><tr><th>Score</th><th>Transmitter</th><th>Vendor</th><th>Name</th><th>Signal</th><th title="Seconds it was heard in the 30 s before the mark">Heard</th><th title="Other sightings (encounters) it was heard at">Other sightings</th><th title="Other drives with a full record it was heard on">Other drives</th></tr></thead><tbody>
    ${s.candidates.map(c=>`<tr><td>${c.score}</td><td><span class="mac">${esc(c.kind)} ${esc(c.mac)}</span>${c.alerted?` <span class="t-LOW">alerted</span>`:""}</td>
      <td class="${c.hint?"hint":""}">${vend(c.vendor)}</td><td>${esc(c.ssid||c.name||"")}</td><td>${c.rssi??""}</td><td>${c.secs!=null?c.secs+" s":""}</td>
-     <td>${c.other_marks}${c.nothing_marks?` (${c.nothing_marks} "nothing")`:""}</td></tr>`).join("")}</tbody></table></div></div>`).join(""):'<p class="msg">No police marks yet.</p>');
+     <td>${c.other_marks}${c.nothing_marks?` (${c.nothing_marks} "nothing")`:""}</td>
+     <td>${c.record_drives?`${c.record_drives} <span class="msg">${c.with_you?"usually with you":c.other_places?`in ${c.other_places} other place${c.other_places>1?"s":""}`:c.same_spot_drives?"same spot":""}</span>${c.lead?' <span class="tag k-unsure">lead</span>':""}`:"0"}</td></tr>`).join("")}</tbody></table></div></div>`).join(""):'<p class="msg">No police marks yet.</p>');
 },
 async finder(){
   const f=await get("api/finder");
@@ -447,11 +450,11 @@ async finder(){
    beacons, WPS model, Bluetooth company / services / name), counted where you saw police
    (${f.police_snapshots} sightings) versus everywhere else (${f.baseline_snapshots} other marks and background samples${f.baseline_windows?`, ${f.baseline_windows} of them 30-second stretches of the full record on ${f.baseline_record_drives} drive${f.baseline_record_drives===1?"":"s"}`:""}). Several presses within
    2 minutes on one drive count as one sighting. <b>Score</b> = how much more common at police sightings than elsewhere (lift), times how many
-   places: something every house or phone has scores about 0. Phone-type Bluetooth (Apple, Microsoft, Samsung) is compared with other marks only,
+   places: something every house or phone has scores about 0. Heard at your "nothing there" presses too: lower, one of those weighs as much as a sighting. Phone-type Bluetooth (Apple, Microsoft, Samsung) is compared with other marks only,
    since background samples leave it out. Fewer than 3 drives ranks lower.
    Top of the list = heard at police sightings in several places and rarely otherwise: a candidate signature.
    "Already caught" = it already makes the board alert (silenced Fire/EMS and quiet routers don't count). "Too early" = seen at police marks on fewer than
-   3 different drives: wait for more before trusting it. Wi-Fi fingerprints and Bluetooth maker data are recorded for discovery only; nothing alerts on them yet. Copy the suggested line and send it to Claude (or edit the firmware) to add it, at MAYBE first.
+   3 different drives: wait for more before trusting it. Wi-Fi fingerprints, router settings (maker, band, channel width / security, hidden or not) and Bluetooth maker data are recorded for discovery only; nothing alerts on them yet. Copy the suggested line and send it to Claude (or edit the firmware) to add it, at MAYBE first.
    <b>Common consumer</b> = phones and their hotspots, home routers, printers, TVs, earbuds, Apple / Samsung / Google Bluetooth: everywhere, so with
    few police sightings they can rank high by chance; their score is halved (still listed). <b>Car</b> = car infotainment: tagged but not lowered,
    since police cars carry the same systems. <b>Addresses</b> = how many different addresses showed it; "random" ones are made up by phones and
@@ -465,7 +468,7 @@ async finder(){
    const rows=f.candidates.filter(c=>(!t||c.type===t)&&(!hc||!c.caught)&&(!mp||c.places>1)&&(!nc||c.common!=="consumer")&&(!q||JSON.stringify(c).toLowerCase().includes(q)));
    $("#fb").innerHTML=rows.map(c=>`<tr><td>${c.score}</td><td>${esc(c.type)}</td><td><b>${esc(c.value)}</b>${c.label?`<div class="msg">${esc(c.label)}</div>`:""}
     ${c.caught?'<div class="t-LOW">already caught</div>':""}${c.early?'<div class="msg" title="Seen on fewer than 3 different drives: could still be coincidence">too early (fewer than 3 drives)</div>':""}${c.common?`<div><span class="tag" style="background:${c.common==="car"?"var(--echo)":"var(--none)"}" title="${esc(c.common_why||"")}">${c.common==="car"?"car":"common consumer"}</span></div>`:""}<div class="mac">${c.examples.map(x=>`${esc(x.mac)} ${x.rssi??""} (D${x.drive}·${x.mark})`).join("<br>")}</div></td>
-    <td>${c.places}</td><td data-v="${c.drives.length}">${c.drives.join(", ")}</td><td data-v="${c.base_hits}" title="${c.base_of!=null&&c.base_of!==f.baseline_snapshots?"Phone-type Bluetooth: compared with other marks only (the board leaves phone adverts out of background samples)":""}">${c.base_hits} of ${c.base_of??f.baseline_snapshots}</td><td>${c.lift}</td><td data-v="${c.devices+(c.random_addresses||0)}">${c.devices}${c.random_addresses?` <span class="msg" title="Random addresses: phones and hotspots make these up and change them, so they can be fewer devices">+ ${c.random_addresses} random</span>`:""}</td>
+    <td>${c.places}</td><td data-v="${c.drives.length}">${c.drives.join(", ")}</td><td data-v="${c.base_hits}" title="${c.base_of!=null&&c.base_of!==f.baseline_snapshots?"Phone-type Bluetooth: compared with other marks only (the board leaves phone adverts out of background samples)":""}">${c.base_hits} of ${c.base_of??f.baseline_snapshots}${c.nothing_marks?`<div class="t-LOW">${c.nothing_marks} "nothing there"</div>`:""}</td><td>${c.lift}</td><td data-v="${c.devices+(c.random_addresses||0)}">${c.devices}${c.random_addresses?` <span class="msg" title="Random addresses: phones and hotspots make these up and change them, so they can be fewer devices">+ ${c.random_addresses} random</span>`:""}</td>
     <td><code>${esc(c.suggest)}</code> <button class="b" data-copy="${esc(c.suggest)}">copy</button></td></tr>`).join("")
     ||'<tr><td colspan="9" class="msg">Nothing yet: needs marks where you saw police.</td></tr>'};
   ["fq","ft","fn","fm","fc"].forEach(id=>$("#"+id).oninput=draw);draw();
