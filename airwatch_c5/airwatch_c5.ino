@@ -115,7 +115,7 @@ static void onFrame(void* buf, wifi_promiscuous_pkt_type_t type) {
   // here would be left over from an earlier frame.
   if (!frameCheck.hasContents(type == WIFI_PKT_MISC, p->rx_ctrl.dump_len)) return;
   const uint8_t* f = p->payload;
-  if (ctrlOn && ((f[0] >> 2) & 3) == 1) {          // RTS and Block Ack are shorter than 28 bytes
+  if (ctrlOn && ((f[0] >> 2) & 3) == 1) {          // RTS and Block Ack requests are shorter than 28 bytes
     switch (f[0] >> 4) {
       case 8:  hBump(ctrlBar); break;
       case 9:  hBump(ctrlBa); break;

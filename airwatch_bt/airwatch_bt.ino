@@ -29,6 +29,19 @@
  * Wires: D6 (TX) -> main board D10, D7 (RX) <- main board D0, 5V, GND.
  */
 #include <Arduino.h>
+
+// Adverts wait in NimBLE's own buffers until its task gets to them. The library
+// has 8, and drops what does not fit without telling anyone, so in a crowd the
+// adverts lost there would show nowhere ("lost 0"). build_opt.h asks for 24
+// (about 4 KB more RAM). Not more: on the ESP32-S3 and -C3 they then wait in a
+// queue of 32 (fixed in the library), and a full queue does not drop, it stops
+// the Bluetooth controller. On the C6 the number goes to its controller.
+// Checked before the library's header, which would fill in its own number.
+#if !defined(MYNEWT_VAL_BLE_TRANSPORT_EVT_DISCARDABLE_COUNT)
+  #error "build_opt.h (next to this file) is out of date: it also sets NimBLE's advert buffers"
+#elif MYNEWT_VAL_BLE_TRANSPORT_EVT_DISCARDABLE_COUNT > 24
+  #error "more than 24 advert buffers can fill NimBLE's event queue (32) and block the Bluetooth controller"
+#endif
 #include <NimBLEDevice.h>
 
 #define HELPER_ROLE  LINK_ROLE_BT
@@ -49,15 +62,6 @@
   #define AIRWATCH_BLE5 1
 #else
   #error "BLE 5 is off: build_opt.h (next to this file) is missing - it switches BLE 5 on"
-#endif
-
-// Adverts wait in NimBLE's own buffers until its task gets to them. The library
-// has 8, and drops what does not fit without telling anyone, so in a crowd the
-// adverts lost there would show nowhere ("lost 0"). build_opt.h asks for 64
-// (about 14 KB more RAM). ESP32-S3 and -C3; on the C6 the buffers belong to the
-// Bluetooth controller, which comes compiled, and stay as they are.
-#if !defined(MYNEWT_VAL_BLE_TRANSPORT_EVT_DISCARDABLE_COUNT)
-  #error "build_opt.h (next to this file) is out of date: it also sets NimBLE's advert buffers"
 #endif
 
 // Full time: the window is the whole interval. With long range on (only

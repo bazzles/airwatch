@@ -89,10 +89,10 @@ Worth writing down from the bench, because nobody has measured them yet:
   worth passing on. `c` again switches it off. They are only counted.
 - **Bluetooth, advert buffers.** In a crowded place compare `adverts/s heard`
   with a build whose `airwatch_bt/build_opt.h` says
-  `...EVT_DISCARDABLE_COUNT=8` (the library's own number) instead of 64. A
-  higher figure with 64 = adverts were being lost unseen. Check `free ... KB`
-  too: 64 takes about 14 KB more. (S3 and C3; on the C6 the setting does
-  nothing.)
+  `...EVT_DISCARDABLE_COUNT=8` (the library's own number) instead of 24. A
+  higher figure with 24 = adverts were being lost unseen. Check `free ... KB`
+  too: 24 takes about 4 KB more. (More than 24 could block the Bluetooth
+  controller; the build refuses it.)
 
 ## 4. The final build
 
