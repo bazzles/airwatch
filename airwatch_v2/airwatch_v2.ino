@@ -2758,9 +2758,9 @@ static void alertTick(uint32_t now) {
         t = displayLead;
       if (!t) return 0;
       TrackedDevice& td = deviceCache[t - deviceCache];
-      if (td.trackStart == 0) td.trackStart = now ? now : 1;
       const uint8_t ch = td.bestChannel ? td.bestChannel : td.channel;
-      if (fiveG ? ch <= 14 : (ch < 1 || ch > 11)) return 0;
+      if (fiveG ? ch <= 14 : (ch < 1 || ch > 11)) return 0;   // nothing to revisit: the budget does not start
+      if (td.trackStart == 0) td.trackStart = now ? now : 1;
       return ((now - td.trackStart) < TRACK_MAX_MS) ? ch : 0;
     };
     trackChannel   = trackOf(graceTrack, false);

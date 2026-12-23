@@ -198,6 +198,9 @@ static void hop(uint32_t now) {
     onFocus = true;
     if (setChannel(focus)) { ++focusStops; return; }
     refusedFocus = focus;              // carry on with the cycle at once
+    ++hChFail;                         // counted like a refused cycle stop
+    const int fi = link5gIndex(focus);
+    if (fi >= 0) hChFailMask |= 1UL << fi;
   }
   onFocus = false;
   uint8_t ch;
