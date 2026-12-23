@@ -240,6 +240,7 @@
 #include <MD5Builder.h>
 #include "airwatch_link.h"   // the three-board link (Bluetooth and 5 GHz helper boards)
 #include "airwatch_match.h"  // pattern matcher and the fleet rules (also tested on a PC)
+#include "airwatch_room.h"   // room on the log partition (also tested on a PC)
 
 // Home Wi-Fi details live in secrets.h, next to this file, so they are never
 // part of this sketch when it is shared. No secrets.h = no maintenance mode.
@@ -603,15 +604,7 @@ constexpr size_t   SEEN_FLUSH_BYTES           = 96 * 1024;    // ... or once thi
 constexpr size_t   SEEN_PENDING_MAX           = 512 * 1024;   // waiting text past this is counted, not kept
 constexpr uint32_t SEEN_ONGOING_MS            = 5UL * 60UL * 1000UL;   // a long stay: a progress line this often
 constexpr size_t   SEEN_COMPRESS_CHUNK        = 8 * 1024;    // a block is compressed this much at a time
-// What stops first when storage runs low: samples, then the full record, then
-// marks, then alerts. The full record is by far the biggest log (a few hours of
-// dense traffic fill everything it may use), so it leaves a quarter of the
-// storage: with the usual 3.9 MB that is ~730 KB of marks, some 40 crowded
-// presses (it was 256 KB, about 14). A small partition keeps the 512 KB it had.
-constexpr size_t   SEEN_FLOOR_MIN_BYTES       = 2 * MARK_LOG_RESERVE_BYTES;
-constexpr size_t   seenFloorBytes(size_t total) { return total / 4 > SEEN_FLOOR_MIN_BYTES ? total / 4 : SEEN_FLOOR_MIN_BYTES; }
-constexpr size_t   samplesFloorBytes(size_t total) { return seenFloorBytes(total) + MARK_LOG_RESERVE_BYTES; }
-static_assert(seenFloorBytes(0x3E0000) == 992 * 1024 && seenFloorBytes(1408 * 1024) == 512 * 1024, "full record's floor");
+// What stops first when storage runs low, and with how much left: airwatch_room.h
 constexpr size_t   JOURNAL_FLOOR_BYTES        = 32 * 1024;   // the alert journal (a few KB a drive) goes on until here
 constexpr uint8_t  LOG_WARN_PERCENT           = 80;     // screen and console say so: get home to upload
 // Copies set aside while uploading on arrival (see uploadOnArrival)
@@ -3853,10 +3846,7 @@ static void seenSweep(uint32_t now, bool all) {
     if (!x.key) continue;
     RecentEntry& r = recentTable[i];
     if (!r.valid || r.seenDone) continue;
-    // Signed: a mark or sample written just before runs the detector between its
-    // pieces, so lastSeen can be a moment after this now. Unsigned, that read as
-    // 49 days of silence and cut short every stay heard during the write.
-    const bool gone = static_cast<int32_t>(now - x.lastSeen) >= static_cast<int32_t>(MARK_WINDOW_MS);
+    const bool gone = heardLongAgo(now, x.lastSeen, MARK_WINDOW_MS);
     if (gone)      seenRecord(i, now, SEEN_ENDED);
     else if (all)  seenRecord(i, now, SEEN_LAST);
     else if ((now - (r.seenWrittenAt ? r.seenWrittenAt : r.firstSeen)) >= SEEN_ONGOING_MS)
@@ -3872,7 +3862,7 @@ static void seenWriteBlock(uint32_t now) {
   seenPending.clear();
   const uint32_t lines = seenWriting.lines;
   bool stored = false;
-  if (markLogFreeBytes() > seenFloorBytes(LittleFS.totalBytes())) {   // room is kept for marks and alerts
+  if (markLogFreeBytes() > seenFloorBytes(LittleFS.totalBytes(), MARK_LOG_RESERVE_BYTES)) {   // room is kept for marks and alerts
     LogWriter f(SEEN_PATH, SEEN_Z_PATH);
     if (f.ok() && f.compressed()) {
       char tag[100];
@@ -3936,7 +3926,7 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
 
   if (sample) {        // samples stop first: past their cap, or when room is getting short for marks
     if (logFileSize(SAMPLES_PATH) + logFileSize(SAMPLES_Z_PATH) >= SAMPLES_FILE_MAX ||
-        markLogFreeBytes() <= samplesFloorBytes(LittleFS.totalBytes())) return false;   // until uploaded
+        markLogFreeBytes() <= samplesFloorBytes(LittleFS.totalBytes(), MARK_LOG_RESERVE_BYTES)) return false;   // until uploaded
   }
   LogWriter f(sample ? SAMPLES_PATH : MARK_LOG_PATH, sample ? SAMPLES_Z_PATH : MARKS_Z_PATH);
   if (!f.ok()) return false;
@@ -7549,18 +7539,21 @@ static String serverUrl(const char* path);
 static bool uploadCompress = false;
 static bool uploadZblocks  = false;   // the receiver unpacks the stored compressed logs (airwatch_zlog.h)
 static bool uploadSeen     = false;   // ... and takes the full record (kind=seen)
+static bool uploadProbed   = false;   // it answered at all: only then is "no" an answer
 constexpr size_t COMPRESS_MIN_BYTES = 2048;
 
 static void uploadProbeCompression() {
   uploadCompress = false;
   uploadZblocks  = false;
   uploadSeen     = false;
+  uploadProbed   = false;
   HTTPClient http;
   http.setTimeout(5000);
   if (!http.begin(serverUrl("/healthz"))) return;
   const int code = http.GET();
   const String reply = (code == 200) ? http.getString() : String();
   http.end();
+  uploadProbed   = code > 0;           // any answer: a receiver without /healthz is an old one
   uploadCompress = psramFound() && reply.indexOf("zlib") >= 0;   // the compressor needs ~170 KB
   uploadZblocks  = reply.indexOf("zblocks") >= 0;
   uploadSeen     = reply.indexOf("seen") >= 0;
@@ -7714,9 +7707,18 @@ static void uploadOnArrival(uint32_t now) {
   // main upload look failed. It stays on the board until one takes it.
   // Twice, like the others: it is the biggest and goes last, so it is the one an
   // arrival cut short leaves behind, and this drive's must not wait for the next.
+  auto seenOnBoard = [] { return LittleFS.exists(SEEN_Z_PATH) || LittleFS.exists(SEEN_Z_PENDING_PATH); };
+  if (ok && !uploadProbed && seenOnBoard()) {   // no answer at the start: ask again before leaving it behind
+    feedLoopWatchdog();
+    uploadProbeCompression();
+    if (!uploadProbed) {
+      Console.println(F("[UPLOAD] seen: no answer from the receiver - kept on the board"));
+      ok = false;
+    }
+  }
   for (int pass = 0; pass < 2 && ok && uploadSeen; ++pass)
     ok = uploadLog(SEEN_Z_PATH, SEEN_Z_PENDING_PATH, "seen", true);
-  const bool seenLeft = LittleFS.exists(SEEN_Z_PATH) || LittleFS.exists(SEEN_Z_PENDING_PATH);
+  const bool seenLeft = seenOnBoard();
   if (ok && !uploadSeen && seenLeft)
     Console.println(F("[UPLOAD] seen: the receiver is too old for the full record - kept on the board; update the receiver"));
   // Crash / brownout history: on its own, so a receiver too old to accept it
