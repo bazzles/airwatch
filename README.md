@@ -82,7 +82,8 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
   at once (an in-vehicle router, a Motorola/Harris radio, a Toughbook or dock,
   a camera or radar) bring the MAYBE heartbeat back while they're around, and
   their journal entries are tagged `cluster`. It never becomes POLICE: a
-  contractor's truck can carry the same mix.
+  contractor's truck can carry the same mix. CalAmp trackers don't count
+  towards one (delivery fleets carry them, next to Zebra scanners).
 - **Distance heard.** Each journal entry records how far you drove while the
   device was in range (`moved=`): a roadside router is a few hundred metres;
   something much longer was moving with you.
@@ -329,7 +330,9 @@ position decides:
 - after Exit or the 15-minute idle timeout it stays out until you've left the
   home area. A "drove off" exit that was wrong clears itself once you're
   parked with your Wi-Fi in view, and a crash or power dip while joining just
-  retries (20 s, 40 s … up to 5 min) — neither needs a power cycle.
+  retries (20 s, 40 s … up to 5 min) — neither needs a power cycle. If it
+  crashed while closing the full record on the way in, those retries leave
+  that out, so it still gets home for its uploads and updates.
 - The Board tab's **Home Wi-Fi log** shows every decision (joining and why,
   why it isn't joining while your Wi-Fi is in view, leaving and why), with the
   distance from the home spot. It's kept on the board and sent on the next

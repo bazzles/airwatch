@@ -1,5 +1,6 @@
 """Smoke test for CI: parse sample logs, index them, run every analysis."""
 import os
+import shutil
 import tempfile
 
 import logparse
@@ -300,12 +301,12 @@ with tempfile.TemporaryDirectory() as d:
     assert _text == _b1 and _info["lost"]
 
     # arrival timing report, shown on the Overview
-    req = urllib.request.Request(base + "/upload?kind=arrival&drive=9", data=b"drive=9 heard_to_join_start=3100 join=2400 fast=1 rssi=-61 ch=6 upload=8200 bytes=812000 area=near home_m=112 last_update=21000 last_update_bytes=1540000\n",
+    req = urllib.request.Request(base + "/upload?kind=arrival&drive=9", data=b"drive=9 heard_to_join_start=3100 join=2400 fast=1 rssi=-61 ch=6 upload=8200 bytes=812000 area=near home_m=112 loop_stack=13060 last_update=21000 last_update_bytes=1540000\n",
                                  method="POST", headers={"X-AirWatch-Token": "t0ken"})
     assert urllib.request.urlopen(req).read().startswith(b"OK ")
     a0 = json.loads(get("/api/arrivals")[1])[0]
     assert a0["join_ms"] == 2400 and a0["fast"] and a0["upload_ms"] == 8200 and a0["update_ms"] == 21000
-    assert a0["area"] == "near" and a0["home_m"] == 112
+    assert a0["area"] == "near" and a0["home_m"] == 112 and a0["loop_stack"] == 13060
 
     # crash log upload, shown on the Overview
     req = urllib.request.Request(base + "/upload?kind=resets&drive=9", data=b"drive=9 time=2026-11-29T10:00:00Z POWER DIPPED (brownout)\n",
@@ -650,14 +651,15 @@ WIFI 11:22:33:44:55:66 frames=B ch=40 rssi=-70 secs=2 ago=100ms first=900ms ssid
         f.write("#SAMPLE drive=30 n=1 type=NO_ALERT uptime=600s heard=0 time=2026-11-26T11:00:00Z ble=on "
                 "wifi_rearms=2 wifi_rearm_fail=1 wifi_rearm_step=callback wifi_ch_err=1 bt_board=off c5_board=c1.0001 "
                 "c5_heard=900 c5_sent=800 c5_lost=0 c5_cut=0 c5_down_s=0 c5_gone=0 c5_bad=0 c5_setup=ok "
-                "c5_chfail=4 c5_chfail_ch=52,100\n"
+                "c5_chfail=4 c5_chfail_ch=52,100 loop_stack=9000\n"
                 "#SAMPLE drive=30 n=2 type=NO_ALERT uptime=900s heard=0 time=2026-11-26T11:05:00Z ble=on "
                 "wifi_rearms=2 wifi_rearm_fail=1 wifi_rearm_step=callback wifi_ch_err=1 bt_board=off c5_board=c1.0001 "
                 "c5_heard=990 c5_sent=880 c5_lost=0 c5_cut=0 c5_down_s=0 c5_gone=0 c5_bad=0 c5_setup=ok "
-                "c5_chfail=6 c5_chfail_ch=52,64,100\n")
+                "c5_chfail=6 c5_chfail_ch=52,64,100 loop_stack=1500\n")
     s5c = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
     s5c.ingest_all()
     h30 = {e["drive"]: e for e in s5c.drops()}[30]
+    assert h30["loop_stack"] == 1500 and hd[21]["loop_stack"] is None, h30       # the lowest; older firmware: not known
     assert h30["c5"]["chfail"] == 6 and h30["c5"]["chfail_ch"] == "52,64,100", h30["c5"]
     assert any("could not tune to channels 52,64,100" in w for w in h30["incomplete"]), h30["incomplete"]
     assert any("could not be fully restarted" in w and "callback" in w for w in h30["incomplete"]), h30["incomplete"]
@@ -1195,6 +1197,18 @@ with tempfile.TemporaryDirectory() as d:
     assert _get("/drive")[1].startswith(b"last=272 ")
     assert _get("/drive?car=accord")[1].startswith(b"last=5 ")
     assert _get("/drive?car=civic")[1] == b"last=0 at=0\n"
+    # arrivals home: the newest 15, and each other car's newest however many came after it
+    # (its stack margin is checked from there; no mark holds it)
+    for _day, _n, _drv in [("2020-01-01", 2, 1000003)] + [("2020-01-02", 18, 200)]:
+        os.makedirs(os.path.join(d, _day))
+        for _i in range(_n):
+            with open(os.path.join(d, _day, f"10{_i:02d}00_drive{_drv + _i}_arrival.log"), "w") as f:
+                f.write(f"drive={_drv + _i} heard_to_join_start=3100 join=2400 loop_stack={900 + _i}\n")
+    _ar = _rx.arrivals_read()
+    assert [a["drive"] for a in _ar] == list(range(217, 202, -1)) + [1000004] and _ar[-1]["loop_stack"] == 901, _ar
+    shutil.rmtree(os.path.join(d, "2020-01-01"))
+    assert len(_rx.arrivals_read()) == 15                                  # a car that never came home: just the 15
+    shutil.rmtree(os.path.join(d, "2020-01-02"))
     # /firmware: the board's own car's build, never another's
     os.makedirs(_rx.FIRMWARE, exist_ok=True)
     for _t, _b in (("current", b"FIRST" * 100), ("current-accord", b"ACCORD" * 100)):

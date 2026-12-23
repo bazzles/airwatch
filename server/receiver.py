@@ -127,17 +127,26 @@ def eastern_times(text):
 
 def arrivals_read():
     """The board's timing report for each arrival home (newest first): how long it
-    took to start joining, to join, and to upload, so a slow sync shows its stage."""
-    out = []
+    took to start joining, to join, and to upload, so a slow sync shows its stage.
+    The newest 15, and every other car's newest one: the review page checks each
+    car's last arrival, however often the others came home since."""
+    out, more = [], {c["index"] for c in cars_read()}      # more: cars not seen yet
     for day in sorted((d for d in os.listdir(DATA) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)), reverse=True):
         for fn in sorted(os.listdir(os.path.join(DATA, day)), reverse=True):
             if not fn.endswith("_arrival.log"):
+                continue
+            named = re.search(r"_drive(\d+)_", fn)
+            if len(out) >= 15 and named and int(named.group(1)) // CAR_SPAN not in more:
                 continue
             with open(os.path.join(DATA, day, fn), encoding="utf-8", errors="replace") as f:
                 for line in f.read().splitlines():
                     d = dict(re.findall(r"(\w+)=(\S+)", line))
                     if "join" not in d:
                         continue
+                    car = int(d["drive"]) // CAR_SPAN if d.get("drive", "").isdigit() else 0
+                    if len(out) >= 15 and car not in more:
+                        continue
+                    more.discard(car)
                     num = lambda k: int(d[k]) if d.get(k, "").lstrip("-").isdigit() else None
                     out.append({"at": f"{day} {fn[:2]}:{fn[2:4]}", "drive": num("drive"),
                                 "wait_ms": num("heard_to_join_start"), "join_ms": num("join"),
@@ -145,10 +154,11 @@ def arrivals_read():
                                 "fast": d.get("fast") == "1", "rssi": num("rssi"), "ch": num("ch"),
                                 "upload_ms": num("upload"), "bytes": num("bytes"),
                                 "update_ms": num("last_update"), "update_bytes": num("last_update_bytes"),
-                                "area": d.get("area"), "home_m": num("home_m")})
-            if len(out) >= 15:
-                return out[:15]
-    return out[:15]
+                                "area": d.get("area"), "home_m": num("home_m"),
+                                "loop_stack": num("loop_stack")})
+            if len(out) >= 15 and not more:
+                return out
+    return out
 
 
 def _log_lines(kind, limit):
