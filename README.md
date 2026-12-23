@@ -243,7 +243,10 @@ one also gets a progress line every 5 minutes, so a power cut loses at most
 the last minute of finished stays and 5 minutes of open ones. Lines are kept
 in PSRAM and stored as one compressed block a minute; on the way into home
 Wi-Fi (before the upload) everything still open is written. Not recorded while
-parked at home. Needs PSRAM, and a receiver as new as the board (until then it
+parked at home: a drive's record starts once it has been away (GPS outside the
+home area, or driving, or the home Wi-Fi unheard for 30 s), and a start that
+never leaves (the car started in the driveway, a board on the bench) keeps
+nothing, so your neighbours' devices are not uploaded as a drive each time. Needs PSRAM, and a receiver as new as the board (until then it
 stays on the board).
 - On the review page: each drive shows how many devices it passed, its page
   lists every one of them (with a filter), and the Drives tab can search all
@@ -419,6 +422,9 @@ home Wi-Fi.
   are sent first on the next arrival.
 - The screen shows `UPLOADED`, or `UPLOAD FAIL` with two long beeps. `full
   record kept` under `UPLOADED` means the receiver is too old to take it.
+- Nothing new since the last upload (no marks, alerts, samples, full record or
+  crash history): nothing is sent and no arrival is reported, e.g. when you
+  start the car at home. The home Wi-Fi log goes along with the next upload.
 - Logs are sent compressed (about a third of their size) when the receiver
   supports it; it unpacks them and confirms the original size and checksum.
   During the transfer Bluetooth scanning pauses, and with a weak home signal

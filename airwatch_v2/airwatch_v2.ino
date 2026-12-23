@@ -3863,6 +3863,13 @@ static uint32_t seenLinesTotal  = 0;   // stays this drive (kept or not)
 static uint32_t seenLinesLost   = 0;   // of those, not kept (storage nearly full, no memory)
 static uint32_t seenBlocks      = 0;
 static size_t   seenStoredBytes = 0;   // compressed bytes written this drive
+// Has this drive (this start) been away from home: GPS outside the home area,
+// driving (10+ mph for 3 s), or the home Wi-Fi unheard for HOME_RELEASE_MS?
+// Until then the full record holds its lines back, and a drive that never
+// leaves (the car started in the driveway, a board on the bench) keeps none:
+// they would be your neighbours' devices, uploaded at every start as a "drive"
+// and counted as no-police data. Without home Wi-Fi set, every drive counts.
+static bool     driveLeftHome   = !HOME_SYNC;
 
 static bool seenReady() { return markLogReady && recentInPsram && zlogComp != nullptr; }
 
@@ -3939,12 +3946,22 @@ static void seenWriteBlock(uint32_t now) {
   seenWriting.clear();
 }
 
+// Lines from a drive still parked at home (driveLeftHome): not kept, not counted.
+static void seenDropParked() {
+  seenLinesTotal -= std::min(seenLinesTotal, seenPending.lines);
+  seenPending.clear();
+}
+
 static void seenTick(uint32_t now) {
   if (!seenReady() || maintActive) return;
   static uint32_t lastSweep = 0, lastBlock = 0;
   if (!timeReached(now, lastSweep + SEEN_SWEEP_MS)) return;
   lastSweep = now;
   seenSweep(now, false);
+  if (!driveLeftHome) {                     // still at home: held back (see driveLeftHome)
+    if (seenPending.size() >= SEEN_FLUSH_BYTES) seenDropParked();   // parked a long time
+    return;
+  }
   if (seenPending.size() && (seenPending.size() >= SEEN_FLUSH_BYTES || timeReached(now, lastBlock + SEEN_FLUSH_MS))) {
     lastBlock = now;
     seenWriteBlock(now);
@@ -3956,6 +3973,11 @@ static void seenTick(uint32_t now) {
 static void seenFlushAll(uint32_t now, const char* why) {
   if (!seenReady()) return;
   seenSweep(now, true);
+  if (!driveLeftHome) {
+    seenDropParked();
+    Console.printf("[LOG] full record (%s): this drive never left home - nothing kept\n", why);
+    return;
+  }
   seenWriteBlock(now);
   Console.printf("[LOG] full record closed (%s): %lu devices this drive in %lu blocks, %lu KB stored%s\n", why,
                  static_cast<unsigned long>(seenLinesTotal), static_cast<unsigned long>(seenBlocks),
@@ -7764,8 +7786,27 @@ static bool uploadLog(const char* livePath, const char* pendingPath, const char*
   return true;
 }
 
-static void uploadOnArrival(uint32_t now) {
-  if (!markLogReady) return;
+// Anything to send? Marks, alerts, samples, the full record, crash history - or
+// a copy an earlier upload left. The home log alone is not news: it goes along
+// with the next upload, so starting the car at home sends nothing.
+static bool uploadHasNews() {
+  static const char* const paths[] = {
+    MARK_LOG_PATH, MARKS_PENDING_PATH, MARKS_Z_PATH, MARKS_Z_PENDING_PATH,
+    JOURNAL_OLD_PATH, ALERTS_PENDING_OLD_PATH, JOURNAL_PATH, ALERTS_PENDING_PATH,
+    SAMPLES_PATH, SAMPLES_PENDING_PATH, SAMPLES_Z_PATH, SAMPLES_Z_PENDING_PATH,
+    SEEN_Z_PATH, SEEN_Z_PENDING_PATH, RESET_LOG_PATH, RESETS_PENDING_PATH};
+  for (const char* p : paths)
+    if (logFileSize(p) > 0) return true;
+  return false;
+}
+
+// Returns whether it tried (false: nothing new, nothing sent).
+static bool uploadOnArrival(uint32_t now) {
+  if (!markLogReady) return false;
+  if (!uploadHasNews()) {
+    Console.println(F("[UPLOAD] nothing new since the last upload - nothing sent"));
+    return false;
+  }
   audioStop();
   uploadProbeCompression();
   Console.printf("[UPLOAD] sending logs to %s%s\n", UPLOAD_URL, uploadCompress ? " (compressed)" : "");
@@ -7811,6 +7852,7 @@ static void uploadOnArrival(uint32_t now) {
              !ok ? "kept, retry next time" : seenLeft ? "full record kept" : "logs cleared", millis());
   if (!ok) audioPlay(JINGLE_MARK_NOTHING, sizeof(JINGLE_MARK_NOTHING) / sizeof(Note),
                      AUDIO_PRIO_BOOT, millis());   // two long beeps: not sent, still on the board
+  return true;
 }
 
 // <receiver>/<path>: UPLOAD_URL without its "/upload".
@@ -8303,10 +8345,10 @@ static void maintTick(uint32_t now) {
         const uint32_t upStart = millis();
         uploadBytesSent = 0;
         syncDriveNumber();              // a new or erased board: carry on after the receiver's last drive
-        uploadOnArrival(now);
+        const bool uploaded = uploadOnArrival(now);
         const uint32_t upMs = millis() - upStart;
         fetchQuietList();
-        sendArrivalReport(upMs);
+        if (uploaded) sendArrivalReport(upMs);   // nothing sent: no arrival to report
 #if AUTO_UPDATE
         checkForUpdate(millis());       // restarts if there was one: the helpers follow next time
 #if ENABLE_LINK
@@ -8424,6 +8466,11 @@ static void homeTick(uint32_t now) {
   // (GPS drift, or parked away from the learned spot) it joins once stopped.
   // No fix or no spot yet: the Wi-Fi signal decides, as before.
   const HomeArea area = homeArea(now);
+  if (!driveLeftHome && (area == AREA_OUTSIDE || homeDriving(now) ||
+                         (haveSeen ? now - lastSeen : now) >= HOME_RELEASE_MS)) {
+    driveLeftHome = true;
+    Console.println(F("[LOG] away from home: this drive's full record is kept"));
+  }
   // Home again after driving off without a restart: a new arrival. What an
   // earlier one left behind (a save to leave out, its back-off) is over.
   static EntryAway entryAway;
