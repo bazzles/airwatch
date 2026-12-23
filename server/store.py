@@ -2263,7 +2263,7 @@ class Store:
         you and are left out. Only the wanted features (those heard at a police
         press) are kept: the rest can't be candidates, and with them the memory
         grew with every drive. Windows are bits of one number per drive.
-        Returns (windows counted, {feature key: windows it was in})."""
+        Returns ({drive: windows counted}, {feature key: windows it was in})."""
         W = SEEN_WINDOW_S
         bad = {}                     # drive -> bits of the windows left out
         def bits(first_s, last_s):
