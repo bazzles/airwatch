@@ -704,7 +704,7 @@ Three boards, one job each, managed as one device:
 |---|---|---|---|
 | Main (XIAO ESP32-S3, PSRAM) | `airwatch_v2/` | 2.4 GHz Wi-Fi, full time | GPS, screen, button, alerts, logs, home sync, updates for all three |
 | Bluetooth (XIAO ESP32-S3, C3 or C6) | `airwatch_bt/` | Bluetooth LE, full time, passive | sends every advert to the main board |
-| 5 GHz (XIAO ESP32-C5) | `airwatch_c5/` | 5 GHz Wi-Fi (36-48, 149-165 at 120 ms a stop, one radar channel after each round; revisits a target's channel when the main board asks) | sends what it hears to the main board |
+| 5 GHz (XIAO ESP32-C5) | `airwatch_c5/` | 5 GHz Wi-Fi (36-48, 149-165 at 120 ms a stop, one radar channel after each round, or after every fifth while driving fast; revisits a target's channel when the main board asks) | sends what it hears to the main board |
 
 - **The helpers only listen and forward.** The main board runs what they send
   through the same matching as its own radio: the signatures, the Fire/EMS
@@ -727,6 +727,15 @@ Three boards, one job each, managed as one device:
 - **Repeats are left out at the source.** The same device saying the same
   thing within 250 ms (Bluetooth) or within 0.2-1 s (5 GHz, by frame type) is
   sent once.
+- **Driving fast, radar channels get less time.** From 45 mph (until below 38,
+  by GPS) the 5 GHz board visits a radar channel after every fifth round
+  instead of every round. A car you pass at speed is in range for a second or
+  two, and vehicle routers are normally on the other channels (Axon tells
+  agencies not to use 52-144). In the model (`tools/sched_sim.py`) a router on
+  channel 36 in range for 1 s is then heard 67 % of the time instead of 62 %,
+  for 2 s 89 % instead of 86 %. The price: one on a radar channel, in range
+  for 10 s, 8 % instead of 39 %. `DFS_EVERY_FAST` in
+  `airwatch_c5/airwatch_c5.ino` changes it (1 = as when slow).
 - **The link:** 2 Mbaud serial, every frame checked (CRC), damaged ones
   skipped. Without the helpers the main board works as before.
 - **On the main board:** `link` on the USB console lists both helpers (build,
@@ -792,7 +801,8 @@ arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C5 --upload -p PORT airwatch_c5
 Before plugging it into the perfboard, open its USB console
 (`arduino-cli monitor -p PORT -c baudrate=115200`): every 10 s it prints what
 it hears (`adverts/s` or `frames/s`, and for 5 GHz the frames per channel).
-That is the bench test. `main board: not heard` is expected until it is on
+That is the bench test. What to look for beyond that is in
+[bench/README.md](bench/README.md). `main board: not heard` is expected until it is on
 the perfboard.
 
 **Updates for the helpers** come with the automatic updates (below). The
