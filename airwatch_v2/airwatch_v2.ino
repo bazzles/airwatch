@@ -8352,6 +8352,20 @@ static void homeTick(uint32_t now) {
   // (GPS drift, or parked away from the learned spot) it joins once stopped.
   // No fix or no spot yet: the Wi-Fi signal decides, as before.
   const HomeArea area = homeArea(now);
+  // Home again after driving off without a restart: a new arrival. What an
+  // earlier one left behind (a save to leave out, its back-off) is over.
+  static EntryAway entryAway;
+  const EntryPlace place = area == AREA_OUTSIDE ? ENTRY_OUTSIDE
+                         : (area == AREA_INSIDE || area == AREA_NEAR || heardNow) ? ENTRY_HOME : ENTRY_UNSURE;
+  if (entryAway.back(place, haveSeen ? now - lastSeen : now, now)) {
+    skipEntrySave   = false;
+    crashedInSave   = false;
+    saveSkipMagic   = 0;
+    maintRetryMagic = 0;
+    maintRetryCount = 0;
+    homeJoinTurn    = 0;
+    homeRetryAt     = 0;
+  }
   if (area == AREA_OUTSIDE) {               // away: listening, and ready for the next arrival
     if (homeLocked) {
       homeLocked = false;
@@ -8614,7 +8628,13 @@ static void updateGuardBoot() {
     if (resetWasCrash(esp_reset_reason())) p.putUChar("crashes", ++crashes);
     const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
     esp_app_desc_t desc;
-    if (crashes >= UPDATE_MAX_CRASHES && other && esp_ota_get_partition_description(other, &desc) == ESP_OK) {
+    const bool canGoBack = other && esp_ota_get_partition_description(other, &desc) == ESP_OK;
+    // Before going back too: the previous firmware tries the save itself.
+    if (entryProbationSaves(true, canGoBack, resetWasCrash(esp_reset_reason()))) {
+      skipEntrySave = false;
+      saveSkipMagic = 0;
+    }
+    if (crashes >= UPDATE_MAX_CRASHES && canGoBack) {
       Console.printf("[UPDATE] build %s crashed %u times since it was installed: going back to the "
                      "previous firmware (%s)\n", AIRWATCH_BUILD, static_cast<unsigned>(crashes), desc.version);
       p.putString("bad", AIRWATCH_BUILD);

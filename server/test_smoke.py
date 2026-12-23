@@ -1,5 +1,6 @@
 """Smoke test for CI: parse sample logs, index them, run every analysis."""
 import os
+import shutil
 import tempfile
 
 import logparse
@@ -1196,6 +1197,18 @@ with tempfile.TemporaryDirectory() as d:
     assert _get("/drive")[1].startswith(b"last=272 ")
     assert _get("/drive?car=accord")[1].startswith(b"last=5 ")
     assert _get("/drive?car=civic")[1] == b"last=0 at=0\n"
+    # arrivals home: the newest 15, and each other car's newest however many came after it
+    # (its stack margin is checked from there; no mark holds it)
+    for _day, _n, _drv in [("2020-01-01", 2, 1000003)] + [("2020-01-02", 18, 200)]:
+        os.makedirs(os.path.join(d, _day))
+        for _i in range(_n):
+            with open(os.path.join(d, _day, f"10{_i:02d}00_drive{_drv + _i}_arrival.log"), "w") as f:
+                f.write(f"drive={_drv + _i} heard_to_join_start=3100 join=2400 loop_stack={900 + _i}\n")
+    _ar = _rx.arrivals_read()
+    assert [a["drive"] for a in _ar] == list(range(217, 202, -1)) + [1000004] and _ar[-1]["loop_stack"] == 901, _ar
+    shutil.rmtree(os.path.join(d, "2020-01-01"))
+    assert len(_rx.arrivals_read()) == 15                                  # a car that never came home: just the 15
+    shutil.rmtree(os.path.join(d, "2020-01-02"))
     # /firmware: the board's own car's build, never another's
     os.makedirs(_rx.FIRMWARE, exist_ok=True)
     for _t, _b in (("current", b"FIRST" * 100), ("current-accord", b"ACCORD" * 100)):
