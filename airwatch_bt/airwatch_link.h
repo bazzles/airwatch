@@ -138,8 +138,12 @@ struct __attribute__((packed)) LinkWifiHdr {
   // already tell a cut-short frame apart (ie_over=, no FCS trim) without sigLen.
 };
 
+// LinkConfig.flags (a board that does not know a bit ignores it)
+constexpr uint8_t LINK_CFG_BT_CODED = 1;   // Bluetooth long range (Coded PHY) on
+constexpr uint8_t LINK_CFG_FAST     = 2;   // driving fast: devices are in range for a few seconds only
+
 struct __attribute__((packed)) LinkConfig {
-  uint8_t flags;             // bit 0: Bluetooth long range (Coded PHY) on
+  uint8_t flags;             // LINK_CFG_...
   // 5 GHz board: a channel to revisit between its other stops, for a target the
   // main board is waiting on (its name) or alerting on; 0 = none. Sent at once
   // when it changes and every second while set; the 5 GHz board drops it when

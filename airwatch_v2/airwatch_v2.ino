@@ -1229,6 +1229,8 @@ volatile bool     linkUpdating   = false;       // a helper is being updated: it
 LinkUpdReply      linkReply{};                  // the last update reply (under linkMux)
 volatile uint8_t  linkReplyFrom  = 0;
 volatile uint32_t linkReplySeq   = 0;
+constexpr float    LINK_FAST_ON_MPH  = 45.0f;    // from here the 5 GHz board is told the car drives fast ...
+constexpr float    LINK_FAST_OFF_MPH = 38.0f;    // ... until below this
 constexpr uint32_t LINK_DOWN_MS  = 3000;        // no frame this long: that helper is gone
 #endif
 volatile uint32_t obsDrops         = 0;
@@ -5475,9 +5477,17 @@ static bool linkSend(uint8_t role, uint8_t type, const void* a, size_t aLen,
   return Serial2.write(out, n) == n;
 }
 
+// Driving fast (GPS): the 5 GHz board then visits the radar channels less often.
+// Two limits, so a speed around one does not flip it; no GPS fix: not fast.
+static bool linkFastDrive(uint32_t now) {
+  static bool fast = false;
+  fast = gpsFixFresh(now) && gps.speedMph >= (fast ? LINK_FAST_OFF_MPH : LINK_FAST_ON_MPH);
+  return fast;
+}
+
 static void linkSendConfig() {
   LinkConfig c{};
-  c.flags = btCodedOn ? 1 : 0;
+  c.flags = (btCodedOn ? LINK_CFG_BT_CODED : 0) | (linkFastDrive(millis()) ? LINK_CFG_FAST : 0);
   c.focus5g = focus5gChannel;
   linkSend(LINK_ROLE_ALL, LINK_CONFIG, &c, sizeof(c));
 }

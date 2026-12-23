@@ -29,6 +29,19 @@
  * Wires: D6 (TX) -> main board D10, D7 (RX) <- main board D0, 5V, GND.
  */
 #include <Arduino.h>
+
+// Adverts wait in NimBLE's own buffers until its task gets to them. The library
+// has 8, and drops what does not fit without telling anyone, so in a crowd the
+// adverts lost there would show nowhere ("lost 0"). build_opt.h asks for 24
+// (about 4 KB more RAM). Not more: on the ESP32-S3 and -C3 they then wait in a
+// queue of 32 (fixed in the library), and a full queue does not drop, it stops
+// the Bluetooth controller. On the C6 the number goes to its controller.
+// Checked before the library's header, which would fill in its own number.
+#if !defined(MYNEWT_VAL_BLE_TRANSPORT_EVT_DISCARDABLE_COUNT)
+  #error "build_opt.h (next to this file) is out of date: it also sets NimBLE's advert buffers"
+#elif MYNEWT_VAL_BLE_TRANSPORT_EVT_DISCARDABLE_COUNT > 24
+  #error "more than 24 advert buffers can fill NimBLE's event queue (32) and block the Bluetooth controller"
+#endif
 #include <NimBLEDevice.h>
 
 #define HELPER_ROLE  LINK_ROLE_BT
@@ -66,7 +79,11 @@ constexpr uint32_t STALL_RESTART_MS = 30000;   // scanning but nothing heard thi
 
 static bool longRange = false;          // the main board's setting (CONFIG)
 static bool codedRefused = false;       // the radio would not scan long range: regular only
-static bool verbose = false;
+static volatile bool verbose = false;
+// Adverts for the console (verbose): loop() prints them. Printing in the callback
+// would hold up NimBLE's task, and with it the adverts behind.
+struct Shown { uint8_t le[6]; int8_t rssi; uint8_t len; };
+static QueueHandle_t shownQ = nullptr;
 static volatile uint32_t hCoded = 0;    // long-range adverts heard
 
 // ---- repeats: a small table of (address + advert) fingerprints ----
@@ -87,6 +104,13 @@ static bool isRepeat(const uint8_t* addr, const uint8_t* payload, size_t len, ui
   repKey[slot] = key;
   repAt[slot] = now;
   return false;
+}
+
+// It did not go out (link busy): the next one is not a repeat.
+static void forgetRepeat(const uint8_t* addr, const uint8_t* payload, size_t len) {
+  uint32_t key = fnv(payload, len, fnv(addr, 6));
+  if (key == 0) key = 1;
+  if (repKey[key % REPEAT_SLOTS] == key) repKey[key % REPEAT_SLOTS] = 0;
 }
 
 // ---- the scan (NimBLE host task) ----
@@ -118,9 +142,15 @@ class Callbacks : public NimBLEScanCallbacks {
     if (helperQueue(LINK_BLE_ADV, &a, sizeof(a), payload.data(), len)) {
       hBump(hSent);
       if (payload.size() > 255) hBump(hCut);     // sent, but only its first 255 bytes
-      if (verbose)
-        Serial.printf("[BT] %02X:%02X:%02X:%02X:%02X:%02X %4d dBm %u bytes\n", le[5], le[4], le[3], le[2], le[1], le[0],
-                      a.rssi, static_cast<unsigned>(len));
+      if (verbose && shownQ) {
+        Shown s{};
+        memcpy(s.le, le, 6);
+        s.rssi = a.rssi;
+        s.len = static_cast<uint8_t>(len);
+        xQueueSend(shownQ, &s, 0);               // full: not shown (it was sent all the same)
+      }
+    } else {
+      forgetRepeat(le, payload.data(), len);
     }
   }
   void onScanEnd(const NimBLEScanResults&, int) override { hListening = false; }
@@ -159,7 +189,7 @@ static void helperListenStop() {
 }
 
 static void helperConfig(const LinkConfig& c) {
-  const bool want = (c.flags & 1) != 0;
+  const bool want = (c.flags & LINK_CFG_BT_CODED) != 0;
 #if AIRWATCH_BLE5
   if (want != longRange) {
     longRange = want;
@@ -235,6 +265,7 @@ void setup() {
   Serial.printf("\n[BT] AirWatch Bluetooth board (%s), build %s (listens only, never transmits)\n",
                 ESP.getChipModel(), AIRWATCH_BUILD);
   helperBegin();
+  shownQ = xQueueCreate(64, sizeof(Shown));
 
   if (!NimBLEDevice::init("")) {
     Serial.println(F("[BT] Bluetooth would not start - restarting in 5 s"));
@@ -260,6 +291,10 @@ void loop() {
   watchdog(now);
   static uint32_t lastSum = 0;
   if (now - lastSum >= 10000) { lastSum = now; summary(now); }
+  Shown sh;
+  for (int i = 0; i < 16 && shownQ && xQueueReceive(shownQ, &sh, 0) == pdTRUE; ++i)
+    Serial.printf("[BT] %02X:%02X:%02X:%02X:%02X:%02X %4d dBm %u bytes\n", sh.le[5], sh.le[4], sh.le[3], sh.le[2],
+                  sh.le[1], sh.le[0], sh.rssi, static_cast<unsigned>(sh.len));
   while (Serial.available()) {
     const char c = static_cast<char>(Serial.read());
     if (c == 's') summary(now);

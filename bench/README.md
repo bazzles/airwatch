@@ -69,6 +69,31 @@ the main board over the link below. Their USB console prints the same kind of
 summary as these sketches, so flashing them directly works as the bench test
 too (main README: Three-board firmware).
 
+Worth writing down from the bench, because nobody has measured them yet:
+
+- **5 GHz, `driver check` in the summary.** The driver announces some frames
+  without their contents. The board leaves one out only when both the driver's
+  type and its length say it is empty. After ten minutes near busy 5 GHz
+  networks:
+  - `without contents` 0 and `shorter than announced` 0: nothing to do;
+  - `without contents` about as high as all the frames: this driver never fills
+    the length in, so the check does nothing (and drops nothing);
+  - `without contents` well above `left out`: empty frames come under a normal
+    type too. The rule in `airwatch_c5/airwatch_rx.h` can then be made stricter;
+  - `other channel than tuned` more than a few per channel change: frames get
+    the wrong channel in the logs, or the driver reports it wrong.
+- **5 GHz, `c`: control frames.** Stay on a busy channel (`l36`) and type `c`.
+  RTS and Block Ack frames name their sender, and are sent slowly enough to be
+  readable when the data itself is not. If `RTS` and `Block Ack` stay at 0, the
+  C5 does not deliver them and the idea is dead; if they count up, they may be
+  worth passing on. `c` again switches it off. They are only counted.
+- **Bluetooth, advert buffers.** In a crowded place compare `adverts/s heard`
+  with a build whose `airwatch_bt/build_opt.h` says
+  `...EVT_DISCARDABLE_COUNT=8` (the library's own number) instead of 24. A
+  higher figure with 24 = adverts were being lost unseen. Check `free ... KB`
+  too: 24 takes about 4 KB more. (More than 24 could block the Bluetooth
+  controller; the build refuses it.)
+
 ## 4. The final build
 
 Three boards side by side on one perfboard (a common 7 x 9 cm board fits): see
