@@ -1074,7 +1074,7 @@ class Store:
                 e = per.setdefault(r["drive"], {"drive": r["drive"], "drops": 0, "ble_drops": 0, "obs_dropped": 0,
                                                 "phone_shed": 0, "ie_over": 0, "evicted": 0, "recent_evicted": 0,
                                                 "seen_lost": 0, "queues": {}, "health": False,
-                                                "ble": None, "ble_ext": 0, "ble_coded": 0})
+                                                "ble": None, "ble_ext": 0, "ble_coded": 0, "loop_stack": None})
                 if d.get("ble"):                 # newer firmware: was Bluetooth running at all?
                     e["health"] = True
                     if e["ble"] != "off":        # any mark with it off flags the drive
@@ -1085,6 +1085,10 @@ class Store:
                         e[k] = max(e[k], int(d.get(k, 0)))
                     except ValueError:
                         pass
+                # the main task's lowest free stack since power-on (it only goes down)
+                if d.get("loop_stack", "").isdigit():
+                    left = int(d["loop_stack"])
+                    e["loop_stack"] = left if e["loop_stack"] is None else min(e["loop_stack"], left)
                 # the helpers (they count up over the drive too; "setup" keeps any failure)
                 for tag in ("bt", "c5"):
                     if f"{tag}_sent" not in d:

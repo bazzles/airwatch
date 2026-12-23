@@ -726,6 +726,7 @@ enum SourceRadio : uint8_t {
 
 #include "airwatch_sigs.h"   // address / WPS / Bluetooth signatures and their matchers (also tested on a PC)
 #include "airwatch_hush.h"   // no repeat MAYBE beeps while stopped (also tested on a PC)
+#include "airwatch_entry.h"  // going into home / road mode, and restarts on the way (also tested on a PC)
 #include "airwatch_drive.h"  // the drive number: carries on after the receiver's last drive (also tested on a PC)
 
 
@@ -1373,11 +1374,14 @@ constexpr uint32_t MAINT_RETRY_MAGIC = 0x5E77A1A1UL;
 RTC_NOINIT_ATTR uint32_t homeJoinTurn;
 uint32_t homeRetryAt               = 0;     // after a failed join: not before this (millis)
 // Set while the web page is up, so a crash there is recognised on reboot.
+// (WEB_SAVING_MAGIC: closing the full record on the way in, see airwatch_entry.h.)
 RTC_NOINIT_ATTR uint32_t webActiveMagic;
-constexpr uint32_t WEB_ACTIVE_MAGIC = 0x3EBACE00UL;
+RTC_NOINIT_ATTR uint32_t saveSkipMagic;          // that save crashed: this arrival goes in without it
 char     lastResetText[200]        = "";
 bool     lastResetBad              = false;   // crash, freeze or brownout
-bool     crashedInWeb              = false;   // ...while the web page was up
+bool     crashedInWeb              = false;   // ...while the web page was up, or on the way in
+bool     crashedInSave             = false;   // ...closing the full record on the way in
+bool     skipEntrySave             = false;   // go in without that save (it crashed at this arrival)
 bool     homeNoTxBoost             = false;   // browned out while joining: no extra transmit power this time
 char     arrivalArea[8]            = "";      // where the board was when it started joining (GPS)
 int      arrivalHomeM              = -1;      // ...metres from the home spot, -1 = unknown
@@ -2098,12 +2102,16 @@ static void printDeviceLine(const char* tag, const TrackedDevice& d, uint32_t no
 // are around, and their journal lines say cluster=yes. Never POLICE: a
 // contractor's truck can carry the same mix; the journal shows how often
 // it is really a cruiser.
+// CalAmp has no role on purpose: its trackers are in delivery and service
+// fleets of every kind, and one beside a driver's Zebra scanner would count as
+// a cruiser. It still beeps once as MAYBE. Give it a role once one is matched
+// to a police unit.
 enum : uint8_t { GEAR_ROUTER = 1, GEAR_RADIO = 2, GEAR_COMPUTER = 4, GEAR_CAMERA = 8 };
 struct GearRole { const char* text; uint8_t role; };
 const GearRole gearRoles[] = {
   {"Cradlepoint", GEAR_ROUTER}, {"Sierra", GEAR_ROUTER}, {"Peplink", GEAR_ROUTER}, {"Pepwave", GEAR_ROUTER},
   {"FirstNet", GEAR_ROUTER}, {"GRTC", GEAR_ROUTER}, {"Patrol", GEAR_ROUTER}, {"Sheriff", GEAR_ROUTER},
-  {"State Police", GEAR_ROUTER}, {"VA State", GEAR_ROUTER}, {"Fleet Router", GEAR_ROUTER}, {"CalAmp", GEAR_ROUTER},
+  {"State Police", GEAR_ROUTER}, {"VA State", GEAR_ROUTER}, {"Fleet Router", GEAR_ROUTER},
   {"Motorola", GEAR_RADIO}, {"Harris", GEAR_RADIO}, {"L-3", GEAR_RADIO}, {"Cobham", GEAR_RADIO},
   {"Federal Signal", GEAR_RADIO},
   {"Panasonic", GEAR_COMPUTER}, {"Getac", GEAR_COMPUTER}, {"Gamber", GEAR_COMPUTER}, {"Havis", GEAR_COMPUTER},
@@ -4243,6 +4251,25 @@ static void journalAlert(const TrackedDevice& d, uint32_t now, bool ongoing, con
   const size_t sizeAfter = f.size();
   w.close();
   markLogNoteAppended(sizeAfter > sizeBefore ? sizeAfter - sizeBefore : 0);
+}
+
+// On the way into home or road mode: the same, marked in RTC memory while it
+// runs, so a crash in it backs off like a failed join and the next try leaves it
+// out (airwatch_entry.h). It used to be unmarked: a save that crashed every time
+// restarted the board every few seconds for as long as it stood at home.
+[[maybe_unused]] static void seenFlushEntering(uint32_t now, const char* why) {
+  if (skipEntrySave) {
+    if (!seenReady()) return;
+    const uint32_t waiting = seenPending.lines;
+    seenLinesLost += waiting;
+    seenPending.clear();
+    Console.printf("[LOG] full record NOT closed (%s): that crashed the board just before. %lu waiting lines dropped, "
+                   "everything already stored is sent\n", why, static_cast<unsigned long>(waiting));
+    return;
+  }
+  webActiveMagic = WEB_SAVING_MAGIC;
+  seenFlushAll(now, why);
+  webActiveMagic = WEB_ACTIVE_MAGIC;
 }
 
 // Before a deliberate reboot: alerts still in range would otherwise never
@@ -7262,7 +7289,7 @@ static void roadEnter(uint32_t now) {
   }
   loopWatchdog(LOOP_WDT_WEB_MS);
 #if ENABLE_MARK_LOG
-  seenFlushAll(now, "road access");
+  seenFlushEntering(now, "road access");
 #endif
   Console.printf("[WEB] road access: join Wi-Fi \"%s\" (password = ROAD_AP_PASSWORD), then tap \"Sign in\" or open http://192.168.4.1\n", ROAD_AP_SSID);
   webActiveMagic = WEB_ACTIVE_MAGIC;
@@ -7359,7 +7386,7 @@ static void maintEnter(uint32_t now, const char* why) {
 #endif
   loopWatchdog(LOOP_WDT_WEB_MS);         // uploads / updates can legitimately take a while
 #if ENABLE_MARK_LOG
-  if (!maintActive) seenFlushAll(now, "home");   // before the upload: everything still open goes in
+  if (!maintActive) seenFlushEntering(now, "home");   // before the upload: everything still open goes in
 #endif
   homeGuardArrival();                    // an unproven new build: one more arrival (may go back)
 #if HOME_SYNC
@@ -7796,6 +7823,9 @@ static void sendArrivalReport(uint32_t uploadMs) {
            static_cast<unsigned long>(uploadMs), static_cast<unsigned long>(uploadBytesSent));
   if (arrivalArea[0]) f.printf(" area=%s", arrivalArea);
   if (arrivalHomeM >= 0) f.printf(" home_m=%d", arrivalHomeM);
+  // Lowest free stack since start, now that the way in and the uploads are done:
+  // marks only see the drive, and going in is where it once ran out.
+  f.printf(" loop_stack=%u", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
   if (lastUpdateMagic == LAST_UPDATE_MAGIC)
     f.printf(" last_update=%lu last_update_bytes=%lu", static_cast<unsigned long>(lastUpdateMs),
              static_cast<unsigned long>(lastUpdateBytes));
@@ -8501,8 +8531,8 @@ static void homeGuardBoot() {
 // new build is offered again later.
 [[maybe_unused]] static void homeGuardArrival() {
 #if AUTO_UPLOAD
-  const bool retry = maintRetryMagic == MAINT_RETRY_MAGIC && maintRetryCount > 0;
-  if (retry) return;                  // retries of one arrival count once
+  // retries of one arrival count once
+  if (!entryIsNewArrival(maintRetryMagic == MAINT_RETRY_MAGIC, maintRetryCount, crashedInSave)) return;
   Preferences p;
   if (!p.begin("upd", false)) return;
   if (p.getString("rb_from", "").length()) {
@@ -8658,10 +8688,15 @@ static void resetReportBegin() {
   const esp_reset_reason_t r = esp_reset_reason();
   lastResetBad = (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT ||
                   r == ESP_RST_WDT || r == ESP_RST_BROWNOUT);
-  crashedInWeb = lastResetBad && (webActiveMagic == WEB_ACTIVE_MAGIC);
+  const EntryRestart entry = entryRestart(lastResetBad, r == ESP_RST_SW, webActiveMagic,
+                                          maintRetryMagic == MAINT_RETRY_MAGIC, saveSkipMagic);
+  crashedInWeb   = entry.inWeb;
+  crashedInSave  = entry.inSave;
+  skipEntrySave  = entry.skipSave;
+  saveSkipMagic  = skipEntrySave ? SAVE_SKIP_MAGIC : 0;
   webActiveMagic = 0;
   size_t n = snprintf(lastResetText, sizeof(lastResetText), "%s%s", resetReasonText(r),
-                      crashedInWeb ? " while the web page was up" : "");
+                      crashedInSave ? " while closing the full record" : crashedInWeb ? " while the web page was up" : "");
   if (r == ESP_RST_PANIC) {
     esp_core_dump_summary_t* sum = static_cast<esp_core_dump_summary_t*>(malloc(sizeof(esp_core_dump_summary_t)));
     if (sum && esp_core_dump_get_summary(sum) == ESP_OK) {
@@ -8966,7 +9001,8 @@ void setup() {
       const uint32_t wait = std::min<uint32_t>(MAINT_RETRY_FIRST_MS << (n ? n - 1 : 0), MAINT_RETRY_MAX_MS);
       homeRetryAt = millis() + wait;
       homeLog(millis(), "boot: last join %s - trying again in %lu s",
-              crashedInWeb ? (homeNoTxBoost ? "browned out (power dip)" : "crashed") : "failed",
+              crashedInWeb ? (homeNoTxBoost ? "browned out (power dip)"
+                              : crashedInSave ? "crashed closing the full record" : "crashed") : "failed",
               static_cast<unsigned long>(wait / 1000UL));
     } else {
       maintRetryMagic = 0;               // power cut or a clean start: no back-off
@@ -9217,7 +9253,8 @@ void loop() {
 // top of whatever called it: entering home mode closes the full record, and
 // that path overflowed 8 KB ("Stack canary watchpoint triggered (loopTask)",
 // a restart every few seconds at home). 20 KB, from ~90 KB of internal RAM
-// free; mark headers report the lowest margin seen (loop_stack=).
+// free; mark headers (the drive) and the arrival report (the way into home mode
+// and the uploads) carry the lowest margin seen (loop_stack=).
 // (At the end of the file: the macro is a function definition, and the
 // Arduino builder puts its own declarations before the first one.)
 SET_LOOP_TASK_STACK_SIZE(20 * 1024);

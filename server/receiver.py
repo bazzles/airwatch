@@ -145,7 +145,8 @@ def arrivals_read():
                                 "fast": d.get("fast") == "1", "rssi": num("rssi"), "ch": num("ch"),
                                 "upload_ms": num("upload"), "bytes": num("bytes"),
                                 "update_ms": num("last_update"), "update_bytes": num("last_update_bytes"),
-                                "area": d.get("area"), "home_m": num("home_m")})
+                                "area": d.get("area"), "home_m": num("home_m"),
+                                "loop_stack": num("loop_stack")})
             if len(out) >= 15:
                 return out[:15]
     return out[:15]

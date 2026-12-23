@@ -272,8 +272,8 @@ function toggleMark(tbody,cols){tbody.addEventListener("click",async e=>{const t
 const LOADERS={
 // ---------------- Home: what needs you, then the totals ----------------
 async home(){
-  const [s,fw,dr,rs,hl,ds,ms,fx,q,aq,fd]=await Promise.all([get("api/summary"),get("api/firmware"),get("api/drops"),get("api/resets"),get("api/homelog"),
-    get("api/drives"),get("api/marks"),get("api/fixed"),get("api/quiet"),get("api/autoquiet"),get("api/finder")]);
+  const [s,fw,dr,rs,hl,ds,ms,fx,q,aq,fd,ar]=await Promise.all([get("api/summary"),get("api/firmware"),get("api/drops"),get("api/resets"),get("api/homelog"),
+    get("api/drives"),get("api/marks"),get("api/fixed"),get("api/quiet"),get("api/autoquiet"),get("api/finder"),get("api/arrivals")]);
   const sm=seenMap(),k=s.by_kind||{},seen=Object.keys(sm).length,newest=ds.length?ds[0].drive:0;
   const newDrives=ds.filter(d=>isNewDrive(d.drive,sm)),newMarks=ms.filter(m=>isNewDrive(m.drive,sm));
   const needs=[];const add=(ic,cls,html,go,label)=>needs.push(`<div class="need"><span class="ic ${cls}">${ic}</span><span class="tx">${html}</span>${go?`<a class="go" href="#${go}">${label||"open"} →</a>`:""}</div>`);
@@ -293,7 +293,7 @@ async home(){
   const cand=fd.candidates.filter(c=>!c.caught&&!c.early&&c.places>1&&c.base_hits===0&&!/fingerprint|maker data/i.test(c.type));
   if(cand.length)add("★","warn",`<b>${cand.length} possible new signature${cand.length>1?"s":""}</b> (heard at police sightings in 2+ places on 3+ drives and never anywhere else, not alerting yet): ${cand.slice(0,3).map(c=>`${esc(c.type.toLowerCase())} <b>${esc(c.value)}</b>`).join(", ")}${cand.length>3?" …":""}.`,"finder","signature finder");
   // board health: only when something is wrong
-  const probs=boardProblems(fw,dr,rs,hl);
+  const probs=boardProblems(fw,dr,rs,hl,ar);
   if(probs.length)probs.forEach(p=>add(p.bad?"!":"•",p.bad?"bad":"warn",p.html,"board","board"));
   else add("✓","ok",`Board: all good (${fwCurrent(fw)?"firmware current, ":""}no crashes, power dips or lost frames lately).`,"board","board");
   const sd=s.samples||0;
@@ -318,7 +318,7 @@ async home(){
 async board(){
   const [fw,dr,rs,ar,chs,hl]=await Promise.all([get("api/firmware"),get("api/drops"),get("api/resets"),get("api/arrivals"),get("api/channels"),get("api/homelog")]);
   const sec=ms=>ms==null?"":(ms/1000).toFixed(1)+" s";
-  const cur=fw.current,b=fw.builder,bd=fw.board;const probs=boardProblems(fw,dr,rs,hl);
+  const cur=fw.current,b=fw.builder,bd=fw.board;const probs=boardProblems(fw,dr,rs,hl,ar);
   $("#board").innerHTML=`<div class="card"><b>Summary</b>${probs.length?probs.map(p=>`<div class="need"><span class="ic ${p.bad?"bad":"warn"}">${p.bad?"!":"•"}</span><span class="tx">${p.html}</span></div>`).join("")
      :`<div class="need"><span class="ic ok">✓</span><span class="tx">All good: ${fwCurrent(fw)?"firmware current, ":""}no crashes, power dips or lost frames lately.</span></div>`}</div>
    ${carsCard(fw.cars||[])}
@@ -335,13 +335,15 @@ async board(){
    <div class="card"><b>Arrivals home</b>${help(`How long each sync took, stage by stage. <b>Waited</b> = from first hearing your Wi-Fi to starting
    to join (it waits 3 s, longer while a POLICE alert is on or you're still moving). <b>Joined</b> = joining took (direct = straight to the strongest
    access point; scan = it had to search every channel; then "connect" = the access point accepted it, "address" = getting an IP address from the router). <b>Upload</b> = sending the logs. <b>Update</b> = the last firmware download. <b>Where</b> = where the GPS put the board when it started joining:
-   inside the home area, "near" (250&ndash;500 ft from the home spot) or no fix yet, and how far from the home spot.`)}
-   ${ar.length?`<div class="scroll"><table><thead><tr><th>When</th><th>Drive</th><th>Waited</th><th>Joined</th><th>Signal</th><th>Upload</th><th>Update</th><th>Where</th></tr></thead><tbody>
+   inside the home area, "near" (250&ndash;500 ft from the home spot) or no fix yet, and how far from the home spot.
+   <b>Stack left</b> = the main task's lowest free memory since power-on, the way into home mode and the uploads included (<span class="t-HIGH">red</span> = close to a crash: tell Claude).`)}
+   ${ar.length?`<div class="scroll"><table><thead><tr><th>When</th><th>Drive</th><th>Waited</th><th>Joined</th><th>Signal</th><th>Upload</th><th>Update</th><th>Where</th><th>Stack left</th></tr></thead><tbody>
    ${ar.map(a=>`<tr><td class="msg">${esc(a.at)}</td><td>${a.drive??""}</td><td>${sec(a.wait_ms)}</td>
     <td>${sec(a.join_ms)} <span class="msg">${a.fast?"direct":"scan"}${a.assoc_ms?` · connect ${sec(a.assoc_ms)} + address ${sec(a.join_ms-a.assoc_ms)}`:""}</span></td><td>${a.rssi??""} dBm <span class="msg">ch ${a.ch??""}</span></td>
     <td>${sec(a.upload_ms)} <span class="msg">${a.bytes!=null?Math.round(a.bytes/1024)+" KB":""}</span></td>
     <td>${a.update_ms!=null?sec(a.update_ms)+' <span class="msg">'+Math.round((a.update_bytes||0)/1024)+" KB</span>":""}</td>
-    <td>${esc(a.area==="nofix"?"no GPS fix":a.area||"")} <span class="msg">${a.home_m!=null?dist(a.home_m):""}</span></td></tr>`).join("")}</tbody></table></div>`
+    <td>${esc(a.area==="nofix"?"no GPS fix":a.area||"")} <span class="msg">${a.home_m!=null?dist(a.home_m):""}</span></td>
+    <td class="${a.loop_stack!=null&&a.loop_stack<STACK_LOW?"t-HIGH":""}">${a.loop_stack!=null?(a.loop_stack/1024).toFixed(1)+" KB":""}</td></tr>`).join("")}</tbody></table></div>`
    :'<p class="msg">None yet. (Reported from this firmware version on.)</p>'}</div>
    <div class="card"><b>Home Wi-Fi log</b>${help(`What the board decided about your Wi-Fi at home, newest first, kept on the board through power cuts
    and sent on the next arrival: when it started <b>joining</b> and why, why it was <b>not joining</b> while your Wi-Fi was in view, when it <b>left</b>
@@ -739,7 +741,10 @@ const incompleteNote=h=>h&&h.incomplete&&h.incomplete.length?`<span class="t-HIG
 function chipOff(k,c,h){
   if(k!=="bt"||!c||!h||!h.chip||(c.chip||"s3")===h.chip)return"";
   return `the main board says it is a XIAO ${esc(h.chip.toUpperCase())}, the newest build is for the ${esc((c.chip||"s3").toUpperCase())}: the builder makes a ${esc(h.chip.toUpperCase())} build next, and it goes over at the next arrival.`}
-function boardProblems(fw,dr,rs,hl){
+// The main task's stack is 20 KB and a healthy board keeps 10 KB or more of it free. Under 2 KB, the
+// next thing that needs a little more restarts the board (it did, at 8 KB, going into home mode).
+const STACK_LOW=2048;
+function boardProblems(fw,dr,rs,hl,ar){
   const out=[],cur=fw.current,bd=fw.board,b=fw.builder,recent=s=>{const d=new Date((s||"").slice(0,10)+"T12:00:00");return !isNaN(d)&&(Date.now()-d)<7*864e5};
   if(bd&&bd.bad)out.push({bad:1,html:`The board went back to its previous firmware (build ${esc(bd.bad)} ${bd.bad_why==="no_home"?"never reached the receiver at home":"crashed after installing"}).`});
   if(b&&b.error)out.push({bad:1,html:`Builder error: ${esc(b.error)}`});
@@ -760,7 +765,11 @@ function boardProblems(fw,dr,rs,hl){
   if(last&&last.ble==="off")out.push({bad:1,html:`${DNC(last.drive)}: Bluetooth didn't start.`});
   if(last&&last.queue_full)out.push({html:`${DNC(last.drive)}: a capture queue filled up (${esc(last.queue_peak)}).`});
   if(last&&last.incomplete&&last.incomplete.length)out.push({bad:1,html:`${DNC(last.drive)}: incomplete capture (${esc(last.incomplete.join("; "))}). Its Bluetooth / 5 GHz results are not full coverage.`});
-  if(last&&last.recent_evicted)out.push({html:`${DNC(last.drive)}: the device table was full ${last.recent_evicted} time${last.recent_evicted>1?"s":""} (a crowd pushed devices out early; Board &gt; Capture health).`});}
+  if(last&&last.recent_evicted)out.push({html:`${DNC(last.drive)}: the device table was full ${last.recent_evicted} time${last.recent_evicted>1?"s":""} (a crowd pushed devices out early; Board &gt; Capture health).`});
+  if(last&&last.loop_stack!=null&&last.loop_stack<STACK_LOW)out.push({bad:1,html:`${DNC(last.drive)}: the board's main task had only ${last.loop_stack} bytes of stack left while driving: close to a crash (tell Claude).`});}
+  // ... and each car's newest arrival home: the way in and the uploads are not in any mark
+  for(const a of Object.values((ar||[]).reduce((o,x)=>{const c=Math.floor((x.drive||0)/CAR_SPAN);if(!o[c])o[c]=x;return o},{})))
+   if(a.loop_stack!=null&&a.loop_stack<STACK_LOW)out.push({bad:1,html:`${DNC(a.drive)}: the board's main task had only ${a.loop_stack} bytes of stack left arriving home: close to a crash (tell Claude).`});
   for(const c of (fw.cars||[]).filter(c=>c.key)){const nm=esc(c.label);
    if(c.runs&&c.runs.bad)out.push({bad:1,html:`${nm}: its board went back to its previous firmware (build ${esc(c.runs.bad)}).`});
    if(c.build&&c.runs&&c.runs.have&&c.runs.have!==c.build.build)out.push({html:`${nm}: its board runs ${esc(c.runs.have)}; newest is ${esc(c.build.build)} (installs on its next arrival home).`})}

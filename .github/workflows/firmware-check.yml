@@ -106,6 +106,12 @@ jobs:
           g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/drive_test tools/drive_test.cpp
           /tmp/drive_test
 
+      - name: Going into home mode, and restarts on the way (the board's own rules against tools/entry_test.cpp)
+        if: matrix.config == 'no-secrets' && !cancelled()
+        run: |
+          g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/entry_test tools/entry_test.cpp
+          /tmp/entry_test
+
       - name: Compressed logs (airwatch_zlog.h against tools/zlog_test.cpp, with miniz, the ROM's library)
         if: matrix.config == 'no-secrets' && !cancelled()
         run: |
