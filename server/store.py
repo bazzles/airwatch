@@ -2162,7 +2162,8 @@ class Store:
             if not h or not h.get("health"):
                 return "unknown (older firmware)"
             both = all(t in h and not h[t].get("missing") for t in ("bt", "c5"))
-            name = "three boards" if both else "main board only" if not ("bt" in h or "c5" in h) else "helper missing"
+            # no helper fields: a one-board build, or firmware from before helpers reported
+            name = "three boards" if both else "no helper data" if not ("bt" in h or "c5" in h) else "helper missing"
             return name + ("" if not h.get("incomplete") else ", incomplete")
 
         def band(src, ch):

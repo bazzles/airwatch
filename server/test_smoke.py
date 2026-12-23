@@ -1493,6 +1493,7 @@ with tempfile.TemporaryDirectory() as d:
     _s.ingest_all()
     _pf = _s.performance()
     assert (_pf["police"], _pf["hit"], _pf["miss"], _pf["nothing"], _pf["false"]) == (1, 0, 1, 1, 1), _pf
+    assert _pf["by_setup"][0]["setup"] == "no helper data", _pf["by_setup"]
     assert len(_pf["misses"]) == 1 and _pf["misses"][0]["why"] in _pf["miss_why"], _pf["misses"]
     assert _pf["delay"]["by_band"] == {"5 GHz": {"alerts": 1, "median_s": 4, "p90_s": 4, "over_5s": 0}}, _pf["delay"]
     assert _pf["false_alarms"][0]["lead"] == "Cradlepoint GW"

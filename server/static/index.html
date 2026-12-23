@@ -420,12 +420,14 @@ async score(){
   const few=n=>n<30?` <span class="msg" title="Too few to be a measured rate: a few more presses can move it a lot">small sample</span>`:"";
   const dl=pf.delay.by_band;
   const perf=`<div class="card"><b>How it did</b> ${help(`Counted against your presses, in encounters (presses within 2 minutes on one drive that say the same are one).
-   <b>Police sightings</b>: an alert at the press (detected) or none (missed). <b>"Nothing there"</b>: an alert at the press (false alarm) or quiet.
+   <b>Police sightings</b>: an alert at the press (detected) or none (missed). <b>"Nothing there"</b> presses are usually made because something
+   alerted, so they are not a false-alarm rate: which signatures collect them is (the Scorecard below).
+   <b>No helper data</b>: a one-board build, or firmware from before the helper boards reported.
    These are counts of what you happened to mark, not a measured detection rate: police you never noticed are not here, and with a few dozen presses
    one more can move a percentage a lot. <b>Time to alert</b> is from the full record: seconds between the first frame the board recorded from a device
    and its alert - not from when it came within range, which nothing can measure.`)}
    <div>Police sightings: detected ${of(pf.hit,pf.police)}${few(pf.police)}${pf.hit?` · on ${Object.entries(pf.hits_by_band).map(([k,v])=>`${esc(k)} ${v}`).join(", ")}`:""}</div>
-   <div>"Nothing there": false alarm at ${of(pf.false,pf.nothing)}${few(pf.nothing)}</div>
+   <div>"Nothing there" presses: ${pf.nothing} <span class="msg">(${pf.false} made during an alert: per signature in the Scorecard)</span></div>
    ${pf.miss?`<div>Missed sightings: ${Object.entries(pf.miss_why).map(([k,v])=>`${esc(k)} ${v}`).join(" · ")}</div>`:""}
    <div class="scroll"><table><thead><tr><th>Listening</th><th>Police sightings</th><th>Detected</th><th>"Nothing there"</th><th>False alarms</th></tr></thead><tbody>
    ${pf.by_setup.map(s=>`<tr><td>${esc(s.setup)}</td><td>${s.police}</td><td>${s.hit}</td><td>${s.nothing}</td><td>${s.false}</td></tr>`).join("")}</tbody></table></div>

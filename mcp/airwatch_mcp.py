@@ -326,7 +326,7 @@ TOOLS = [
      "false-alarm encounters and hit rate.", {}),
     ("performance", t_performance, "How the detector did against the owner's presses, in encounters: police "
      "sightings detected / missed (and why each miss: capture incomplete, police-type maker heard but nothing "
-     "alerted, nothing police-type heard), false alarms at \"nothing there\" presses, split by what was listening "
+     "alerted, nothing police-type heard), how many \"nothing there\" presses came during an alert (usually why they are pressed: per-signature false alarms are in the scorecard), split by what was listening "
      "and by radio band, and time to alert from the full record (after the first recorded frame, not after "
      "coming into range). Counts from a few dozen presses: not a measured rate.", {}),
     ("signature_finder", t_finder, "Details heard at police sightings far more than elsewhere: candidate new "
