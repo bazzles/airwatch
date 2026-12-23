@@ -4177,6 +4177,10 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
   // stored compressed (the power-on self-test passed) or plain: checkable from the receiver
   f.printf(" store=%s", f.compressed() ? "z" : "plain");
   f.printf(" loop_stack=%u", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));   // lowest free, bytes
+  // Capture pipeline (PR #3): exact repeats not passed to the detector, and the
+  // watch list (addresses, frames it let through) - since start.
+  f.printf(" coalesced=%lu watch=%u watch_hits=%lu", static_cast<unsigned long>(capCoalesced),
+           static_cast<unsigned>(watchLists[watchActive & 1].n), static_cast<unsigned long>(watchHits));
   // the full record: devices, those not kept, and what it has stored this drive (how fast it fills)
   if (seenReady()) f.printf(" seen=%lu seen_lost=%lu seen_kb=%lu", static_cast<unsigned long>(seenLinesTotal),
                             static_cast<unsigned long>(seenLinesLost),
