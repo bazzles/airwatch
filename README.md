@@ -1038,7 +1038,8 @@ police units, quiet lists, the full record) learns from all of them together.
   are the same, and the journal marks such alerts `sound=off`. A known police
   unit is an exact device already confirmed by a police press (Routers and
   sites on the review page); the receiver sends the list to every board at
-  home. Press and mode beeps still sound.
+  home. Press and mode beeps still sound, and so do the two rising beeps at
+  power-on (not when the board restarts itself after you drive away from home).
 
 - The builder makes `current-<car>.bin` from each file (with `CAR_NAME` set to
   the file's name), within a minute of a change. Flash a new car's board by

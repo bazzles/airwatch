@@ -1032,6 +1032,7 @@ struct TrackedDevice {
   bool        quietSite;       // ... and it is quiet as an LE site (an agency network at its spot)
   bool        hushed;          // its new-alert beep was held back: stopped, it beeped here already (journal hushed=stopped)
   bool        soundOff;        // no sound by ALERT_SOUND (journal sound=off)
+  bool        sounded;         // it really was heard this encounter: jingle or heartbeat (mark log beeped=)
   uint8_t     mac[6];
   uint8_t     src;             // radio of the most recent direct sighting
   uint8_t     tier;            // best tier this encounter
@@ -2329,6 +2330,7 @@ static void startEncounter(TrackedDevice& d, const uint8_t mac[6], uint32_t now)
   memcpy(d.mac, mac, 6);
   d.tier            = TIER_NONE;
   d.announcedTier   = TIER_NONE;
+  d.sounded         = false;
   d.echoOnly        = true;
   d.hasRssi         = false;
   d.smoothedRssiFp8 = rssiToFp8(-100);
@@ -2747,6 +2749,7 @@ static void announceDevice(TrackedDevice& d, uint32_t now) {
     announcedOnce[sound]  = true;
     announcedLate[sound]  = d.hushed;
     d.hushed              = false;   // it beeped after all (e.g. it rose to POLICE)
+    d.sounded             = true;
     beepNote(beepMemory, d.mac, now, gpsFixFresh(now), static_cast<float>(gps.lat), static_cast<float>(gps.lon),
              d.bestRssi, sound);
     // Let the jingle finish before the heartbeat takes over.
@@ -3075,10 +3078,11 @@ static void alertTick(uint32_t now) {
 
   if (!audio.active) {
     const bool high = (audioLead->tier == TIER_HIGH);
-    audioPlay(high ? JINGLE_BEAT_HIGH : JINGLE_BEAT_LOW,
-              high ? sizeof(JINGLE_BEAT_HIGH) / sizeof(Note)
-                   : sizeof(JINGLE_BEAT_LOW) / sizeof(Note),
-              AUDIO_PRIO_BEAT, now);
+    if (audioPlay(high ? JINGLE_BEAT_HIGH : JINGLE_BEAT_LOW,
+                  high ? sizeof(JINGLE_BEAT_HIGH) / sizeof(Note)
+                       : sizeof(JINGLE_BEAT_LOW) / sizeof(Note),
+                  AUDIO_PRIO_BEAT, now))
+      deviceCache[audioLead - deviceCache].sounded = true;
     ++heartbeatCount;
   }
   nextHeartbeatAt = now + period;
@@ -4511,7 +4515,7 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
     f.printf("ago=%lums seen=%u in_range_for=%lus beeped=%s label=\"%s\"",
              static_cast<unsigned long>(now - d.lastSeen), static_cast<unsigned>(d.sightings),
              static_cast<unsigned long>((d.lastSeen - d.firstSeen) / 1000UL),
-             (d.announcedTier != TIER_NONE) ? "yes" : "no",
+             d.sounded ? "yes" : "no",   // was "announced": said yes for quiet and sound=off alerts too
              d.label ? d.label : "");
     if (d.ssid[0]) f.printf(" ssid=\"%s\"", d.ssid);
     if (d.bestRssi > -127) f.printf(" best=%d", d.bestRssi);
@@ -9851,7 +9855,15 @@ void setup() {
   audioMuted = (muteMagic == MUTE_MAGIC) && (esp_reset_reason() == ESP_RST_SW);
   if (!audioMuted) muteMagic = 0;
   if (audioMuted) Console.println(F("[SND] still muted (3 taps = sound on)"));
-  audioPlay(JINGLE_BOOT, sizeof(JINGLE_BOOT) / sizeof(Note), AUDIO_PRIO_BOOT, millis());
+  // Not after the board's own restart from home Wi-Fi back to listening (you drove
+  // off, or a join failed): that one comes while driving, its two rising beeps sound
+  // much like a MAYBE, and on a car that sounds POLICE only it was taken for one
+  // (Dec 24, 2026: 39 mph, passing a fire truck). A power-on or a crash still beeps.
+  bool ownRestart = false;
+#if HOME_SYNC
+  ownRestart = (esp_reset_reason() == ESP_RST_SW) && (homeLockLeave || homeRetryAt != 0);
+#endif
+  if (!ownRestart) audioPlay(JINGLE_BOOT, sizeof(JINGLE_BOOT) / sizeof(Note), AUDIO_PRIO_BOOT, millis());
 }
 
 // ============================================================
