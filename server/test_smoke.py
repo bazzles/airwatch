@@ -801,6 +801,19 @@ assert _st2.ble_maker_long(_adv) == ["09C8:544E3132"] and _st2.ble_maker_text(_a
 assert _st2.ble_service_data(_adv) == ["FEF3:0102"] and _st2.ble_maker_data(_adv) == ["09C8:544E"]
 assert _st2.ble_maker_text("05FF4C001219") == [] and _st2.ble_maker_long("zz") == [] and _st2.ble_service_data("") == []
 assert _st2.common_hint("Bluetooth maker text", "004C ABCD")[0] == "consumer"     # Apple: everywhere
+# Bluetooth members' 16-bit service IDs, named in the finder
+with tempfile.TemporaryDirectory() as _vd:
+    os.makedirs(os.path.join(_vd, "vendors"))
+    open(os.path.join(_vd, "vendors", "member_uuids.yaml"), "w").write(
+        "uuids:\n - uuid: 0xFDF7\n   name: HP Inc.\n - uuid: 0xFE04\n   name: \"Motorola Solutions, Inc.\"\n"
+        " - uuid: 0xFE05\n   name: 'O''Brien Ltd'\n")
+    open(os.path.join(_vd, "vendors", "company_identifiers.yaml"), "w").write(
+        "company_identifiers:\n  - value: 0x09C8\n    name: 'XUNTONG'\n")
+    from vendors import Vendors as _V
+    _v = _V(_vd, log=lambda *a: None); _v.load()
+    assert (_v.for_svc("FDF7"), _v.for_svc("fe04"), _v.for_svc("FE05"), _v.for_svc("5A02")) == \
+           ("HP Inc.", "Motorola Solutions, Inc.", "O'Brien Ltd", ""), _v.svc
+    assert _v.for_cid("09C8") == "XUNTONG"
 print("finder hints: consumer / car, police names never consumer")
 
 

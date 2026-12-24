@@ -2643,6 +2643,8 @@ class Store:
             return self.vendors.for_mac(val + "000000")
         if typ in ("Bluetooth maker data", "Bluetooth maker data (long)", "Bluetooth maker text"):
             return self.vendors.for_cid(re.split(r"[: ]", val)[0])
+        if typ in ("Bluetooth service", "Bluetooth service data") and hasattr(self.vendors, "for_svc"):
+            return self.vendors.for_svc(val.split(":")[0])
         return ""
 
     def _suggest(self, typ, val, macs):
