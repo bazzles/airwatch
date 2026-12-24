@@ -42,6 +42,25 @@ static inline bool checkpointDue(uint32_t now, uint32_t firstSeen, uint32_t last
   return since >= gap;
 }
 
+// An alert that has gone quiet and has a finished line in the journal already
+// (lastLineAt, 0 = none): it was heard again and has gone quiet again. Is its
+// line due again? Every such comeback used to append the whole line (300 bytes
+// and more, with its signal timeline): a router at the edge of range while
+// parked, heard every ten seconds or so, wrote one each time, hundreds an hour,
+// and the journal file holds 128 KB before its older half is dropped. Now a
+// comeback's line waits as long as a "still in range" line would (a minute,
+// more for an old alert, five at most), unless the alert has become stronger
+// (MAYBE to POLICE): that is written at once. Nothing is lost by waiting: the
+// line is written when the wait is over, when the slot is reused and before a
+// reboot, and the receiver keeps the latest line per alert.
+static inline bool comebackLineDue(uint32_t now, uint32_t firstSeen, uint32_t lastLineAt, bool stronger) {
+  if (lastLineAt == 0 || stronger) return true;
+  const uint32_t ageThen = lastLineAt - firstSeen;
+  const uint32_t gap = ageThen < CHECKPOINT_GAP_MS ? CHECKPOINT_GAP_MS
+                     : ageThen > CHECKPOINT_GAP_MAX_MS ? CHECKPOINT_GAP_MAX_MS : ageThen;
+  return (now - lastLineAt) >= gap;
+}
+
 // The full record: write the devices still in range and the waiting block now?
 // lastAt: the last time this was done (0 = not yet this drive).
 static inline bool seenStopDue(uint32_t now, uint32_t stopSince, uint32_t lastAt) {

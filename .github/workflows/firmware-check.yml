@@ -87,6 +87,21 @@ jobs:
         run: |
           g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/p2p_test tools/p2p_test.cpp
           /tmp/p2p_test
+      - name: Information elements (the board's own parser against tools/ies_test.cpp, with a fuzz loop)
+        if: matrix.config == 'no-secrets' && !cancelled()
+        run: |
+          g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/ies_test tools/ies_test.cpp
+          /tmp/ies_test
+      - name: Tracking a lead, the cruiser cluster, a deaf Wi-Fi radio (airwatch_track.h against tools/track_test.cpp)
+        if: matrix.config == 'no-secrets' && !cancelled()
+        run: |
+          g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/track_test tools/track_test.cpp
+          /tmp/track_test
+      - name: Learning the home spot (airwatch_homespot.h against tools/homespot_test.cpp)
+        if: matrix.config == 'no-secrets' && !cancelled()
+        run: |
+          g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/homespot_test tools/homespot_test.cpp
+          /tmp/homespot_test
       - name: Network settings for the logs (the board's own decoder against tools/netcfg_test.cpp)
         if: matrix.config == 'no-secrets' && !cancelled()
         run: |

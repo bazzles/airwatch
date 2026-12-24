@@ -34,7 +34,7 @@
 static const uint8_t BASE_CH[] = {36, 40, 44, 48, 149, 153, 157, 161, 165};
 static const uint8_t DFS_CH[]  = {52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144};
 constexpr size_t NUM_BASE = sizeof(BASE_CH), NUM_DFS = sizeof(DFS_CH);
-static uint32_t dwellMs = 150;          // > one beacon interval (102.4 ms)
+static uint32_t dwellMs = 120;          // the road firmware's DWELL_MS (it was 150 here: a slower cycle than on the road)
 static bool dfsOn = true;
 static uint8_t lockedCh = 0;            // 0 = cycle
 static volatile uint8_t curCh = 36;
@@ -269,10 +269,17 @@ void setup() {
 
   WiFi.mode(WIFI_STA);                   // starts the driver; we never connect
   WiFi.disconnect();
-  esp_err_t err = esp_wifi_set_band_mode(WIFI_BAND_MODE_5G_ONLY);
+  // As the road firmware (airwatch_c5): US channels, so the radar channels are
+  // the ones it cycles (this sketch used to leave the country as it came).
+  esp_err_t err = esp_wifi_set_country_code("US", false);
+  Serial.printf("[5G] country US: %s\n", esp_err_to_name(err));
+  err = esp_wifi_set_band_mode(WIFI_BAND_MODE_5G_ONLY);
   Serial.printf("[5G] 5 GHz only: %s\n", esp_err_to_name(err));
   wifi_promiscuous_filter_t filt = {};
-  filt.filter_mask = WIFI_PROMIS_FILTER_MASK_ALL;   // the frame itself decides (driver type is unreliable)
+  // The frame itself decides (driver type is unreliable), so every type; but
+  // not frames with a bad checksum, as on the road: they were counted and
+  // listed here (networks with garbled names and addresses that do not exist).
+  filt.filter_mask = WIFI_PROMIS_FILTER_MASK_ALL & ~static_cast<uint32_t>(WIFI_PROMIS_FILTER_MASK_FCSFAIL);
   esp_wifi_set_promiscuous_filter(&filt);
   esp_wifi_set_promiscuous_rx_cb(&onFrame);
   err = esp_wifi_set_promiscuous(true);

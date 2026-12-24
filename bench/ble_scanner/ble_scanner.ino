@@ -9,6 +9,14 @@
  * and after each pair prints how much more the full-time board heard. That
  * is the case for giving Bluetooth its own board.
  *
+ * Both halves use the road firmware's own numbers (they are copied below:
+ * change them there, change them here). With long range on ('c') that is 45
+ * of every 120 ms for the main board and 50 of every 100 per radio mode for
+ * the Bluetooth board; this sketch used to keep 30 and 120-of-120 for both,
+ * which neither board does. build_opt.h has the Bluetooth board's advert
+ * buffers (24) for both halves; the main board has the library's 8, so in a
+ * crowded place the "like today" half is, if anything, flattered.
+ *
  * Build like the main firmware: esp32 core 3.3.13, NimBLE-Arduino 2.6.0,
  * board "XIAO_ESP32S3". BLE 5 is switched on by build_opt.h in this folder.
  *
@@ -30,9 +38,14 @@
 #endif
 
 constexpr uint32_t PERIOD_MS          = 30000;   // length of each A/B half
-constexpr uint16_t INTERVAL_MS        = 120;
-constexpr uint16_t WINDOW_SHARED_MS   = 30;      // main board today (radio shared with Wi-Fi)
-constexpr uint16_t WINDOW_FULL_MS     = 120;     // dedicated board
+// main board today, radio shared with Wi-Fi (airwatch_v2: BLE_SCAN_INTERVAL_MS, BLE_SCAN_WINDOW_MS, BLE_SCAN_WINDOW_CODED_MS)
+constexpr uint16_t SHARED_INTERVAL_MS     = 120;
+constexpr uint16_t SHARED_WINDOW_MS       = 30;
+constexpr uint16_t SHARED_WINDOW_CODED_MS = 45;  // with long range on
+// dedicated board (airwatch_bt: SCAN_INTERVAL_MS, SCAN_WINDOW_MS, SCAN_WINDOW_BOTH_MS)
+constexpr uint16_t FULL_INTERVAL_MS       = 100;
+constexpr uint16_t FULL_WINDOW_MS         = 100;
+constexpr uint16_t FULL_WINDOW_BOTH_MS    = 50;  // with long range on: half each for the two radio modes
 constexpr size_t   SEEN_SLOTS         = 4096;    // distinct addresses per period (open addressing)
 
 // ---- per-period counters (written by the NimBLE host task, read after the scan stops) ----
@@ -88,22 +101,27 @@ static uint32_t periodStart = 0;
 static uint32_t lastFullDevices = 0, lastFullAdverts = 0;
 static bool haveFullResult = false;
 
+static uint16_t intervalOf(bool full) { return full ? FULL_INTERVAL_MS : SHARED_INTERVAL_MS; }
+static uint16_t windowOf(bool full) {
+  return full ? (coded ? FULL_WINDOW_BOTH_MS : FULL_WINDOW_MS) : (coded ? SHARED_WINDOW_CODED_MS : SHARED_WINDOW_MS);
+}
+
 static void startPeriod(bool full) {
   NimBLEScan* scan = NimBLEDevice::getScan();
   scan->stop();
   memset(seenKeys, 0, sizeof(seenKeys));
   adverts = 0; devices = 0; extAdverts = 0; codedAdverts = 0; setFull = 0;
-  scan->setInterval(INTERVAL_MS);
+  scan->setInterval(intervalOf(full));
 #if BENCH_BLE5
   scan->setPhy(coded ? NimBLEScan::SCAN_ALL : NimBLEScan::SCAN_1M);
 #endif
-  scan->setWindow(full ? WINDOW_FULL_MS : WINDOW_SHARED_MS);
+  scan->setWindow(windowOf(full));
   fullNow = full;
   periodStart = millis();
   scan->start(0, false, true);
   Serial.printf("[BLE] listening %s (%u of every %u ms)%s for %lu s\n", full ? "full time" : "like today",
-                static_cast<unsigned>(full ? WINDOW_FULL_MS : WINDOW_SHARED_MS), static_cast<unsigned>(INTERVAL_MS),
-                coded ? ", regular + long range" : "", static_cast<unsigned long>(PERIOD_MS / 1000));
+                static_cast<unsigned>(windowOf(full)), static_cast<unsigned>(intervalOf(full)),
+                coded ? " for each of regular + long range" : "", static_cast<unsigned long>(PERIOD_MS / 1000));
 }
 
 static void endPeriod() {

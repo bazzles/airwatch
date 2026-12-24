@@ -74,6 +74,28 @@ int main() {
     check(worst <= CHECKPOINT_GAP_MAX_MS, true, "never more than 5 minutes out of date");
   }
 
+  // an alert heard again after its line was written, and quiet again ("comeback")
+  check(comebackLineDue(T + 9 * S, T, 0, false), true, "no finished line yet: written");
+  check(comebackLineDue(T + 30 * S, T, T + 9 * S, false), false, "back and gone 20 s after its line: waits");
+  check(comebackLineDue(T + 68 * S, T, T + 9 * S, false), false, "59 s after its line: waits");
+  check(comebackLineDue(T + 69 * S, T, T + 9 * S, false), true, "a minute after its line: written");
+  check(comebackLineDue(T + 30 * S, T, T + 9 * S, true), true, "it rose to POLICE meanwhile: at once");
+  check(comebackLineDue(T + 500 * S, T, T + 200 * S, false), true, "an old alert: after as long as it was old (200 s)");
+  check(comebackLineDue(T + 399 * S, T, T + 200 * S, false), false, "... not before");
+  check(comebackLineDue(T + 1299 * S, T, T + 1000 * S, false), false, "a very old one: not within 5 minutes");
+  check(comebackLineDue(T + 1300 * S, T, T + 1000 * S, false), true, "... and never more than 5 minutes");
+  check(comebackLineDue(W + 30 * S, W, W + 9 * S, false), false, "across the wrap: waits");
+  check(comebackLineDue(W + 70 * S, W, W + 9 * S, false), true, "across the wrap: written");
+  {
+    // a router at the edge of range for an hour: heard every 10 s, so "gone quiet" (8 s)
+    // comes round every 10 s. It was a line each time.
+    uint32_t lastLine = 0;
+    int n = 0;
+    for (uint32_t now = T + 8 * S; now <= T + 3600 * S; now += 10 * S)
+      if (comebackLineDue(now, T, lastLine, false)) { lastLine = now; ++n; }
+    check(n >= 12 && n <= 20, true, "an hour of comebacks: a dozen or so lines, not 360");
+  }
+
   // the full record
   check(seenStopDue(T + 4 * S, T, 0), false, "full record: stopped 4 s");
   check(seenStopDue(T + 5 * S, T, 0), true, "full record: stopped 5 s");
