@@ -2668,12 +2668,25 @@ class Store:
         return ({d: count({d: b}) for d, b in windows.items()}, {k: count(per) for k, per in feats.items()})
 
     @staticmethod
+    def _own_places(own, place_of, snaps):
+        """own: (police mark id, address) pairs. How many separate places they show;
+        one device on one drive is one, however many places you pressed at: it came
+        along with you (a car in the next lane)."""
+        return min(len({place_of[i] for i, _ in own}), len({(snaps[i]["drive"], mac) for i, mac in own}))
+
+    @staticmethod
     def _police_places(snaps, police):
         """police mark id -> its place (a number; 500 m apart is another place).
-        Marks without a GPS fix count together as one place (-1)."""
-        spots, out = [], {}
-        for mid in sorted(police):
+        The presses of one sighting are one place: where the first was made. Marks
+        without a GPS fix count together as one place (-1)."""
+        spots, out, first = [], {}, {}
+        enc = encounters(snaps.values())
+        for mid in sorted(police, key=lambda i: (snaps[i]["drive"], snaps[i]["uptime"] or 0, snaps[i]["mark"])):
             m = snaps[mid]
+            if enc[mid] in first and out[first[enc[mid]]] != -1:
+                out[mid] = out[first[enc[mid]]]
+                continue
+            first[enc[mid]] = mid
             if m["lat"] is None:
                 out[mid] = -1
                 continue
@@ -2834,8 +2847,9 @@ class Store:
             # Separate places among the police sightings it was heard at, and those where
             # at least one device showing it does not simply belong to the place.
             places = {place_of[i] for i in e["police"]}
-            own = {i for i in e["police"] if any((i, mac) not in resident for mac in e["at"].get(i, ()))}
-            own_places = {place_of[i] for i in own}
+            pairs = {(i, mac) for i, ms in e["at"].items() for mac in ms} - resident
+            own = {i for i, _ in pairs}
+            own_places = self._own_places(pairs, place_of, snaps)
             drives, own_drives = ({snaps[i]["drive"] for i in ids} for ids in (e["police"], own))
             # Past those same places without police: how often was it there anyway?
             by = set().union(*(near[i] for i in e["police"])) if e["police"] else set()
@@ -2843,7 +2857,7 @@ class Store:
                 by &= {i for i in by if snaps[i]["saw"] != "AUTO"}
             here_of, here_hits = len({enc[i] for i in by}), len({enc[i] for i in by & e["local"]})
             n_pl = len({place_of[i] for i in police if snaps[i]["drive"] in net_drives}) if typ == "Router settings" else n_places
-            rate_p = len(own_places) / max(n_pl, 1)
+            rate_p = own_places / max(n_pl, 1)
             rate_b = (base_hits + 0.5) / (n_b + 1)
             # few passes at a place say little: worth PLACE_PRIOR passes at the usual rate
             rate_here = (here_hits + PLACE_PRIOR * rate_b) / (here_of + PLACE_PRIOR)
@@ -2862,7 +2876,7 @@ class Store:
             for mid, qv in e["q"].items():
                 per_enc[enc[mid]] = max(per_enc.get(enc[mid], 0.0), qv)
             quality = sum(per_enc.values()) / len(per_enc) if per_enc else 0.0
-            score = ((max(0.0, math.log2(lift)) if lift > 0 else 0.0) * math.log2(1 + len(own_places))
+            score = ((max(0.0, math.log2(lift)) if lift > 0 else 0.0) * math.log2(1 + own_places)
                      * (1.0 if len(own_drives) >= 3 else 0.5 if len(own_drives) == 2 else 0.3)
                      * (0.5 if common == "consumer" else 1.0)
                      * len(pol_e) / (len(pol_e) + len(nothing_e))
@@ -2871,7 +2885,7 @@ class Store:
             # now and then, so several of them can be one device; counted apart
             rnd = sum(1 for m in e["macs"] if is_random(m))
             out.append({"type": typ, "value": val, "label": self._feature_label(typ, val),
-                        "places": len(places), "own_places": len(own_places), "places_of": n_pl,
+                        "places": len(places), "own_places": own_places, "places_of": n_pl,
                         "here_hits": here_hits, "here_of": here_of,
                         "drives": sorted(drives), "police_marks": len(pol_e),
                         "police_presses": len(e["police"]), "base_hits": base_hits, "base_of": n_b,
@@ -2967,7 +2981,7 @@ class Store:
         enc = encounters(snaps.values())
         by = set().union(*(near[i] for i in at)) if at else set()
         places = {"of": len(set(place_of.values())), "matched": len({place_of[i] for i in at}),
-                  "own": len({place_of[i] for i, ms in at.items() if any((i, m) not in resident for m in ms)}),
+                  "own": self._own_places({(i, m) for i, ms in at.items() for m in ms} - resident, place_of, snaps),
                   "here": len({enc[i] for i in by if i in best}), "here_of": len({enc[i] for i in by})}
         groups = {}
         for i, m in snaps.items():

@@ -1073,6 +1073,13 @@ with tempfile.TemporaryDirectory() as d:
     assert _p == {"of": 3, "matched": 1, "own": 0, "here": 2, "here_of": 2}, _p
     _p = _st.backtest("Network name", "RadarCar")["places"]
     assert _p == {"of": 3, "matched": 3, "own": 3, "here": 0, "here_of": 3}, _p
+    # a car driving along with us through three sightings on one drive is one, not three
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "place3.db")
+    _st = _ws_store(os.path.join(d, "three"), [("marks", "".join(
+        _pl_snap(1, "POLICE", 37.5 + 0.1 * i, [("40:00:00:00:00:01", "NextLane")], up=300 + 600 * i)[1].replace(
+            "mark=1", f"mark={i + 1}") for i in range(3)))])
+    _p = _st.backtest("Network name", "NextLane")
+    assert _p["police"]["matched"] == 3 and (_p["places"]["matched"], _p["places"]["own"]) == (3, 1), _p
     # heard passing the spot later on a full-record drive only: still part of the place
     os.environ["AIRWATCH_DB"] = os.path.join(d, "place2.db")
     d2 = os.path.join(d, "two")
