@@ -1153,7 +1153,6 @@ struct DisplaySnapshot {
 // ============================================================
 // Rhythm carries the meaning so an active buzzer works; pitch is a bonus.
 
-const Note JINGLE_BOOT[]      = {{2000, 60, 60}, {2600, 60, 0}};
 const Note JINGLE_NEW_HIGH[]  = {{2200, 70, 45}, {2800, 70, 45}, {3400, 200, 0}};
 const Note JINGLE_NEW_LOW[]   = {{1600, 80, 60}, {2000, 80, 0}};
 const Note JINGLE_NEW_ECHO[]  = {{1000, 35, 0}};
@@ -2097,6 +2096,16 @@ static void buzzerOff() {
 static void audioStop() {
   buzzerOff();
   audio.active = false;
+}
+
+// One start-up tick. Timed here, not by audioTick(): loop()'s first passes are slow
+// enough to stretch a tick into a beep.
+constexpr uint32_t BOOT_TICK_MS     = 12;
+constexpr uint32_t BOOT_TICK_GAP_MS = 500;
+static void bootTick() {
+  buzzerOn(2600);
+  delay(BOOT_TICK_MS);
+  buzzerOff();
 }
 
 static uint32_t jingleDurationMs(const Note* notes, uint8_t count) {
@@ -9855,15 +9864,20 @@ void setup() {
   audioMuted = (muteMagic == MUTE_MAGIC) && (esp_reset_reason() == ESP_RST_SW);
   if (!audioMuted) muteMagic = 0;
   if (audioMuted) Console.println(F("[SND] still muted (3 taps = sound on)"));
-  // Not after the board's own restart from home Wi-Fi back to listening (you drove
-  // off, or a join failed): that one comes while driving, its two rising beeps sound
-  // much like a MAYBE, and on a car that sounds POLICE only it was taken for one
-  // (Dec 24, 2026: 39 mph, passing a fire truck). A power-on or a crash still beeps.
+  // Start-up sound: ticks, not beeps, so it is quiet and nothing like an alert (an
+  // active buzzer has one volume; how long it sounds is what makes it loud). One =
+  // power-on, or a restart you asked for (an update, Exit). Two, half a second apart =
+  // it crashed, froze or lost power by itself. None after the board's own restart from
+  // home Wi-Fi back to listening (you drove off, or a join failed): that one comes
+  // while driving, and its old two beeps were taken for a MAYBE (Dec 24, 2026).
   bool ownRestart = false;
 #if HOME_SYNC
   ownRestart = (esp_reset_reason() == ESP_RST_SW) && (homeLockLeave || homeRetryAt != 0);
 #endif
-  if (!ownRestart) audioPlay(JINGLE_BOOT, sizeof(JINGLE_BOOT) / sizeof(Note), AUDIO_PRIO_BOOT, millis());
+  if (!ownRestart) {
+    bootTick();
+    if (lastResetBad) { delay(BOOT_TICK_GAP_MS); bootTick(); }
+  }
 }
 
 // ============================================================

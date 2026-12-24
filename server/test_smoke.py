@@ -1045,6 +1045,42 @@ for _case, _drives, _alerting, _want in (("12 passes, a cruiser beside it", 12, 
                         + [("marks", _ws_police(20, _alerting, _R))] + _extra)
         assert [e["mac"] for e in _st.auto_quiet()] == _want, (_case, _st.auto_quiet())
         del os.environ["AIRWATCH_DB"]
+# Place: a house router beside a spot where police sit is heard at every sighting there, and
+# on the drives past it without police: not a candidate. A device that is only there when police
+# are counts, though it never moves with us (a cruiser running radar).
+def _pl_snap(n, saw, lat, lines, up=300):
+    kind = "SAMPLE" if saw is None else "MARK"
+    head = (f"#SAMPLE drive={n} n=1 type=NO_ALERT " if saw is None else f"#MARK drive={n} mark=1 saw={saw} type=NO_ALERT ")
+    return (kind.lower() + "s", head + f"uptime={up}s heard=2 time=2026-12-{n:02d}T15:00:00Z lat={lat:.5f} lon=-77.50000 "
+            f"mph=60 alerting=NONE\n" + "".join(
+                f'WIFI {mac} frames=B ch=6 rssi=-70 secs=3 ago=300ms first=3000ms ssid="{ssid}"\n' for mac, ssid in lines))
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "place.db")
+    _H, _far = ("10:00:00:00:00:01", "HouseNet"), 37.9
+    _st = _ws_store(d, [
+        _pl_snap(1, "POLICE", 37.5, [_H, ("20:00:00:00:00:01", "RadarCar")]),
+        _pl_snap(2, "POLICE", 37.5, [_H]),
+        _pl_snap(3, "POLICE", 37.6, [("20:00:00:00:00:02", "RadarCar")]),
+        _pl_snap(4, "POLICE", 37.7, [("20:00:00:00:00:03", "RadarCar")]),
+        _pl_snap(5, None, 37.5005, [_H]), _pl_snap(6, None, 37.5005, [_H]),
+        _pl_snap(7, None, 37.6005, [("30:00:00:00:00:01", "Other")])]
+        + [_pl_snap(n, None, _far, [("30:00:00:00:00:01", "Other")]) for n in range(8, 20)])
+    _c = {c["value"]: c for c in _st.finder()["candidates"] if c["type"] == "Network name"}
+    assert (_c["HouseNet"]["own_places"], _c["HouseNet"]["places"], _c["HouseNet"]["score"]) == (0, 1, 0), _c["HouseNet"]
+    assert (_c["HouseNet"]["here_hits"], _c["HouseNet"]["here_of"]) == (2, 2), _c["HouseNet"]
+    assert (_c["RadarCar"]["own_places"], _c["RadarCar"]["places_of"]) == (3, 3) and _c["RadarCar"]["score"] > 3, _c["RadarCar"]
+    _p = _st.backtest("Network name", "HouseNet")["places"]
+    assert _p == {"of": 3, "matched": 1, "own": 0, "here": 2, "here_of": 2}, _p
+    _p = _st.backtest("Network name", "RadarCar")["places"]
+    assert _p == {"of": 3, "matched": 3, "own": 3, "here": 0, "here_of": 3}, _p
+    # heard passing the spot later on a full-record drive only: still part of the place
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "place2.db")
+    d2 = os.path.join(d, "two")
+    _st = _ws_store(d2, [_pl_snap(1, "POLICE", 37.5, [_H]), ("seen", "#SEEN drive=2 n=1 uptime=400s lines=1 total=1 lost=0\n"
+        "WIFI 10:00:00:00:00:01 frames=B ch=6 rssi=-70 secs=3 start=280s dur=5s best_at=282s at=37.50050,-77.50000 mph=30\n")])
+    assert _st.backtest("Network name", "HouseNet")["places"]["own"] == 0
+    del os.environ["AIRWATCH_DB"]
+print("place: a router that is always there is not a candidate; a parked cruiser is")
 _V = "00:0A:0B:11:22:33"
 def _ws_press(n, mac, label, ssid, why, kind="ALERT"):
     return (f'#MARK drive={n} mark=1 saw=POLICE type=DURING_ALERT uptime=305s heard=0 lat=37.50010 lon=-77.50000 mph=60 '
