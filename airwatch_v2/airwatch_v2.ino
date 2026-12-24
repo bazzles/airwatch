@@ -243,7 +243,6 @@
 #include "airwatch_p2p.h"    // a Wi-Fi Direct device's name (also tested on a PC)
 #include "airwatch_match.h"  // pattern matcher and the fleet rules (also tested on a PC)
 #include "airwatch_room.h"   // room on the log partition (also tested on a PC)
-#include "airwatch_button.h" // the mark button: what a press means (also tested on a PC)
 
 // Home Wi-Fi details live in secrets.h, next to this file, so they are never
 // part of this sketch when it is shared. No secrets.h = no maintenance mode.
@@ -749,6 +748,7 @@ enum SourceRadio : uint8_t {
 
 #include "airwatch_sigs.h"   // address / WPS / Bluetooth signatures and their matchers (also tested on a PC)
 #include "airwatch_hush.h"   // no repeat MAYBE beeps while stopped (also tested on a PC)
+#include "airwatch_button.h" // the mark button: what a press means (also tested on a PC)
 #include "airwatch_entry.h"  // going into home / road mode, and restarts on the way (also tested on a PC)
 #include "airwatch_drive.h"  // the drive number: carries on after the receiver's last drive (also tested on a PC)
 
