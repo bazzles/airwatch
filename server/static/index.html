@@ -112,7 +112,7 @@ const copyText=t=>{if(navigator.clipboard&&window.isSecureContext)return navigat
 const mapsOk=id=>{if(typeof L!=="undefined")return true;const el=document.getElementById(id);
  if(el)el.outerHTML='<p class="msg">Map not available: Leaflet (unpkg.com) did not load. Everything else works.</p>';return false};
 const distM=(a,b,c,d)=>{const dy=(a-c)*111320,dx=(b-d)*111320*Math.cos(a*Math.PI/180);return Math.sqrt(dx*dx+dy*dy)};
-const TZ="America/New_York";   // every time on this page is US Eastern (EST/EDT), whatever the device is set to
+const TZ="America/New_York";   // every time on this page is in the receiver's zone (AIRWATCH_TZ, put in here as it is served; US Eastern unless set), whatever the device is set to
 const when=t=>t?new Date(t).toLocaleString("en-US",{timeZone:TZ,month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"no GPS time";
 const clock=t=>t?new Date(t).toLocaleTimeString("en-US",{timeZone:TZ,hour:"numeric",minute:"2-digit",second:"2-digit"}):"";
 const hm=t=>t?new Date(t).toLocaleTimeString("en-US",{timeZone:TZ,hour:"numeric",minute:"2-digit"}):"";
