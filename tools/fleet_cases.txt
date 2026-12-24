@@ -43,6 +43,10 @@ SHERIFF-RESCUE-1          | maybe  | maybe  | Sheriff is a police name (LOW); a 
 Sheriff School Unit       | maybe  | maybe  | school resource officer's car
 SHERIFF TRANSIT           | maybe  | maybe  |
 VSP-RESCUE                | maybe  | maybe  | State Police (LOW name)
+Sheriff BodyWorn School   | maybe  | maybe  | the agency's name counts although the camera maker's pattern is the longer one
+SHERIFF-ARBITRATOR-RESCUE | maybe  | maybe  |
+VSP BodyWorn EMS-1        | maybe  | maybe  |
+COVA-EMS VASP             | maybe  | maybe  |
 STATE_POLICE_BUS          | police | police |
 Sheriff Unit 12           | maybe  | maybe  |
 # --- lookalikes the rules catch today: kept. Silencing only stops alerts a device would give on

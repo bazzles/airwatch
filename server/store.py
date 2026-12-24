@@ -1726,6 +1726,15 @@ class Store:
         A drive without a working 5 GHz board (a one-board car, or before it was
         fitted) says nothing about a 5 GHz router it passed."""
         track, c5, chs = {}, {}, {}
+        # The full record has a position for every device heard: where the car
+        # went, about every 100 m of it (rounded here, or a year of drives is
+        # millions of rows). Without it a drive past the spot that did NOT hear
+        # the router only counted if a mark or a 3-minute sample happened to
+        # fall within the radius, so "heard on 80% of passes" was nearly always 100%.
+        for r in c.execute("SELECT DISTINCT drive, ROUND(lat, 3) AS la, ROUND(lon, 3) AS lo FROM seen WHERE lat IS NOT NULL "
+                           "UNION SELECT DISTINCT drive, ROUND(from_lat, 3), ROUND(from_lon, 3) FROM seen "
+                           "WHERE from_lat IS NOT NULL"):
+            track.setdefault(r["drive"], []).append((r["la"], r["lo"]))
         for r in c.execute("SELECT drive, mac, ch, lat, lon, from_lat, from_lon, to_lat, to_lon FROM alerts"):
             if r["ch"]:
                 chs.setdefault(r["mac"], set()).add(r["ch"] > 14)
@@ -1755,6 +1764,30 @@ class Store:
                   and any(dist_m(f["lat"], f["lon"], la, lo) <= radius_m for la, lo in pts)}
         return on & passed, passed
 
+    def _movers(self):
+        """Devices no automatic rule may silence as a fixed router: heard at 3
+        separate places, or on one drive along a kilometre or more of road (it
+        came along: a router that leaves its spot with the car it is in used to
+        stay quiet until it had been seen at a third place)."""
+        return ({m["mac"] for m in self.moves(min_places=3)}
+                | {m["mac"] for m in self.moves(min_places=2) if m["with_you"]})
+
+    def _led_police(self, c):
+        """Devices that were the only one alerting under the lead label when the
+        owner pressed "police" (ALERT lines only: alerting at the press)."""
+        marks = {m["id"]: m for m in self._marks(c)}
+        at_hit = {}
+        for r in c.execute("SELECT mark_id, mac, label FROM lines WHERE kind = 'ALERT' AND tier IN ('HIGH','LOW')"):
+            if r["mark_id"] in marks and marks[r["mark_id"]]["kind"] == "hit":
+                at_hit.setdefault(r["mark_id"], []).append(r)
+        led = set()
+        for mid, rows in at_hit.items():
+            lead = marks[mid].get("lead")
+            cands = {r["mac"] for r in rows if lead and r["label"] == lead}
+            if len(cands) == 1:
+                led |= cands
+        return led
+
     @cached
     def auto_quiet(self, keep=(), min_days=2, min_ratio=0.8, radius_m=300):
         """Stationary MAYBE routers that quiet themselves (the owner's choice: it is
@@ -1770,7 +1803,7 @@ class Store:
         it drops off by itself as soon as any of this stops being true."""
         keep = {k.upper() for k in keep}
         fx = self.fixed()
-        movers = {m["mac"] for m in self.moves(min_places=3)}
+        movers = self._movers()
         with self.db() as c:
             labels, whys, ssids, days = {}, {}, {}, {}
             for r in c.execute("SELECT mac, label, why, ssid, time FROM alerts"):
@@ -1901,9 +1934,12 @@ class Store:
                 return []
             q = ",".join("?" * len(seen))
             pts, last, ssid = {}, {}, {}
-            for r in c.execute(f"SELECT mac, drive, time, tier, ssid, lat, lon, from_lat, from_lon, to_lat, to_lon "
+            for r in c.execute(f"SELECT mac, drive, time, tier, ended, ssid, lat, lon, from_lat, from_lon, to_lat, to_lon "
                                f"FROM alerts WHERE mac IN ({q})", list(seen)):
-                if r["tier"] in ("IGNORED_FLEET", "SILENCED"):
+                # silenced as Fire / EMS mid-alert: the journal says tier=LOW ended=fleet (it
+                # never writes IGNORED_FLEET), or the name it broadcast is a fleet's by the rules
+                if (r["tier"] in ("IGNORED_FLEET", "SILENCED") or r["ended"] == "fleet"
+                        or (r["ssid"] and fleet.decide(r["ssid"])[0] == "fleet")):
                     bad.add(r["mac"])
                 for la, lo in ((r["lat"], r["lon"]), (r["from_lat"], r["from_lon"]), (r["to_lat"], r["to_lon"])):
                     if la is not None:
@@ -1946,11 +1982,15 @@ class Store:
         drives within radius_m); on min_days different days; heard on min_ratio
         of the drives that passed its spot and could hear its band; never seen moving; not on the keep
         list. Unlike auto_quiet(), a police mark nearby does not stop it: police
-        near a police site is expected. The board silences that one radio (and
+        near a police site is expected. But never one that was the only device
+        alerting under the lead when the owner pressed "police" (_led_police): a
+        patrol car's hotspot at its usual spot looks just like a building's
+        network to everything above, and the press says which it was. (It can
+        still be quieted by hand from the alert journal.) The board silences that one radio (and
         its siblings) at that spot only: anything else there - an Axon camera, a
         radio - alerts as usual, and the same name anywhere else alerts."""
         keep = {k.upper() for k in keep}
-        movers = {m["mac"] for m in self.moves(min_places=3)}
+        movers = self._movers()
         with self.db() as c:
             labels, whys, days = {}, {}, {}
             for r in c.execute("SELECT mac, label, why, time FROM alerts"):
@@ -1962,6 +2002,7 @@ class Store:
                 labels.setdefault(r["mac"], set()).add(r["label"] or "")
                 whys.setdefault(r["mac"], set()).add(r["why"] or "")
             passes = self._passes(c)
+            led = self._led_police(c)
 
         def agency_name_only(mac):
             ls, ws = labels.get(mac, set()), whys.get(mac, set())
@@ -1971,7 +2012,7 @@ class Store:
         out = []
         for f in self.fixed():
             mac = f["mac"]
-            if not f["stationary"] or mac in keep or mac in movers or not agency_name_only(mac):
+            if not f["stationary"] or mac in keep or mac in movers or mac in led or not agency_name_only(mac):
                 continue
             if len(days.get(mac, ())) < min_days:
                 continue
