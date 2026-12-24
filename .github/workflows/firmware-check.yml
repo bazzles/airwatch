@@ -117,6 +117,12 @@ jobs:
           g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/hush_test tools/hush_test.cpp
           /tmp/hush_test
 
+      - name: Mark button (airwatch_button.h against tools/button_test.cpp)
+        if: matrix.config == 'no-secrets' && !cancelled()
+        run: |
+          g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/button_test tools/button_test.cpp
+          /tmp/button_test
+
       - name: Received 5 GHz frames (the 5 GHz board's own check against tools/rx_test.cpp)
         if: matrix.config == 'no-secrets' && !cancelled()
         run: |
