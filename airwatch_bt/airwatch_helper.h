@@ -326,13 +326,21 @@ static void helperHandle(const LinkParser& p) {
 
 static LinkParser hParser;
 
-// Call at the end of setup() (setup runs on the same task, so not before):
-// a loop() that stops (a radio driver hang, a stuck write) then restarts the
-// board within the watchdog time, as a crash, and a bad update is undone.
+// Call at the end of setup(): a loop() that stops (a radio driver hang, a
+// stuck write) then restarts the board within the watchdog time, as a crash,
+// and a bad update is undone.
 static void helperWatchdogOn() { helperWdt(HELPER_WDT_MS); enableLoopWDT(); }
+
+// setup() itself is watched too, from its first lines, with a longer time: a
+// new build whose radio start-up never returns used to sit there for good,
+// never counted as a crash, so the update was never undone and the board
+// could only be rescued over USB.
+constexpr uint32_t HELPER_SETUP_WDT_MS = 30000;
 
 static void helperBegin() {
   helperGuardBoot();
+  helperWdt(HELPER_SETUP_WDT_MS);
+  enableLoopWDT();
   hRing = xRingbufferCreate(HELPER_RING_BYTES, RINGBUF_TYPE_NOSPLIT);
   Serial1.setRxBufferSize(8192);
   Serial1.setTxBufferSize(8192);

@@ -5505,6 +5505,9 @@ static void evaluateBleEvent(const BleEvent& event, uint32_t now) {
   noteSighting(s, now);
 }
 
+// Bluetooth is off on purpose (joining home, uploading, updating: uploadPause).
+static bool uploadPaused = false;
+
 #if ENABLE_BLE_SCAN
 
 // Folds one signature match into the event being built for this advert.
@@ -5768,6 +5771,7 @@ static void bleApplyPhy(NimBLEScan* scan) {
 }
 
 static bool bleStartScan() {
+  if (uploadPaused) return true;     // off on purpose until uploadResume()
 #if ENABLE_LINK
   if (linkBt.covering) return true;  // the Bluetooth board listens full time instead
 #endif
@@ -5803,6 +5807,10 @@ static void bleWatchdog(uint32_t now) {
   static uint32_t lastAdverts  = 0;
   static uint32_t lastProgress = 0;
   if (!bleReady || !timeReached(now, lastCheck + BLE_WATCHDOG_MS)) return;
+  // Paused for the home Wi-Fi: "not scanning" is as it should be. This used
+  // to restart the scan within 5 s of the pause, so Bluetooth shared the
+  // radio with the whole upload and update after all.
+  if (uploadPaused) { lastCheck = now; lastProgress = now; return; }
 #if ENABLE_LINK
   if (linkBt.covering) { lastCheck = now; lastProgress = now; return; }   // not scanning on purpose
 #endif
@@ -6134,7 +6142,21 @@ static void linkTick(uint32_t now) {
       portENTER_CRITICAL(&linkMux);
       st = peer->status;
       portEXIT_CRITICAL(&linkMux);
-      const bool covering = up && fresh && (st.flags & 2);
+      // ... nor one that says it is listening and hears nothing (linkBtCovers)
+      static uint32_t heardLast = 0, heardGrewAt = 0;
+      static bool     deafSaid = false;
+      if (!up || !fresh || st.heard != heardLast || heardGrewAt == 0) {
+        heardLast   = st.heard;
+        heardGrewAt = now ? now : 1;       // counted from when it is up: time away is not silence
+      }
+      const bool covering = linkBtCovers(up, fresh, st.flags, now - heardGrewAt);
+      const bool deaf = up && fresh && (st.flags & 2) && !covering;
+      if (deaf != deafSaid) {
+        deafSaid = deaf;
+        if (deaf) Console.printf("[BLE] the Bluetooth board says it is listening but has heard nothing for %lu s "
+                                 "(antenna?): this board scans Bluetooth too until it does\n",
+                                 static_cast<unsigned long>(LINK_BT_DEAF_MS / 1000UL));
+      }
       if (covering != peer->covering) {
         peer->covering = covering;
 #if ENABLE_BLE_SCAN
@@ -7505,17 +7527,19 @@ static void webDevices() {
 // Uploads (web page and ArduinoOTA) block loop() for their whole length:
 // stop the BLE scan meanwhile so flash writes don't share the radio.
 // A good upload reboots; a failed one restarts the scan.
-static bool uploadPaused = false;
 static void uploadPause() {
   audioStop();
 #if ENABLE_BLE_SCAN
-  if (bleReady && !uploadPaused) NimBLEDevice::getScan()->stop();
+  if (bleReady) {                        // whatever the flag says: it must not be scanning now
+    NimBLEScan* scan = NimBLEDevice::getScan();
+    if (scan && scan->isScanning()) scan->stop();
+  }
 #endif
   uploadPaused = true;
 }
 static void uploadResume() {   // also called for errors before any start (e.g. OTA wrong password)
   if (!uploadPaused) return;
-  uploadPaused = false;
+  uploadPaused = false;                // before bleStartScan(), which does nothing while paused
 #if ENABLE_BLE_SCAN
   if (bleReady) bleStartScan();
 #endif
@@ -8127,6 +8151,12 @@ static String serverUrl(const char* path);
 static bool uploadCompress = false;
 static bool uploadZblocks  = false;   // the receiver unpacks the stored compressed logs (airwatch_zlog.h)
 static bool uploadSeen     = false;   // ... and takes the full record (kind=seen)
+// No connection to the receiver this arrival (the PC is off, or the car has
+// pulled away): every later step is skipped. Each used to run to its own
+// timeout, one after the other, with the detector and the button waiting.
+static bool receiverGone   = false;
+static void receiverAnswer(int code) { if (code < 0) receiverGone = true; }
+static bool receiverReachable() { return !receiverGone && WiFi.status() == WL_CONNECTED; }
 static bool uploadProbed   = false;   // it answered at all: only then is "no" an answer
 constexpr size_t COMPRESS_MIN_BYTES = 2048;
 
@@ -8141,6 +8171,7 @@ static void uploadProbeCompression() {
   const int code = http.GET();
   const String reply = (code == 200) ? http.getString() : String();
   http.end();
+  receiverAnswer(code);
   uploadProbed   = code > 0;           // any answer: a receiver without /healthz is an old one
   uploadCompress = psramFound() && reply.indexOf("zlib") >= 0;   // the compressor needs ~170 KB
   uploadZblocks  = reply.indexOf("zblocks") >= 0;
@@ -8231,6 +8262,7 @@ static bool uploadFile(const char* path, const char* kind, bool zblocks = false)
   const int code = z ? http.sendRequest("POST", z, zLen) : http.sendRequest("POST", &f, size);
   const String reply = (code > 0) ? http.getString() : String();
   http.end();
+  receiverAnswer(code);
   if (f) f.close();
   free(z);
 
@@ -8299,7 +8331,20 @@ static bool uploadOnArrival(uint32_t now) {
     return false;
   }
   audioStop();
+  receiverGone = false;                  // the probe decides, not the one question before it
   uploadProbeCompression();
+  if (!uploadProbed) {                   // once more: one lost answer used to cost the whole upload,
+    feedLoopWatchdog();                  // and said the receiver was "too old"
+    receiverGone = false;
+    uploadProbeCompression();
+  }
+  if (!uploadProbed) {
+    receiverGone = true;
+    Console.println(F("[UPLOAD] no answer from the receiver - everything is kept for next time"));
+    showNotice("UPLOAD FAIL", "no receiver, kept", millis());
+    audioPlay(JINGLE_MARK_NOTHING, sizeof(JINGLE_MARK_NOTHING) / sizeof(Note), AUDIO_PRIO_BOOT, millis());
+    return false;
+  }
   Console.printf("[UPLOAD] sending logs to %s%s\n", UPLOAD_URL, uploadCompress ? " (compressed)" : "");
   showNotice("UPLOADING", "marks, alerts, samples", now);
   refreshDisplay(true);
@@ -8368,6 +8413,7 @@ static void syncDriveNumber() {
   const int code = http.GET();
   const String body = (code == 200) ? http.getString() : String();
   http.end();
+  receiverAnswer(code);
   uint32_t last = 0, at = 0;
   if (code != 200 || !parseDriveReply(body.c_str(), last, at)) {
     if (code != 404) Console.printf("[DRIVE] could not ask the receiver for its last drive (HTTP %d)\n", code);
@@ -8387,15 +8433,25 @@ static void syncDriveNumber() {
 // The review page's Quiet list: saved on the board when it changed, used at once.
 static void fetchQuietList() {
   if (!markLogReady) return;             // nowhere to keep it
+  if (!receiverReachable()) return;
   HTTPClient http;
   http.setTimeout(10000);
   if (!http.begin(serverUrl("/quiet"))) return;
   http.addHeader("X-AirWatch-Token", UPLOAD_TOKEN);
   const int code = http.GET();
+  const int whole = (code == 200) ? http.getSize() : -1;      // Content-Length; -1 when the server gave none
   const String body = (code == 200) ? http.getString() : String();
   http.end();
+  receiverAnswer(code);
   if (code != 200) {
     if (code != 404) Console.printf("[QUIET] could not get the review page's quiet list (HTTP %d)\n", code);
+    return;
+  }
+  // Cut off on the way (the car pulling out): the server puts the quiet entries
+  // last, so a short list saved as the new one made reviewed routers beep again.
+  if (whole >= 0 && body.length() != static_cast<size_t>(whole)) {
+    Console.printf("[QUIET] list cut off (%u of %d bytes) - the saved one is kept\n",
+                   static_cast<unsigned>(body.length()), whole);
     return;
   }
   File f = LittleFS.open(QUIET_FILE_PATH, FILE_READ);
@@ -8407,8 +8463,12 @@ static void fetchQuietList() {
   const bool wrote = f.print(body) == body.length();
   f.close();
   if (!wrote) { LittleFS.remove("/quiet.tmp"); return; }
-  LittleFS.remove(QUIET_FILE_PATH);
-  LittleFS.rename("/quiet.tmp", QUIET_FILE_PATH);
+  // Renamed over the old one (as the drive counter is): a power cut leaves the
+  // old list or the new, never none. Removing first only if that is refused.
+  if (!LittleFS.rename("/quiet.tmp", QUIET_FILE_PATH)) {
+    LittleFS.remove(QUIET_FILE_PATH);
+    if (!LittleFS.rename("/quiet.tmp", QUIET_FILE_PATH)) return;
+  }
   loadQuietRouters(true);
   Console.println(F("[QUIET] review page quiet list updated"));
 }
@@ -8453,6 +8513,7 @@ static void sendArrivalReport(uint32_t uploadMs) {
 // is checked against the MD5 the server sent, and the board reboots into
 // it. Any failure leaves this firmware running untouched.
 static void checkForUpdate(uint32_t now) {
+  if (!receiverReachable()) return;
   String url = serverUrl("/firmware?have=");
   url += AIRWATCH_BUILD;
   url += "&car="; url += CAR_NAME;   // this car's build only
@@ -8467,6 +8528,7 @@ static void checkForUpdate(uint32_t now) {
   const char* keys[] = {"X-Build", "X-MD5"};
   http.collectHeaders(keys, 2);
   const int code = http.GET();
+  receiverAnswer(code);
   if (code == 200 || code == 204 || code == 404) homeContactOk();   // the receiver answered this build
   if (code == 204) {
     Console.printf("[UPDATE] firmware %s is the newest\n", AIRWATCH_BUILD);
@@ -8648,6 +8710,7 @@ static int linkPushImage(LinkPeer& peer, const uint8_t* img, size_t len, const c
 }
 
 static void linkUpdateOne(LinkPeer& peer, const char* board) {
+  if (!receiverReachable()) return;
   if (!peer.lastAt || static_cast<int32_t>(millis() - peer.lastAt) > static_cast<int32_t>(LINK_DOWN_MS)) return;
   char have[24];
   portENTER_CRITICAL(&linkMux);
@@ -8670,6 +8733,7 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
   const char* keys[] = {"X-Build", "X-MD5"};
   http.collectHeaders(keys, 2);
   const int code = http.GET();
+  receiverAnswer(code);
   if (code != 200) {
     if (code == 204) Console.printf("[LINK] %s board build %s is the newest\n", peer.name, have);
     else if (code != 404) Console.printf("[LINK] no update check for the %s board (HTTP %d)\n", peer.name, code);
@@ -8766,6 +8830,7 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
 // one that is talking (or, in the first 30 s, may still be starting) to say it.
 constexpr uint32_t LINK_HELLO_WAIT_MS = 12000;
 static void linkUpdateHelpers() {
+  if (!receiverReachable()) return;      // nothing to fetch their builds from
   const uint32_t t0 = millis();
   while (millis() - t0 < LINK_HELLO_WAIT_MS) {
     bool waiting = false;
@@ -8851,11 +8916,12 @@ static void maintTick(uint32_t now) {
         uploadPause();
         const uint32_t upStart = millis();
         uploadBytesSent = 0;
+        receiverGone = false;
         syncDriveNumber();              // a new or erased board: carry on after the receiver's last drive
         const bool uploaded = uploadOnArrival(now);
         const uint32_t upMs = millis() - upStart;
         fetchQuietList();
-        if (uploaded) sendArrivalReport(upMs);   // nothing sent: no arrival to report
+        if (uploaded && receiverReachable()) sendArrivalReport(upMs);   // nothing sent: no arrival to report
 #if AUTO_UPDATE
         checkForUpdate(millis());       // restarts if there was one: the helpers follow next time
 #if ENABLE_LINK
@@ -9394,6 +9460,8 @@ static void printResetLog() {
 // FAIL-FAST INITIALIZATION
 // ============================================================
 
+constexpr uint32_t FATAL_SHOW_MS = 30000;
+
 [[noreturn]]
 static void fatalInitError(const char* message, esp_err_t err = ESP_OK) {
   buzzerOff();
@@ -9419,9 +9487,15 @@ static void fatalInitError(const char* message, esp_err_t err = ESP_OK) {
     display.display();
   }
 
-  while (true) {
+  // Shown for half a minute, then a restart that counts as a crash: a new
+  // build that cannot start is undone after three of these (updateGuardBoot).
+  // It used to wait here for good, which no guard ever saw.
+  const uint32_t shownAt = millis();
+  while ((millis() - shownAt) < FATAL_SHOW_MS) {
+    feedLoopWatchdog();
     delay(1000);
   }
+  abort();
 }
 
 // ============================================================
@@ -9447,6 +9521,10 @@ void setup() {
   delay(100);
   updateGuardBoot();   // may switch back to the previous firmware and restart
   homeGuardBoot();     // ... as may a new build that keeps not reaching home
+  // The rest of setup() is watched as well (with the long time: mounting can
+  // mean formatting): a build that hangs in it restarts as a crash and is
+  // undone like one that crashes. Until now only loop() was watched.
+  loopWatchdog(LOOP_WDT_WEB_MS);
 
   pinMode(BUZZER_PIN, OUTPUT);
   digitalWrite(BUZZER_PIN, LOW);

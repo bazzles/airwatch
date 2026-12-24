@@ -67,6 +67,19 @@ inline const char* linkChipName(uint8_t model) {
   }
 }
 
+// Does the Bluetooth board stand in for the main board's own Bluetooth scan?
+// Only while it is up, its STATUS is fresh and says it is listening, AND it
+// has heard something lately. Its "listening" bit only says the scan was
+// started: a board with a dead antenna, or a controller that has gone quiet,
+// kept that bit set and kept the main board's scan off, with nothing in the
+// car listening for Bluetooth and nothing to show for it. A car is never
+// without adverts for long (a phone, the car itself); if this one really is,
+// the main board scanning as well for a while costs nothing that matters.
+constexpr uint32_t LINK_BT_DEAF_MS = 90000;
+inline bool linkBtCovers(bool up, bool statusFresh, uint8_t statusFlags, uint32_t msSinceHeardGrew) {
+  return up && statusFresh && (statusFlags & 2) && msSinceHeardGrew < LINK_BT_DEAF_MS;
+}
+
 struct __attribute__((packed)) LinkStatus {
   uint32_t uptimeMs;
   uint32_t heard;            // adverts / frames received since start-up
