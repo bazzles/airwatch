@@ -6850,6 +6850,7 @@ th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertic
 </section>
 <section id="fw">
  <div class="card"><div class="k">Running build</div><div class="v" id="build">…</div></div>
+ <div id="helpers"></div>
  <p class="msg">Make the file on your computer with<br><code>arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3:PSRAM=opi --export-binaries ~/airwatch_v2</code><br>
  then pick <code>build/esp32.esp32.XIAO_ESP32S3/airwatch_v2.ino.bin</code> (not the bootloader, partitions or merged file). Download the marks first if you want a copy.</p>
  <div class="row"><input type="file" id="bin" accept=".bin"><button class="b p" id="up">Upload &amp; install</button></div>
@@ -6879,6 +6880,12 @@ const fmtS=s=>s<90?s+' s':s<5400?Math.round(s/60)+' min':(s/3600).toFixed(1)+' h
 // ---- status ----
 async function status(){try{const j=await (await fetch('/status.json')).json();if(j.review){const e=$('#mkRev');e.hidden=false;e.querySelector('a').href=j.review}
  $('#mode').textContent=j.mode=='road'?'On the road · own network':'Home · Wi-Fi '+j.homeRssi+' dBm';$('#build').textContent=j.build;
+ {const hs=$('#helpers');hs.replaceChildren();for(const h of (j.helpers||[])){const c=document.createElement('div');c.className='card';
+  const k=document.createElement('div');k.className='k';k.textContent=h.name+(h.chip?' (XIAO '+h.chip.toUpperCase()+')':'');
+  const v=document.createElement('div');v.className='v';v.textContent=h.build||'not heard from yet';
+  const m=document.createElement('div');m.className='msg';
+  m.textContent=(h.up?'connected':'not connected right now')+(h.rolledBack?' · it undid an update that crashed':'')+(h.bad?' · build '+h.bad+' failed on it and is skipped':'')+' · updated by this board at home';
+  c.append(k,v,m);hs.append(c)}}
  $('#stmsg').textContent='While this page is open the board stays here. Wi-Fi detection is paused; Bluetooth detection and the mark button keep working. '+
   (j.mode=='road'?'It goes back to listening when you press Exit or after the idle time runs out.':'It goes back to listening a few seconds after you drive out of Wi-Fi range, when you press Exit, or after the idle time runs out.');
  const a=j.alert.active?(j.alert.tier+' · '+j.alert.label+(j.alert.rssi!=null?' · '+j.alert.rssi+' dBm':'')):'none';
@@ -7145,6 +7152,29 @@ static void webStatus() {
   j += ",\"homeRssi\":"; j += maintRoad ? 0 : static_cast<int>(WiFi.RSSI());
   j += ",\"ip\":"; jsonStr(j, (maintRoad ? WiFi.softAPIP() : WiFi.localIP()).toString().c_str());
   j += ",\"build\":"; jsonStr(j, AIRWATCH_BUILD " (" __DATE__ " " __TIME__ ")");
+#if ENABLE_LINK
+  // The three-board build's helpers, for the Firmware tab: what each said in
+  // its last HELLO, and whether it is talking now.
+  j += ",\"helpers\":[";
+  bool firstHelper = true;
+  for (LinkPeer* p : {&linkBt, &linkC5}) {
+    LinkHello h;
+    portENTER_CRITICAL(&linkMux);
+    h = p->hello;
+    portEXIT_CRITICAL(&linkMux);
+    h.build[sizeof(h.build) - 1] = '\0';
+    if (!firstHelper) j += ",";
+    firstHelper = false;
+    j += "{\"name\":"; jsonStr(j, p->role == LINK_ROLE_BT ? "Bluetooth board" : "5 GHz board");
+    j += ",\"chip\":"; jsonStr(j, linkChipName(h.chip));
+    j += ",\"build\":"; jsonStr(j, h.build);
+    j += ",\"up\":"; j += p->up ? "true" : "false";
+    j += ",\"rolledBack\":"; j += h.rolledBack ? "true" : "false";
+    j += ",\"bad\":"; jsonStr(j, p->bad);
+    j += "}";
+  }
+  j += "]";
+#endif
   j += ",\"drive\":"; j += bootCount;
   j += ",\"marks\":"; j += static_cast<int>(markCount);
   j += ",\"logPct\":"; j += static_cast<int>(markLogPercent);
