@@ -295,7 +295,7 @@ def ble_maker_long(adv_hex):
     first four bytes): a device kind that "CCCC:PPPP" lumps together, or a
     model number, can show here. Finder detail only: one carrying a serial
     number is only ever on one device and so never ranks."""
-    return [f"{d[1]:02X}{d[0]:02X}:{d[2:6].hex().upper()}" for t, d in _ble_fields(adv_hex) if t == 0xFF and len(d) >= 6]
+    return sorted({f"{d[1]:02X}{d[0]:02X}:{d[2:6].hex().upper()}" for t, d in _ble_fields(adv_hex) if t == 0xFF and len(d) >= 6})
 
 
 def ble_maker_text(adv_hex):
@@ -308,10 +308,9 @@ def ble_maker_text(adv_hex):
         if t != 0xFF or len(d) < 6:
             continue
         cid = f"{d[1]:02X}{d[0]:02X}"
-        for run in re.findall(rb"[\x20-\x7E]{4,}", bytes(d[2:]))[:2]:
-            text = run.decode("ascii").strip()
-            if len(text) >= 4 and re.search(r"[A-Za-z]{2}", text):
-                out.append(f"{cid} {re.sub(r'[0-9]+', '#', text)}")
+        runs = [r.decode("ascii").strip() for r in re.findall(rb"[\x20-\x7E]{4,}", bytes(d[2:]))]
+        for text in [t for t in runs if len(t) >= 4 and re.search(r"[A-Za-z]{2}", t)][:2]:   # after filtering
+            out.append(f"{cid} {re.sub(r'[0-9]+', '#', text)}")
     return sorted(set(out))
 
 

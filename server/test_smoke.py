@@ -799,6 +799,10 @@ assert _st2.common_hint("Bluetooth maker data", "004C:1202")[0] == "consumer"
 _adv = "020106" + "0CFF" + "C809" + "544E31323334353637" + "06" + "16" + "F3FE" + "0102AA"
 assert _st2.ble_maker_long(_adv) == ["09C8:544E3132"] and _st2.ble_maker_text(_adv) == ["09C8 TN#"]
 assert _st2.ble_service_data(_adv) == ["FEF3:0102"] and _st2.ble_maker_data(_adv) == ["09C8:544E"]
+_two = "0CFFC809544E31323334353637" * 2                                   # the same maker field twice
+assert _st2.ble_maker_long(_two) == ["09C8:544E3132"] and _st2.ble_maker_text(_two) == ["09C8 TN#"]
+_sp = "11FFC809" + "20202020" + "00" + "20202020" + "00" + "4142434431"   # two space-only runs, then text
+assert _st2.ble_maker_text(_sp) == ["09C8 ABCD#"], _st2.ble_maker_text(_sp)
 assert _st2.ble_maker_text("05FF4C001219") == [] and _st2.ble_maker_long("zz") == [] and _st2.ble_service_data("") == []
 assert _st2.common_hint("Bluetooth maker text", "004C ABCD")[0] == "consumer"     # Apple: everywhere
 # Bluetooth members' 16-bit service IDs, named in the finder
