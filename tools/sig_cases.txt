@@ -14,6 +14,9 @@ mac 00:1D:96:00:00:01 -> WatchGuard Video HIGH
 mac 00:30:44:AB:CD:EF -> Cradlepoint GW LOW
 mac 00:A0:D5:00:00:01 -> Sierra AirLink LOW
 mac 00:0A:99:87:C3:B2 -> CalAmp fleet unit? LOW
+mac 00:08:B8:12:34:56 -> E.F. Johnson radio LOW
+mac 00:0D:CA:12:34:56 -> Tait radio LOW
+mac 00:40:9D:12:34:56 -> Digi vehicle router LOW
 mac 84:24:8D:12:34:56 -> Zebra Device LOW
 mac C8:1C:FE:12:34:56 -> Zebra Device LOW
 mac 00:0A:B1:12:34:56 -> Genetec ALPR LOW

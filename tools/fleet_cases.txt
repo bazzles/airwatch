@@ -71,5 +71,11 @@ MEDICAL CENTER GUEST      | none   | none   |
 ENGINEERING-LAB           | none   | none   |
 LADDERS R US              | none   | none   |
 Ambulance Chasers LLP     | fleet  | fleet  | business name (harmless: see above)
+# --- MAYBE equipment names (not police by name; the fleet words don't apply)
+DIRECT-AB12C_PJ-773       | maybe  | maybe  | Brother PocketJet ticket printer on Wi-Fi Direct
+DIRECT-XY9_PJ-883         | maybe  | maybe  |
+Digi-TX54-123456          | maybe  | maybe  | Digi vehicle router, factory name
+Digi-TX64-ABCDEF          | maybe  | maybe  |
 # --- not caught here, not police either (harmless): a fixed one is quieted by the review page
+NextDVP-U12345            | none   | none   | roadside traffic-signal detection: no longer alerts (Dec 2026)
 BUSINESS CENTER           | none   | none   |

@@ -92,11 +92,18 @@ const SSIDTarget ssidTargets[] = {
   // "PD-R1900" on a Cradlepoint at a confirmed police sighting (drive 191,
   // Dec 2026). POLICE, prefix only; drop to MAYBE if it ever gets noisy.
   {"PD-",         "Police Dept",       CAT_HIGH_CONF, MATCH_PREFIX},
-  // "NextDVP-U<serial>" on MikroTik radios: one at a confirmed police sighting
-  // (drive 91) that also sits at a State Police office (drives 168, 204), and
-  // another beside a confirmed cruiser (drive 143). Product unidentified -
-  // possibly in-car video that uploads at the station. MAYBE, to gather more.
-  {"NEXTDVP-",    "NextDVP unit?",     CAT_LOW_CONF,  MATCH_PREFIX},
+  // ("NextDVP-U<serial>" was here: 10 units at 8 fixed roadside spots, in 31
+  // background samples - traffic-signal detection gear (Iteris Vantage Next).
+  // It could not be quieted automatically, police having been seen near those
+  // intersections, so it beeped MAYBE there. Removed Dec 2026; still logged.)
+  // Brother PocketJet PJ-773 / PJ-883: in-car e-ticket printers, on Wi-Fi
+  // Direct ("DIRECT-xxxxx_PJ-773"). Parking and utility crews print too: MAYBE.
+  {"_PJ-773",     "PocketJet printer", CAT_LOW_CONF,  MATCH_SUBSTRING},
+  {"_PJ-883",     "PocketJet printer", CAT_LOW_CONF,  MATCH_SUBSTRING},
+  // Digi TX54 / TX64 vehicle routers' factory network names ("Digi-TX54-<serial>").
+  // Buses, rail and utilities use them too: MAYBE, like Cradlepoint.
+  {"DIGI-TX54-",  "Digi vehicle router", CAT_LOW_CONF, MATCH_PREFIX},
+  {"DIGI-TX64-",  "Digi vehicle router", CAT_LOW_CONF, MATCH_PREFIX},
   // Laptops probing for "govt" at three police sightings (drives 129, 173,
   // 220), but also on drives 204, 205, 209, 211, 215 and 219 with no police
   // confirmed (two of them beside a "govt" building). Whole word, MAYBE.

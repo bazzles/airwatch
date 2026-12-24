@@ -145,6 +145,12 @@ const MacPrefixTarget prefixTargets[] = {
   // devices on 5 drives (Dec 2026). Fleets of every kind use them: MAYBE until
   // one is matched to a police unit.
   {0x000A99ULL,    24, "CalAmp fleet unit?", CAT_LOW_CONF},
+  // Radio makers beside Motorola (P25 radios; newer ones have Wi-Fi / Bluetooth
+  // for programming), and Digi's vehicle routers. None heard yet (Dec 2026):
+  // MAYBE until one is at a police sighting. Utilities and transit use them too.
+  {0x0008B8ULL,    24, "E.F. Johnson radio", CAT_LOW_CONF},   // E.F. Johnson (Viking P25)
+  {0x000DCAULL,    24, "Tait radio",         CAT_LOW_CONF},   // Tait Electronics
+  {0x00409DULL,    24, "Digi vehicle router", CAT_LOW_CONF},  // Digi International ("DigiBoard")
   {0xA8C0EAULL,    24, "Pepwave Router",     CAT_LOW_CONF},  // Pepwave Limited        [new]
 
   // --- MINOR: one tick only ---

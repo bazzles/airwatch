@@ -168,7 +168,7 @@ TIER_RANK = {"HIGH": 5, "LOW": 4, "ECHO": 3, "QUIET": 2, "SILENCED": 1}
 # run too. Only these can be quieted automatically (auto_quiet); police-specific
 # makers (Axon, Motorola Solutions, Panasonic, docks, ALPR cameras ...) and
 # every name rule (GRTC, VSP, COVA-, govt, Sheriff ...) keep alerting.
-GENERIC_ROUTER_LABELS = ("Cradlepoint", "Sierra AirLink", "Peplink", "Pepwave", "CalAmp")
+GENERIC_ROUTER_LABELS = ("Cradlepoint", "Sierra AirLink", "Peplink", "Pepwave", "CalAmp", "Digi vehicle router")
 
 # A home cable modem whose WPS says "Motorola" (Surfboard gateways) matches the
 # LOW "Motorola Device HW" rule, which is there for Motorola radios. It may
@@ -540,7 +540,10 @@ LABELS = {
     "VA State network": (_E["agency"], "unknown", False), "Govt network": (_E["agency"], "building", False),
     "LE site": (_E["agency"], "building", False), "Sheriff Dept": (_E["named"], "unknown", True),
     "Police Network": (_E["named"], "unknown", True), "Police Dept": (_E["named"], "unknown", False),
-    "NextDVP unit?": ("NextDVP unit (unidentified; MikroTik radio)", "unknown", True),
+    "NextDVP unit?": ("Traffic-signal detection (NextDVP, roadside; no longer alerts)", "building", True),
+    "E.F. Johnson radio": (_E["radio"], "either", True), "Tait radio": (_E["radio"], "either", True),
+    "PocketJet printer": ("In-car ticket printer (Brother PocketJet)", "vehicle", True),
+    "Digi vehicle router": (_E["router"], "either", True),
     "Known police unit": ("Known police unit (this exact device was confirmed before)", "either", False),
     "Patrol Unit": (_E["named"], "unknown", False),
 }

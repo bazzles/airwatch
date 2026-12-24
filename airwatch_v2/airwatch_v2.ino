@@ -2138,7 +2138,7 @@ static void printDeviceLine(const char* tag, const TrackedDevice& d, uint32_t no
 // are around, and their journal lines say cluster=yes. Never POLICE: a
 // contractor's truck can carry the same mix; the journal shows how often
 // it is really a cruiser.
-// CalAmp has no role on purpose: its trackers are in delivery and service
+// CalAmp and Digi have no role on purpose (Digi: buses and rail). CalAmp's trackers are in delivery and service
 // fleets of every kind, and one beside a driver's Zebra scanner would count as
 // a cruiser. It still beeps once as MAYBE. Give it a role once one is matched
 // to a police unit.
@@ -2153,9 +2153,10 @@ const GearRole gearRoles[] = {
   {"FirstNet", GEAR_ROUTER}, {"GRTC", GEAR_ROUTER}, {"Patrol", GEAR_ROUTER}, {"Sheriff", GEAR_ROUTER},
   {"State Police", GEAR_ROUTER}, {"VA State", GEAR_ROUTER}, {"Fleet Router", GEAR_ROUTER},
   {"Motorola", GEAR_RADIO}, {"Harris", GEAR_RADIO}, {"L-3", GEAR_RADIO}, {"Cobham", GEAR_RADIO},
+  {"E.F. Johnson", GEAR_RADIO}, {"Tait", GEAR_RADIO},
   {"Federal Signal", GEAR_LIGHTS},
   {"Panasonic", GEAR_COMPUTER}, {"Getac", GEAR_COMPUTER}, {"Gamber", GEAR_COMPUTER}, {"Havis", GEAR_COMPUTER},
-  {"Zebra", GEAR_COMPUTER},
+  {"Zebra", GEAR_COMPUTER}, {"PocketJet", GEAR_COMPUTER},
   {"Axon", GEAR_CAMERA}, {"WatchGuard", GEAR_CAMERA}, {"Coban", GEAR_CAMERA}, {"BodyWorn", GEAR_CAMERA},
   {"Arbitrator", GEAR_CAMERA}, {"PRO-Vision", GEAR_CAMERA}, {"i-PRO", GEAR_CAMERA}, {"Vievu", GEAR_CAMERA},
   {"Stalker", GEAR_SENSOR}, {"Kustom", GEAR_SENSOR}, {"Decatur", GEAR_SENSOR}, {"ALPR", GEAR_SENSOR},
