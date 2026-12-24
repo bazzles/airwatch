@@ -708,7 +708,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def token_ok(self, what):
         got = self.headers.get("X-AirWatch-Token", "")
-        if TOKEN and hmac.compare_digest(got, TOKEN):
+        # as bytes: compare_digest() raises on a str with a non-ASCII letter, and a
+        # token or password with one ("é") answered every request with an error
+        if TOKEN and hmac.compare_digest(got.encode("utf-8", "surrogateescape"), TOKEN.encode("utf-8")):
             return True
         # Lengths only, never the tokens. A shorter token here usually means
         # docker compose ate a "$..." part: write $ as $$ in the compose file.
@@ -1148,7 +1150,7 @@ class Handler(BaseHTTPRequestHandler):
         if h.startswith("Basic "):
             try:
                 _, pw = base64.b64decode(h[6:]).decode().split(":", 1)
-                if hmac.compare_digest(pw, UI_PASSWORD):
+                if hmac.compare_digest(pw.encode("utf-8"), UI_PASSWORD.encode("utf-8")):
                     return True
             except Exception:
                 pass
@@ -1186,7 +1188,12 @@ class Handler(BaseHTTPRequestHandler):
         }
         if rel in ("", "index.html"):
             with open(os.path.join(STATIC, "index.html"), "rb") as f:
-                return self.reply(200, f.read(), "text/html; charset=utf-8")
+                page = f.read()
+            # AIRWATCH_TZ reaches the page too: its times were US Eastern whatever was set
+            tz = os.environ.get("AIRWATCH_TZ", "")
+            if LOCAL is not None and re.fullmatch(r"[A-Za-z0-9_+\-]+(/[A-Za-z0-9_+\-]+)*", tz):
+                page = page.replace(b'const TZ="America/New_York";', b'const TZ="' + tz.encode() + b'";', 1)
+            return self.reply(200, page, "text/html; charset=utf-8")
         if rel in api:
             return self.json(api[rel]())
         if rel == "api/seen":            # the full record, filtered (it is big: always a drive, a device or a search)
