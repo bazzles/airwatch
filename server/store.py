@@ -298,6 +298,25 @@ def _ble_fields(adv_hex):
     return out
 
 
+_BT_BASE = bytes.fromhex("0000100080000080 5F9B34FB".replace(" ", ""))   # ...-0000-1000-8000-00805F9B34FB
+
+
+def ble_services128(adv_hex):
+    """Custom 128-bit service IDs in a raw advert (UUID lists and service data),
+    as UUID text: the ones NOT on the Bluetooth base UUID (those are 16-bit IDs,
+    in ble_services). Makers' own services: finder detail only."""
+    out = set()
+    for t, d in _ble_fields(adv_hex):
+        chunks = [d[k:k + 16] for k in range(0, len(d) - 15, 16)] if t in (0x06, 0x07) else \
+                 [d[:16]] if t == 0x21 and len(d) >= 16 else []
+        for c in chunks:
+            if c[:12] == _BT_BASE[::-1][:12]:     # little-endian: the base is the first 12 bytes
+                continue
+            h = c[::-1].hex().upper()
+            out.add(f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}")
+    return sorted(out)
+
+
 def ble_maker_long(adv_hex):
     """Maker data with more of its payload, "CCCC:PPPPPPPP" (company ID and the
     first four bytes): a device kind that "CCCC:PPPP" lumps together, or a
@@ -2557,6 +2576,7 @@ class Store:
             keys += [("Bluetooth maker data (long)", x) for x in ble_maker_long(l["adv"])]
             keys += [("Bluetooth maker text", x) for x in ble_maker_text(l["adv"])]
             keys += [("Bluetooth service data", x) for x in ble_service_data(l["adv"])]
+            keys += [("Bluetooth service (128-bit)", x) for x in ble_services128(l["adv"])]
             if (l["cid"] or "").upper() == "0006" and ble_ms_device(l["adv"]):
                 keys.append(("Microsoft device", ble_ms_device(l["adv"])))
         v = self.vendors.for_mac(l["mac"])
@@ -2762,7 +2782,7 @@ class Store:
         if typ == "Router settings":
             return "(logged for comparison only: no table for it; ask Claude)"
         if typ in ("Bluetooth maker data", "Bluetooth maker data (long)", "Bluetooth maker text",
-                   "Bluetooth service data"):
+                   "Bluetooth service data", "Bluetooth service (128-bit)"):
             return "(the board matches the company or service ID only, not its data: ask Claude to add a data match)"
         if typ == "Vendor":
             pre = sorted({m.replace(":", "")[:6] for m in macs if not is_random(m)})

@@ -824,11 +824,6 @@ const uint16_t blePhoneServiceIds[] = {
 };
 constexpr size_t NUM_BLE_PHONE_SERVICE_IDS = sizeof(blePhoneServiceIds) / sizeof(blePhoneServiceIds[0]);
 
-// Not a registered Bluetooth service. Cheap fitness bands advertise it, and
-// one of them was caught using TASER's company ID (false HIGH alert, Nov
-// 2026). A company-ID-only match that also carries this stays LOW ("maybe").
-constexpr uint16_t BLE_WEARABLE_SERVICE = 0x0AF0;
-
 // Drone Remote ID (ASTM F3411, required on most US drones): over Bluetooth,
 // service data for UUID 0xFFFA with app code 0x0D; over Wi-Fi, a beacon
 // vendor element with OUI FA:0B:BC, type 0x0D. Logged and given one tick
@@ -3120,6 +3115,16 @@ static bool throttlePass(ObsThrottle& t, const uint8_t mac[6], uint32_t now, uin
   return true;
 }
 
+// Capture callbacks: is this exact address a known police unit on the watch list?
+// (Bluetooth: a neighbouring address is another device, so no siblings.)
+static bool watchListHasUnit(const uint8_t mac[6]) {
+  const WatchList& w = watchLists[__atomic_load_n(&watchActive, __ATOMIC_ACQUIRE) & 1];
+  const uint8_t n = w.n < WATCH_MAX ? w.n : WATCH_MAX;
+  for (uint8_t i = 0; i < n; ++i)
+    if (w.unit[i] && memcmp(w.mac[i], mac, 6) == 0) return true;
+  return false;
+}
+
 // Capture callbacks: is this transmitter on the watch list?
 static bool watchListHas(const uint8_t mac[6]) {
   const WatchList& w = watchLists[__atomic_load_n(&watchActive, __ATOMIC_ACQUIRE) & 1];
@@ -5046,7 +5051,12 @@ static void wifiCapture(const uint8_t* payload, uint16_t sigLen, wifi_promiscuou
       if (fleetOnly) {
         // A Fire/EMS/transit name and nothing else: loop() uses it only from a
         // beacon / probe response (to silence that router), and once a second is plenty.
-        if (header.subtype != 0x08 && header.subtype != 0x05) { bump(mgmtFramesFiltered); return; }
+        // beacons / probe responses (its router silenced by its own name), and joins (a device
+        // naming the network to a router that may hide it, or have a derived address)
+        if (header.subtype != 0x08 && header.subtype != 0x05 && header.subtype != 0x00 && header.subtype != 0x02) {
+          bump(mgmtFramesFiltered);
+          return;
+        }
         if (!throttlePass(capThrottle, header.addr2, nowMs, 0xF1EE7000UL, FLEET_COALESCE_MS)) {
           bump(capCoalesced);
           return;
@@ -5512,6 +5522,7 @@ static void evaluateBleEvent(const BleEvent& event, uint32_t now) {
   s.tier      = (event.category == CAT_HIGH_CONF) ? TIER_HIGH
               : (event.category == CAT_LOW_CONF)  ? TIER_LOW : TIER_ECHO;
   s.needsSecond = event.soloCompany;
+  s.quiet     = isQuietMac(event.mac, false);   // a quiet-list entry for a fixed Bluetooth transmitter (MAYBE only)
   if (isKnownUnit(event.mac)) {              // confirmed before: POLICE, whatever matched
     s.tier        = TIER_HIGH;
     s.needsSecond = false;
@@ -5569,7 +5580,6 @@ static void bleEvaluateRaw(const uint8_t* le, bool isPublic, int8_t rssiIn,
   ev.category  = CAT_MINOR;
   ev.prefixIdx = 0xFF;
   bool matched = false;
-  bool wearableService = false;
 
   // For the mark log: first company ID / service UUID / name in this advert.
   Observation obs{};
@@ -5618,7 +5628,6 @@ static void bleEvaluateRaw(const uint8_t* le, bool isPublic, int8_t rssiIn,
         for (size_t i = 0; i + 1 < dataLen; i += 2) {
           const uint16_t uuid16 = static_cast<uint16_t>(data[i] | (data[i + 1] << 8));
           if (!obs.bleService) obs.bleService = uuid16;
-          if (uuid16 == BLE_WEARABLE_SERVICE) wearableService = true;
           bleCheckService(ev, matched, uuid16);
         }
         break;
@@ -5627,7 +5636,6 @@ static void bleEvaluateRaw(const uint8_t* le, bool isPublic, int8_t rssiIn,
         if (dataLen >= 2) {
           const uint16_t uuid16 = static_cast<uint16_t>(data[0] | (data[1] << 8));
           if (!obs.bleService) obs.bleService = uuid16;
-          if (uuid16 == BLE_WEARABLE_SERVICE) wearableService = true;
           if (uuid16 == BLE_REMOTE_ID_SERVICE && dataLen >= 3 && data[2] == REMOTE_ID_APP_CODE) {
             bump(bleRemoteIdHits);
             bleConsider(ev, matched, DRONE_LABEL, CAT_MINOR, REASON_DRONE);
@@ -5716,7 +5724,6 @@ static void bleEvaluateRaw(const uint8_t* le, bool isPublic, int8_t rssiIn,
       !(ev.prefixIdx != 0xFF && prefixTargets[ev.prefixIdx].category == CAT_HIGH_CONF)) {
     ev.soloCompany = true;
   }
-  (void)wearableService;   // still detected; no longer changes the tier
 
 #if ENABLE_MARK_LOG
   obs.detailLen = static_cast<uint8_t>((total < OBS_DETAIL_LEN) ? total : OBS_DETAIL_LEN);
@@ -5744,6 +5751,15 @@ static void bleEvaluateRaw(const uint8_t* le, bool isPublic, int8_t rssiIn,
   }
 #endif
 
+  // A known police unit (a public address on the server's list) whose advert this
+  // time matches no signature - devices take turns between adverts: it counts
+  // all the same (evaluateBleEvent makes it POLICE).
+  if (!matched && isPublic && watchListHasUnit(ev.mac)) {
+    matched = true;
+    ev.category  = CAT_LOW_CONF;
+    ev.label     = KNOWN_UNIT_LABEL;
+    ev.labelRank = LABEL_RANK_KNOWN;
+  }
   if (!matched) return;
 
   bump(bleMatches);

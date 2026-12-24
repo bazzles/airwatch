@@ -814,6 +814,12 @@ _sp = "12FFC809" + "20202020" + "00" + "20202020" + "00" + "4142434431"   # two 
 assert _st2.ble_maker_text(_sp) == ["09C8 ABCD#"], _st2.ble_maker_text(_sp)
 assert _st2.ble_maker_text("05FF4C001219") == [] and _st2.ble_maker_long("zz") == [] and _st2.ble_service_data("") == []
 assert _st2.common_hint("Bluetooth maker text", "004C ABCD")[0] == "consumer"     # Apple: everywhere
+# custom 128-bit Bluetooth services: kept for the finder; ones on the base UUID are 16-bit IDs
+_u = bytes.fromhex("6E400001B5A3F393E0A9E50E24DCCA9E")[::-1].hex()            # Nordic UART service
+_b = bytes.fromhex("0000FEF300001000800000805F9B34FB")[::-1].hex()            # FEF3 on the base UUID
+assert _st2.ble_services128("1107" + _u) == ["6E400001-B5A3-F393-E0A9-E50E24DCCA9E"], _st2.ble_services128("1107" + _u)
+assert _st2.ble_services128("1107" + _b) == [] and _st2.ble_services128("") == []
+assert _st2.ble_services128("1321" + _u + "0102") == ["6E400001-B5A3-F393-E0A9-E50E24DCCA9E"]
 # Bluetooth members' 16-bit service IDs, named in the finder
 with tempfile.TemporaryDirectory() as _vd:
     os.makedirs(os.path.join(_vd, "vendors"))
