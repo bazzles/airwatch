@@ -69,5 +69,14 @@ int main() {
   const uint8_t check[] = "123456789";
   if (linkCrc16(check, 9) != 0x29B1) { printf("CRC check value wrong\n"); return 1; }
   printf("CRC: table matches bit-by-bit on 20000 buffers, check value 29B1\n");
+  // The Bluetooth board stands in for the main board's scan only while it hears something.
+  if (!linkBtCovers(true, true, 2, 0) || !linkBtCovers(true, true, 3, LINK_BT_DEAF_MS - 1) ||
+      linkBtCovers(true, true, 2, LINK_BT_DEAF_MS) ||      // listening, it says, and silent: the main board scans too
+      linkBtCovers(true, true, 1, 0) ||                    // not listening
+      linkBtCovers(true, false, 2, 0) || linkBtCovers(false, true, 2, 0)) {
+    printf("linkBtCovers wrong\n");
+    return 1;
+  }
+  printf("Bluetooth board: stands in only while up, listening and hearing\n");
   return run(0) | run(1);
 }

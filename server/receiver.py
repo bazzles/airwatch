@@ -779,6 +779,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
+        # The build it went back from (crashed, or never reached home): it would
+        # read the headers and hang up, after this end had queued the whole image
+        # on every arrival. Told "nothing newer" instead; a newer build goes out.
+        if q.get("bad", [""])[0][:40] == info["build"]:
+            log(f"update check from {self.client_address[0]} ({what}): it went back from {info['build']} "
+                f"and will not take it again - not sent; a newer build is")
+            self.send_response(204)
+            self.send_header("X-Skipped", info["build"])
+            self.end_headers()
+            return
         try:
             with open(os.path.join(FIRMWARE, f"{target}.bin"), "rb") as f:
                 data = f.read()
