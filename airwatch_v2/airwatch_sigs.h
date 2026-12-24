@@ -355,6 +355,48 @@ static bool macsAreSiblings(const uint8_t a[6], const uint8_t b[6]) {
   return (a[0] != b[0]) && ((a[0] | b[0]) & 0x02) && near;
 }
 
+// Surely the same router: the same address apart from a first byte that is
+// locally administered in at least one of them (an extra network a router
+// makes from its own address). macsAreSiblings() above also takes a small step
+// in the serial number, and that is a guess: two routers bought together have
+// neighbouring numbers too.
+static inline bool macsSurelySameRouter(const uint8_t a[6], const uint8_t b[6]) {
+  return a[0] != b[0] && ((a[0] | b[0]) & 0x02) && memcmp(a + 1, b + 1, 5) == 0;
+}
+
+// Is this text a network name (as the board keeps it: made printable)? Not an
+// empty one, and not a hidden network's row of zero bytes, kept as dots.
+static inline bool ssidIsAName(const char* text) {
+  if (!text) return false;
+  for (; *text; ++text)
+    if (*text != '.' && *text != ' ') return true;
+  return false;
+}
+
+// What a router silenced as a Fire / EMS / other fleet says about another
+// address heard near it. Silencing went by macsAreSiblings() alone, so a patrol
+// car's router one serial number away from a fire engine's (one order, shared
+// out between the departments) was silenced with it, and the next neighbour
+// after that by the first one, down the whole batch.
+//  - FLEET_TIE_SURE: it is that router, or surely a network of it: silenced.
+//  - FLEET_TIE_NEIGHBOUR: only a neighbour by serial number. Silenced too (a
+//    router's second radio is one), unless it has given a network name of its
+//    own: that name was checked, it was not a fleet's, and a neighbour's number
+//    does not overrule it. What is silenced this way does not pass it on to its
+//    own neighbours, and is let go again when it gives its name.
+// silencedByNeighbour: the silenced one was itself silenced as a neighbour.
+// otherNamedItself: the other one has broadcast its own (not a fleet's) name.
+enum FleetTie : uint8_t { FLEET_TIE_NONE = 0, FLEET_TIE_SURE = 1, FLEET_TIE_NEIGHBOUR = 2 };
+static inline FleetTie fleetTie(const uint8_t silenced[6], bool silencedByNeighbour,
+                                const uint8_t other[6], bool otherNamedItself) {
+  if (memcmp(silenced, other, 6) == 0 || macsSurelySameRouter(silenced, other)) {
+    if (!silencedByNeighbour) return FLEET_TIE_SURE;
+    return otherNamedItself ? FLEET_TIE_NONE : FLEET_TIE_NEIGHBOUR;
+  }
+  if (silencedByNeighbour || otherNamedItself) return FLEET_TIE_NONE;
+  return macsAreSiblings(silenced, other) ? FLEET_TIE_NEIGHBOUR : FLEET_TIE_NONE;
+}
+
 // Which Bluetooth name signatures an (upper-cased) advertised name matches:
 // bit i = bleNameTargets[i].
 static uint8_t matchBleNameMask(const char* upperName) {

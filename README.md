@@ -87,8 +87,11 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
   fix. A beep held back is checked again every second while the device is
   heard: it sounds after all if the device gets that much closer, or comes
   along with you for 1,000 ft. A MINOR tick never holds back a MAYBE. POLICE
-  is never held back: its beep and its heartbeat work as always. The rule is
-  in `airwatch_v2/airwatch_hush.h`, tested on a PC by `tools/hush_test.cpp`.
+  is never held back: its beep and its heartbeat work as always, and one that
+  went out of range (8 s silent) and is back within half a minute plays its
+  new-alert sound again. The rule is
+  in `airwatch_v2/airwatch_hush.h`, tested on a PC by `tools/hush_test.cpp`
+  (the tracker's own small rules: `airwatch_track.h`, `tools/track_test.cpp`).
 - **Cruiser cluster.** MAYBE devices from two or more different roles in range
   at once (an in-vehicle router, a Motorola/Harris radio, a Toughbook or dock,
   a camera, lights / siren (Federal Signal), or radar / a plate reader) bring the MAYBE heartbeat back while they're around, and
@@ -112,7 +115,9 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
   eighths of the time. A 5 GHz target
   is revisited the same way by the 5 GHz board, at the main board's request.
 - **Fleet filter.** Fire, EMS, transit and school-bus routers are recognised by
-  their network names and silenced, along with their sibling radios, and so
+  their network names and silenced, along with their sibling radios (a router
+  that is only next to one by serial number, and gives a name of its own that
+  is not a fleet's, is not: it may be the patrol car bought in the same order), and so
   are a few local fleets named from the owner's drives (ambulance reports,
   commercial vehicle fleets, and restaurant backup routers next to a place
   police were seen), labelled "Commercial fleet" or "Business router". A
