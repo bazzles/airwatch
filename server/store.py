@@ -274,6 +274,54 @@ def ble_maker_data(adv_hex):
     return out
 
 
+def _ble_fields(adv_hex):
+    """(type, data) for each field of a raw advert ([] if it can't be read)."""
+    try:
+        b = bytes.fromhex(adv_hex or "")
+    except ValueError:
+        return []
+    out, i = [], 0
+    while i + 1 < len(b):
+        n = b[i]
+        if n == 0 or i + 1 + n > len(b):
+            break
+        out.append((b[i + 1], b[i + 2:i + 1 + n]))
+        i += 1 + n
+    return out
+
+
+def ble_maker_long(adv_hex):
+    """Maker data with more of its payload, "CCCC:PPPPPPPP" (company ID and the
+    first four bytes): a device kind that "CCCC:PPPP" lumps together, or a
+    model number, can show here. Finder detail only: one carrying a serial
+    number is only ever on one device and so never ranks."""
+    return [f"{d[1]:02X}{d[0]:02X}:{d[2:6].hex().upper()}" for t, d in _ble_fields(adv_hex) if t == 0xFF and len(d) >= 6]
+
+
+def ble_maker_text(adv_hex):
+    """Readable text inside maker data, as "CCCC TEXT" with each run of digits
+    written "#" ("09C8 TN#" for "TN1234567"): a model or serial format a maker
+    puts in its adverts. Runs of 4 or more printable characters, letters in
+    them; the first two of each advert."""
+    out = []
+    for t, d in _ble_fields(adv_hex):
+        if t != 0xFF or len(d) < 6:
+            continue
+        cid = f"{d[1]:02X}{d[0]:02X}"
+        for run in re.findall(rb"[\x20-\x7E]{4,}", bytes(d[2:]))[:2]:
+            text = run.decode("ascii").strip()
+            if len(text) >= 4 and re.search(r"[A-Za-z]{2}", text):
+                out.append(f"{cid} {re.sub(r'[0-9]+', '#', text)}")
+    return sorted(set(out))
+
+
+def ble_service_data(adv_hex):
+    """Service data, as "UUUU:PPPP" (its 16-bit service ID and the first two data
+    bytes, which usually say the message or device type). Finder detail only."""
+    return sorted({f"{d[1]:02X}{d[0]:02X}:{d[2:4].hex().upper()}"
+                   for t, d in _ble_fields(adv_hex) if t == 0x16 and len(d) >= 4})
+
+
 # Microsoft "Connected Devices" (CDP) beacons, company ID 0x0006. The maker
 # data is: scenario type (0x01 = CDP), then version (top 3 bits) and device
 # type (low 5 bits). Windows takes the type from the computer's chassis field,
@@ -388,8 +436,8 @@ def common_hint(typ, val):
             return "car", "car Bluetooth (police cars carry it too)"
         if _CONSUMER_BT_NAME.search(v):
             return "consumer", "common consumer gadget (phone, earbuds, watch, TV)"
-    elif typ in ("Bluetooth company", "Bluetooth maker data"):
-        cid = v.split(":")[0].upper()
+    elif typ in ("Bluetooth company", "Bluetooth maker data", "Bluetooth maker data (long)", "Bluetooth maker text"):
+        cid = re.split(r"[: ]", v)[0].upper()
         if cid in _CONSUMER_CID:
             return "consumer", f"{_CONSUMER_CID[cid]}: in most phones / gadgets"
     elif typ in ("Vendor", "Router settings") and _CONSUMER_VENDOR.search(v):
@@ -2413,6 +2461,9 @@ class Store:
                 keys.append(("Bluetooth company", l["cid"].upper()))
             keys += [("Bluetooth service", f"{u:04X}") for u in ble_services(l["adv"])]
             keys += [("Bluetooth maker data", x) for x in ble_maker_data(l["adv"])]
+            keys += [("Bluetooth maker data (long)", x) for x in ble_maker_long(l["adv"])]
+            keys += [("Bluetooth maker text", x) for x in ble_maker_text(l["adv"])]
+            keys += [("Bluetooth service data", x) for x in ble_service_data(l["adv"])]
             if (l["cid"] or "").upper() == "0006" and ble_ms_device(l["adv"]):
                 keys.append(("Microsoft device", ble_ms_device(l["adv"])))
         v = self.vendors.for_mac(l["mac"])
@@ -2590,8 +2641,8 @@ class Store:
             return self.vendors.for_cid(val)
         if typ == "Beacon vendor code":
             return self.vendors.for_mac(val + "000000")
-        if typ == "Bluetooth maker data":
-            return self.vendors.for_cid(val.split(":")[0])
+        if typ in ("Bluetooth maker data", "Bluetooth maker data (long)", "Bluetooth maker text"):
+            return self.vendors.for_cid(re.split(r"[: ]", val)[0])
         return ""
 
     def _suggest(self, typ, val, macs):
@@ -2615,6 +2666,9 @@ class Store:
             return "(review hint only: the address changes, so the board cannot alert on it)"
         if typ == "Router settings":
             return "(logged for comparison only: no table for it; ask Claude)"
+        if typ in ("Bluetooth maker data", "Bluetooth maker data (long)", "Bluetooth maker text",
+                   "Bluetooth service data"):
+            return "(the board matches the company or service ID only, not its data: ask Claude to add a data match)"
         if typ == "Vendor":
             pre = sorted({m.replace(":", "")[:6] for m in macs if not is_random(m)})
             return " ".join(f'{{0x{p}ULL, 24, "<label>", CAT_LOW_CONF}},' for p in pre[:3]) + "   // prefixTargets"

@@ -795,6 +795,12 @@ assert _st2.common_hint("Bluetooth name", "Apple Watch")[0] == "consumer"
 assert _st2.common_hint("Network name", "Sheriff Guest") == (None, None)       # a police name wins
 assert _st2.common_hint("Network name", "NextDVP-###") == (None, None)
 assert _st2.common_hint("Bluetooth maker data", "004C:1202")[0] == "consumer"
+# more of a Bluetooth advert for the finder: longer maker data, readable text in it, service data
+_adv = "020106" + "0CFF" + "C809" + "544E31323334353637" + "06" + "16" + "F3FE" + "0102AA"
+assert _st2.ble_maker_long(_adv) == ["09C8:544E3132"] and _st2.ble_maker_text(_adv) == ["09C8 TN#"]
+assert _st2.ble_service_data(_adv) == ["FEF3:0102"] and _st2.ble_maker_data(_adv) == ["09C8:544E"]
+assert _st2.ble_maker_text("05FF4C001219") == [] and _st2.ble_maker_long("zz") == [] and _st2.ble_service_data("") == []
+assert _st2.common_hint("Bluetooth maker text", "004C ABCD")[0] == "consumer"     # Apple: everywhere
 print("finder hints: consumer / car, police names never consumer")
 
 
