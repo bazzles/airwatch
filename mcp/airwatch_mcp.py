@@ -252,6 +252,10 @@ def t_finder(limit=40, kind=None, min_places=1):
     return {"police_sightings": f["police_snapshots"], "baseline": f["baseline_snapshots"], "candidates": c[:limit]}
 
 
+def t_backtest(kind, value, mode="exact"):
+    return get("api/backtest", kind=kind, value=value, mode=mode)
+
+
 def t_police(limit=10, candidates=10):
     p = get("api/police")
     for s in p["sightings"]:
@@ -331,6 +335,12 @@ TOOLS = [
      "alerted, nothing police-type heard), how many \"nothing there\" presses came during an alert (usually why they are pressed: per-signature false alarms are in the scorecard), split by what was listening "
      "and by radio band, and time to alert from the full record (after the first recorded frame, not after "
      "coming into range). Counts from a few dozen presses: not a measured rate.", {}),
+    ("backtest", t_backtest, "Replay a proposed signature against everything logged before adding it: kind = a "
+     "signature_finder type (\"Network name\", \"Bluetooth service data\", ...) or \"Address\" (an address prefix, "
+     "6+ hex digits); value; mode exact / prefix / substring. Returns police sightings it was heard at (already "
+     "detected vs new catches), \"nothing there\" presses, background samples and full-record stays per hour - "
+     "what its alerts would have been.",
+     {"kind": {"type": "string"}, "value": {"type": "string"}, "mode": {"type": "string"}}),
     ("signature_finder", t_finder, "Details heard at police sightings far more than elsewhere: candidate new "
      "signatures, with a suggested firmware line.",
      {"limit": INT, "kind": {"type": "string"}, "min_places": INT}),

@@ -105,6 +105,7 @@ with tempfile.TemporaryDirectory() as d:
     assert sc["Cradlepoint GW"]["strength"] == "possible" and sc["Cradlepoint GW"]["equipment"] == "Cellular router"
     _pf = s.performance()
     assert (_pf["police"], _pf["hit"], _pf["miss"], _pf["hit_rate"]) == (1, 1, 0, 100), _pf
+    assert all(0.0 <= c["quality"] <= 1.0 for c in s.finder()["candidates"]), "finder quality out of range"
     assert _pf["hits_by_band"] == {"2.4 GHz": 1} and sum(x["police"] for x in _pf["by_setup"]) == 1, _pf
     # movement shows a device is mobile, not that it is in a vehicle; only its kind says "vehicle"
     import store
@@ -1647,6 +1648,14 @@ with tempfile.TemporaryDirectory() as d:
     assert not next(m for m in _pf["misses"] if m["mark"] == 1)["why"].startswith("just missed")
     assert _pf["delay"]["by_band"] == {"5 GHz": {"alerts": 1, "median_s": 4, "p90_s": 4, "over_5s": 0}}, _pf["delay"]
     assert _pf["false_alarms"][0]["lead"] == "Cradlepoint GW"
+    # the backtester: a proposed signature replayed against presses, samples and the full record
+    _bt = _s.backtest("Address", "00:0B:A5", "prefix")                     # heard at the missed police press
+    assert (_bt["police"]["matched"], _bt["police"]["new_catches"], _bt["police"]["already_detected"]) == (1, 1, 0), _bt
+    assert _bt["nothing"]["matched"] == 0 and _bt["record"]["stays"] == 0, _bt
+    _bt = _s.backtest("Address", "00-30-44", "prefix")                     # only in the full record here
+    assert _bt["police"]["matched"] == 0 and (_bt["record"]["stays"], _bt["record"]["devices"]) == (1, 1), _bt
+    assert _s.backtest("Address", "00:30", "prefix").get("error") and _s.backtest("Network name", "", "exact").get("error")
+    assert _s.backtest("Vendor", "x", "sideways").get("error")
     del os.environ["AIRWATCH_DB"]
 print("performance: hits, misses and why, false alarms, time to alert; equipment family and known-unit evidence")
 

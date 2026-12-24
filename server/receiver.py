@@ -1196,6 +1196,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, page, "text/html; charset=utf-8")
         if rel in api:
             return self.json(api[rel]())
+        if rel == "api/backtest":        # a proposed signature replayed against everything logged
+            return self.json(STORE.backtest(q.get("kind", [""])[0].strip(), q.get("value", [""])[0],
+                                            q.get("mode", ["exact"])[0].strip() or "exact"))
         if rel == "api/seen":            # the full record, filtered (it is big: always a drive, a device or a search)
             drive = _q_int(q, "drive")
             mac = q.get("mac", [""])[0].strip()

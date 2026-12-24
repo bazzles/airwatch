@@ -2652,7 +2652,7 @@ class Store:
             logs_joins = {i for i, m in snaps.items() if "phone_shed=" in (m["header"] or "")}
             feats = {}   # (type, value) -> {"police": set(mark ids), "base": set(mark ids), "ex": [...], "caught": bool}
             cols = ("SELECT mark_id, kind, mac, rssi, ssid, name, cid, svc, adv, wps, vie, frames, probes, "
-                    "joined, fp, alerted, addr, first_ms, net, ch, apch, hidden FROM lines WHERE kind IN ('WIFI','BLE')")
+                    "joined, fp, alerted, addr, first_ms, net, ch, apch, hidden, secs, ago_ms FROM lines WHERE kind IN ('WIFI','BLE')")
             # The police presses first: only what was heard there can be a candidate,
             # so the rest is counted for those features alone.
             at_police = (l for p in _parts(sorted(police))
@@ -2662,10 +2662,11 @@ class Store:
                 if not l["alerted"] and since_start(l["first_ms"], snaps[mid]["uptime"]):
                     continue                     # it came with you: says nothing about this place
                 keys = self._feature_keys(l, mid in logs_joins)
+                q = self._evidence_quality(l, snaps[mid]) if mid in police else 0.0
                 for k in keys:
                     if mid in police:
                         feats.setdefault(k, {"police": set(), "base": set(), "ex": [], "caught": False, "macs": set(),
-                                             "phone": False})
+                                             "phone": False, "q": {}})
                     elif k not in feats:
                         continue
                     e = feats[k]
@@ -2676,6 +2677,8 @@ class Store:
                                    and ((l["cid"] or "").upper() in PHONE_TYPE_CIDS
                                         or (l["svc"] or "").upper() in PHONE_TYPE_SVCS))
                     (e["police"] if mid in police else e["base"]).add(mid)
+                    if mid in police:          # the best it was at that sighting (presses at one count once)
+                        e["q"][mid] = max(e["q"].get(mid, 0.0), q)
                     e["caught"] |= l["alerted"] in ALERT_TIERS
                     e["macs"].add(l["mac"])
                     if mid in police and len(e["ex"]) < 3:
@@ -2729,10 +2732,18 @@ class Store:
             # "Nothing there" presses it was heard at weigh as much as police ones:
             # among hundreds of other stretches a few of them would not show.
             common, why_common = common_hint(typ, val)
+            # How it was heard at the sightings (_evidence_quality): close, at the press,
+            # and along with us beats faint, a while before, and passed by. The best per
+            # sighting, averaged over sightings: x0.5 (a faint house router) to x1.5.
+            per_enc = {}
+            for mid, qv in e["q"].items():
+                per_enc[enc[mid]] = max(per_enc.get(enc[mid], 0.0), qv)
+            quality = sum(per_enc.values()) / len(per_enc) if per_enc else 0.0
             score = (max(0.0, math.log2(lift)) * math.log2(1 + len(places))
                      * (1.0 if len(drives) >= 3 else 0.5 if len(drives) == 2 else 0.3)
                      * (0.5 if common == "consumer" else 1.0)
-                     * len(pol_e) / (len(pol_e) + len(nothing_e)))
+                     * len(pol_e) / (len(pol_e) + len(nothing_e))
+                     * (0.5 + quality))
             # randomized (locally administered) addresses: a phone or hotspot changes it
             # now and then, so several of them can be one device; counted apart
             rnd = sum(1 for m in e["macs"] if is_random(m))
@@ -2740,7 +2751,7 @@ class Store:
                         "places": len(places), "drives": sorted(drives), "police_marks": len(pol_e),
                         "police_presses": len(e["police"]), "base_hits": base_hits, "base_of": n_b,
                         "nothing_marks": len(nothing_e), "nothing_of": n_no,
-                        "lift": round(lift, 1), "score": round(score, 2),
+                        "lift": round(lift, 1), "score": round(score, 2), "quality": round(quality, 2),
                         "caught": e["caught"], "devices": len(e["macs"]) - rnd, "random_addresses": rnd,
                         "common": common, "common_why": why_common, "examples": e["ex"],
                         "early": len(drives) < 3,      # fewer than 3 drives: could be coincidence
@@ -2748,6 +2759,108 @@ class Store:
         out.sort(key=lambda x: -x["score"])
         return {"candidates": out[:1000], "police_snapshots": n_pol, "baseline_snapshots": n_base + n_seen_w,
                 "baseline_windows": n_seen_w, "baseline_record_drives": len(seen_drives)}
+
+    @staticmethod
+    def _evidence_quality(l, mark):
+        """0..1, how a line at a police press says "this was the police": its signal
+        (-95 dBm 0 to -60 dBm 1), how near the press it was last heard (10 s or less
+        1, 30 s 0.2), and how long it was heard while we moved (15 s at 20 mph or
+        more: 1; nothing while stopped). Weights 0.4 / 0.3 / 0.3."""
+        rssi = l["rssi"]
+        close = 0.3 if rssi is None else min(1.0, max(0.0, (rssi + 95) / 35))
+        ago = l["ago_ms"]
+        recent = 0.5 if ago is None else 1.0 if ago <= 10000 else max(0.2, 1.0 - (ago - 10000) / 25000)
+        move_w = min(1.0, max(0.0, ((mark["mph"] or 0) - 5) / 15))
+        moving = min(l["secs"] or 0, 15) / 15 * move_w
+        return 0.4 * close + 0.3 * recent + 0.3 * moving
+
+    def backtest(self, kind, value, mode="exact"):
+        """A proposed signature replayed against everything logged. kind: a finder
+        detail type ("Network name", "Bluetooth service data", ...) or "Address" (a
+        prefix of the address); mode: exact / prefix / substring (case ignored).
+        Says, in encounters (presses within 2 minutes that say the same are one):
+        police sightings it was heard at (already detected, or new: nothing alerted
+        there), "nothing there" presses it was heard at, background samples it was
+        in, and in the full record how many stays, devices and drives, and stays per
+        hour of recorded driving. Heard, not alerted: a new rule's alerts would be
+        these, before any quiet list or fleet rule."""
+        v = (value or "").strip().upper()
+        if not v or mode not in ("exact", "prefix", "substring"):
+            return {"error": "need a value, and mode exact, prefix or substring"}
+        hexv = re.sub(r"[^0-9A-F]", "", v)
+        if kind == "Address" and len(hexv) < 6:
+            return {"error": "an address prefix needs at least its maker's six hex digits"}
+
+        def same(x):
+            x = str(x).upper()
+            return x == v if mode == "exact" else x.startswith(v) if mode == "prefix" else v in x
+
+        memo = {}
+
+        def hit(r, joins):
+            if kind == "Address":
+                return (r["mac"] or "").upper().replace(":", "").startswith(hexv)
+            sig = tuple(r[k] for k in ("kind", "mac", "ssid", "name", "cid", "adv", "wps", "vie", "fp",
+                                       "frames", "probes", "joined", "net", "ch", "apch", "hidden"))
+            got = memo.get(sig)
+            if got is None:
+                if len(memo) >= 20000:
+                    memo.clear()
+                got = memo[sig] = any(t == kind and same(x) for t, x in self._feature_keys(r, joins))
+            return got
+
+        with self.db() as c:
+            snaps = {m["id"]: m for m in self._marks(c, samples=True)}
+            logs_joins = {i for i, m in snaps.items() if "phone_shed=" in (m["header"] or "")}
+            best = {}
+            for l in c.execute("SELECT mark_id, kind, mac, rssi, ssid, name, cid, svc, adv, wps, vie, frames, probes, "
+                               "joined, fp, alerted, addr, first_ms, net, ch, apch, hidden FROM lines "
+                               "WHERE kind IN ('WIFI','BLE')"):
+                m = snaps.get(l["mark_id"])
+                if m is None or (not l["alerted"] and since_start(l["first_ms"], m["uptime"])):
+                    continue
+                if hit(l, l["mark_id"] in logs_joins):
+                    r = l["rssi"] if l["rssi"] is not None else -127
+                    best[l["mark_id"]] = max(best.get(l["mark_id"], -127), r)
+            stays, devices, drives = 0, set(), set()
+            for r in c.execute("SELECT drive, kind, mac, start, ssid, name, cid, svc, adv, wps, vie, fp, frames, "
+                               "probes, joined, phone, addr, net, ch, apch, hidden FROM seen WHERE start >= ?",
+                               (SINCE_START_S,)):
+                if hit(r, True):
+                    stays += 1
+                    devices.add(r["mac"])
+                    drives.add(r["drive"])
+            lengths = dict(c.execute("SELECT drive, MAX(start + COALESCE(dur, 0)) FROM seen GROUP BY drive").fetchall())
+        enc = encounters(snaps.values())
+        groups = {}
+        for i, m in snaps.items():
+            if m["saw"] != "AUTO" and m["saw_effective"] in ("POLICE", "NOTHING"):
+                groups.setdefault(enc[i], []).append(m)
+        pol = {"encounters": 0, "matched": 0, "already_detected": 0, "new_catches": 0, "examples": []}
+        nothing = {"encounters": 0, "matched": 0}
+        for ms in groups.values():
+            police = ms[0]["saw_effective"] == "POLICE"
+            seen_here = [m for m in ms if m["id"] in best]
+            if police:
+                pol["encounters"] += 1
+                if seen_here:
+                    detected = any(m["kind"] == "hit" for m in ms)
+                    pol["matched"] += 1
+                    pol["already_detected" if detected else "new_catches"] += 1
+                    m0 = min(ms, key=lambda m: (m["uptime"] or 0, m["mark"]))
+                    pol["examples"].append({"drive": m0["drive"], "presses": sorted(m["mark"] for m in ms),
+                                            "time": m0["time"], "detected": detected,
+                                            "rssi": max(best[m["id"]] for m in seen_here)})
+            else:
+                nothing["encounters"] += 1
+                nothing["matched"] += bool(seen_here)
+        pol["examples"].sort(key=lambda e: (e["drive"], e["presses"]), reverse=True)
+        samples = [i for i, m in snaps.items() if m["saw"] == "AUTO"]
+        hours = sum(v or 0 for v in lengths.values()) / 3600
+        return {"rule": {"kind": kind, "value": value, "mode": mode}, "police": pol, "nothing": nothing,
+                "samples": {"total": len(samples), "matched": sum(1 for i in samples if i in best)},
+                "record": {"drives": len(lengths), "hours": round(hours, 1), "stays": stays, "devices": len(devices),
+                           "drives_heard": len(drives), "per_hour": round(stays / hours, 2) if hours else None}}
 
     def _feature_label(self, typ, val):
         if typ == "Bluetooth company":
