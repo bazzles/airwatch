@@ -198,7 +198,7 @@ def car_secrets(secrets, car, text):
     else is ignored. CAR_NAME is always the file's name: the receiver serves
     this build to the board that asks for that car."""
     lines = [b"", b"// ---- car: " + car.encode() + b" (cars/" + car.encode() + b".h) ----"]
-    for raw in text.splitlines():
+    for raw in re.sub(rb"\\\r?\n", b" ", text).splitlines():   # a "\\"-continued #define is one line
         line = raw.strip()
         m = re.match(rb"#\s*define\s+([A-Za-z_]\w*)\b(.*)$", line)
         if m and m.group(1) != b"CAR_NAME":

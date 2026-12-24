@@ -33,6 +33,7 @@ import hmac
 import json
 import os
 import re
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -417,7 +418,7 @@ def zlog_unpack(data, limit):
         if n - i < 8:
             info["partial"] = True
             break
-        if data[i:i + 3] != b"AZ\x01":
+        if data[i:i + 4] != b"AZ\x01\x00":
             info["lost"] = True
             break
         length = int.from_bytes(data[i + 4:i + 8], "little")
@@ -742,15 +743,22 @@ class Handler(BaseHTTPRequestHandler):
         info = firmware_info(target)
         have = q.get("have", [""])[0][:40]
         seen = (f"board-{car}.json" if car else "board.json") if not board else f"board_{board}.json"
-        try:   # what the board runs, for the review page (and the builder: which chip)
-            os.makedirs(FIRMWARE, exist_ok=True)
-            with open(os.path.join(FIRMWARE, seen + ".tmp"), "w", encoding="utf-8") as f:
-                json.dump({"have": have, "bad": q.get("bad", [""])[0][:40], "chip": chip,
-                           "bad_why": q.get("bad_why", [""])[0][:12],
-                           "at": now_local().isoformat(timespec="seconds")}, f)
-            os.replace(os.path.join(FIRMWARE, seen + ".tmp"), os.path.join(FIRMWARE, seen))
-        except OSError:
-            pass
+        # what the board runs, for the review page (and the builder: which chip); only
+        # for a car the receiver knows or builds for, so a typo makes no file
+        known = not car or info or car in {c["key"] for c in cars_read() if c["key"]}
+        if known:
+            tmp = None
+            try:
+                os.makedirs(FIRMWARE, exist_ok=True)
+                fd, tmp = tempfile.mkstemp(prefix=seen + ".", suffix=".tmp", dir=FIRMWARE)   # one per request
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump({"have": have, "bad": q.get("bad", [""])[0][:40], "chip": chip,
+                               "bad_why": q.get("bad_why", [""])[0][:12],
+                               "at": now_local().isoformat(timespec="seconds")}, f)
+                os.replace(tmp, os.path.join(FIRMWARE, seen))
+            except OSError:
+                if tmp and os.path.exists(tmp):
+                    os.remove(tmp)
         what = f"{board} board" if board else "board"
         if not info:
             return self.reply(404, "no build yet")
@@ -973,9 +981,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, "confirm must be the same drive number")
         stamp = now_local().strftime("%Y%m%d-%H%M%S")
         where = f"deleted/{stamp}-drive{drive}"
-        with UPLOAD_LOCK:
+        with UPLOAD_LOCK:     # with the index too: an upload for this drive can't land in between
             n, emptied = move_records(lambda first: record_drive(first) == drive, os.path.join(DATA, where))
-        rows = STORE.forget_drive(drive, emptied)
+            rows = STORE.forget_drive(drive, emptied)
         if not n and not rows:
             return self.reply(404, f"nothing logged for drive {drive}")
         if not n:     # its records had already left the logs (the first delete moved whole files): the lists only
@@ -1022,9 +1030,9 @@ class Handler(BaseHTTPRequestHandler):
             if first.startswith("#NOTE "):
                 return True
             return first.startswith("#MARK ") and (uptime is None or record_field(first, "uptime") == uptime)
-        with UPLOAD_LOCK:
+        with UPLOAD_LOCK:     # with the index too (see drive_delete_post)
             n, emptied = move_records(hit, os.path.join(DATA, where))
-        rows = STORE.forget_mark(drive, mark, uptime, emptied)
+            rows = STORE.forget_mark(drive, mark, uptime, emptied)
         if not n and not rows:
             return self.reply(404, f"no mark {mark} on drive {drive}")
         if not n:

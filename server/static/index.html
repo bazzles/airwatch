@@ -268,8 +268,10 @@ function markLine(m){return `<tr class="click" data-id="${m.id}" style="backgrou
   <td data-l="" colspan="2">${m.mph!=null?Math.round(m.mph)+" mph":""}</td><td data-l="">${mapLink(m.lat,m.lon)}</td></tr>`}
 function toggleMark(tbody,cols){tbody.addEventListener("click",async e=>{const tr=e.target.closest("tr.click[data-id]");if(!tr||e.target.tagName==="A")return;
   const next=tr.nextElementSibling;if(next&&next.classList.contains("detail")){next.remove();return}
-  const m=await get("api/mark?id="+tr.dataset.id);const d=document.createElement("tr");d.className="detail";
-  d.innerHTML=`<td colspan="${cols}">${markDetail(m)}</td>`;tr.after(d)})}
+  const d=document.createElement("tr");d.className="detail";
+  try{const m=await get("api/mark?id="+tr.dataset.id);d.innerHTML=`<td colspan="${cols}">${markDetail(m)}</td>`}
+  catch(err){d.innerHTML=`<td colspan="${cols}" class="msg">Could not load this mark (${esc(String(err.message||err))}): tap it again.</td>`}
+  tr.after(d)})}
 
 const LOADERS={
 // ---------------- Home: what needs you, then the totals ----------------
@@ -398,7 +400,7 @@ async allmap(){
     if(a.from_lat!=null&&a.to_lat!=null)out.push(L.polyline([[a.from_lat,a.from_lon],[a.lat,a.lon],[a.to_lat,a.to_lon]],{color:TCOL[a.tier]||"#999",weight:2,opacity:.7,dashArray:"4 4"}));
     return out})).addTo(map);
   const fl=L.layerGroup(d.fixed.map(f=>L.circle([f.lat,f.lon],{radius:Math.max(40,f.spread_m),color:"#a371f7",weight:2,fillOpacity:.1})
-    .bindPopup(`Fixed: ${esc(f.label||"")} ${f.ssid?`"${esc(f.ssid)}"`:""}<br>${esc(f.mac)}<br>drives ${f.drives.join(", ")}`))).addTo(map);
+    .bindPopup(`Fixed: ${esc(f.label||"")} ${f.ssid?`"${esc(f.ssid)}"`:""}<br>${esc(f.mac)}<br>drives ${f.drives.map(DNum).join(", ")}`))).addTo(map);
   L.control.layers(null,{"Marks":ml,"Alerts (peak signal)":al,"Fixed routers":fl}).addTo(map);
   if(pts.length)map.fitBounds(pts,{padding:[30,30],maxZoom:15});else map.setView([39.8,-98.5],4);
   $("#legend").innerHTML=legend();
@@ -493,8 +495,8 @@ async finder(){
   const draw=()=>{const q=$("#fq").value.toLowerCase(),t=$("#ft").value,hc=$("#fn").checked,mp=$("#fm").checked,nc=$("#fc").checked;
    const rows=f.candidates.filter(c=>(!t||c.type===t)&&(!hc||!c.caught)&&(!mp||c.places>1)&&(!nc||c.common!=="consumer")&&(!q||JSON.stringify(c).toLowerCase().includes(q)));
    $("#fb").innerHTML=rows.map(c=>`<tr><td>${c.score}</td><td>${esc(c.type)}</td><td><b>${esc(c.value)}</b>${c.label?`<div class="msg">${esc(c.label)}</div>`:""}
-    ${c.caught?'<div class="t-LOW">already caught</div>':""}${c.early?'<div class="msg" title="Seen on fewer than 3 different drives: could still be coincidence">too early (fewer than 3 drives)</div>':""}${c.common?`<div><span class="tag" style="background:${c.common==="car"?"var(--echo)":"var(--none)"}" title="${esc(c.common_why||"")}">${c.common==="car"?"car":"common consumer"}</span></div>`:""}<div class="mac">${c.examples.map(x=>`${esc(x.mac)} ${x.rssi??""} (D${x.drive}·${x.mark})`).join("<br>")}</div></td>
-    <td>${c.places}</td><td data-v="${c.drives.length}">${c.drives.join(", ")}</td><td data-v="${c.base_hits}" title="${c.base_of!=null&&c.base_of!==f.baseline_snapshots?"Phone-type Bluetooth: compared with other marks only (the board leaves phone adverts out of background samples)":""}">${c.base_hits} of ${c.base_of??f.baseline_snapshots}${c.nothing_marks?`<div class="t-LOW">${c.nothing_marks} "nothing there"</div>`:""}</td><td>${c.lift}</td><td data-v="${c.devices+(c.random_addresses||0)}">${c.devices}${c.random_addresses?` <span class="msg" title="Random addresses: phones and hotspots make these up and change them, so they can be fewer devices">+ ${c.random_addresses} random</span>`:""}</td>
+    ${c.caught?'<div class="t-LOW">already caught</div>':""}${c.early?'<div class="msg" title="Seen on fewer than 3 different drives: could still be coincidence">too early (fewer than 3 drives)</div>':""}${c.common?`<div><span class="tag" style="background:${c.common==="car"?"var(--echo)":"var(--none)"}" title="${esc(c.common_why||"")}">${c.common==="car"?"car":"common consumer"}</span></div>`:""}<div class="mac">${c.examples.map(x=>`${esc(x.mac)} ${x.rssi??""} (${DNum(x.drive)}·${x.mark})`).join("<br>")}</div></td>
+    <td>${c.places}</td><td data-v="${c.drives.length}">${c.drives.map(DNum).join(", ")}</td><td data-v="${c.base_hits}" title="${c.base_of!=null&&c.base_of!==f.baseline_snapshots?"Phone-type Bluetooth: compared with other marks only (the board leaves phone adverts out of background samples)":""}">${c.base_hits} of ${c.base_of??f.baseline_snapshots}${c.nothing_marks?`<div class="t-LOW">${c.nothing_marks} "nothing there"</div>`:""}</td><td>${c.lift}</td><td data-v="${c.devices+(c.random_addresses||0)}">${c.devices}${c.random_addresses?` <span class="msg" title="Random addresses: phones and hotspots make these up and change them, so they can be fewer devices">+ ${c.random_addresses} random</span>`:""}</td>
     <td><code>${esc(c.suggest)}</code> <button class="b" data-copy="${esc(c.suggest)}">copy</button></td></tr>`).join("")
     ||'<tr><td colspan="9" class="msg">Nothing yet: needs marks where you saw police.</td></tr>'};
   ["fq","ft","fn","fm","fc"].forEach(id=>$("#"+id).oninput=draw);draw();
@@ -541,7 +543,7 @@ async repeat(){
    (${r.police_drive_count} drives with police so far). Ones also heard on other drives are usually just along your route.`)}<div class="scroll"><table>
    <thead><tr><th>Transmitter</th><th>Vendor</th><th>Places</th><th>Police drives</th><th>Other drives</th><th>Best</th></tr></thead><tbody>
    ${r.sightings.map(e=>`<tr><td><span class="mac">${esc(e.mac)}</span><div>${esc(e.ssid||"")}</div></td><td>${vend(e.vendor)}</td><td>${e.places}</td>
-    <td>${e.police_drives.join(", ")}</td><td>${e.other_drives.join(", ")||"none"}</td><td>${e.best}</td></tr>`).join("")||'<tr><td colspan="6" class="msg">Needs police sightings in at least two places, on two drives.</td></tr>'}</tbody></table></div></div>`;
+    <td>${e.police_drives.map(DNum).join(", ")}</td><td>${e.other_drives.map(DNum).join(", ")||"none"}</td><td>${e.best}</td></tr>`).join("")||'<tr><td colspan="6" class="msg">Needs police sightings in at least two places, on two drives.</td></tr>'}</tbody></table></div></div>`;
 },
 // ---------------- Routers ----------------
 async fixed(){
@@ -556,7 +558,7 @@ async fixed(){
    (no rebuild).`)}<div class="scroll"><table>
    <thead><tr><th>Device</th><th>Vendor</th><th>Drives</th><th>Spread</th><th>Status</th><th></th><th>Quiet</th></tr></thead><tbody id="fxb">
    ${f.map(e=>`<tr><td>${tier(e.tier)} ${esc(e.label||"")} ${e.ssid?`"${esc(e.ssid)}"`:""}<div class="mac">${esc(e.mac)}</div></td><td>${vend(e.vendor)}</td>
-    <td>${e.drives.length} <span class="msg">(${e.drives.join(", ")})</span></td><td>${dist(e.spread_m)}</td><td>${e.stationary?'<b>stationary</b>':e.watching?'<span class="msg">same spot</span>':'<span class="msg">moves</span>'}</td><td>${mapLink(e.lat,e.lon)}</td>
+    <td>${e.drives.length} <span class="msg">(${e.drives.map(DNum).join(", ")})</span></td><td>${dist(e.spread_m)}</td><td>${e.stationary?'<b>stationary</b>':e.watching?'<span class="msg">same spot</span>':'<span class="msg">moves</span>'}</td><td>${mapLink(e.lat,e.lon)}</td>
     <td>${quiet.has(e.mac)?`<span class="t-QUIET">quiet</span> <button class="b" data-rm="${esc(e.mac)}">unquiet</button>`
       :auto.has(e.mac)?`<span class="t-QUIET" title="Quiets itself: see Automatic quiet below">auto-quiet</span> <button class="b" data-keep="${esc(e.mac)}">keep alerting</button>`
       :sites.has(e.mac)?`<span class="t-QUIET" title="An agency network that is always here: see LE sites below">LE site</span> <button class="b" data-keep="${esc(e.mac)}">keep alerting</button>`
@@ -599,7 +601,7 @@ async fixed(){
    flashes yellow three times, with no sound. While you are there, a MAYBE alert gets the POLICE sound. Unsure marks don't count; marking
    presses there Unsure removes a spot.`)}
    ${(aq.spots||[]).length?`<div class="scroll"><table><thead><tr><th>Days</th><th>Presses</th><th>Drives</th><th></th></tr></thead><tbody>
-   ${aq.spots.map(e=>`<tr><td>${e.days.length} <span class="msg">(${e.days.join(", ")})</span></td><td>${e.presses}</td><td>${e.drives.join(", ")}</td><td>${mapLink(e.lat,e.lon)}</td></tr>`).join("")}</tbody></table></div>`
+   ${aq.spots.map(e=>`<tr><td>${e.days.length} <span class="msg">(${e.days.join(", ")})</span></td><td>${e.presses}</td><td>${e.drives.map(DNum).join(", ")}</td><td>${mapLink(e.lat,e.lon)}</td></tr>`).join("")}</tbody></table></div>`
    :'<p class="msg">None yet: it needs presses at the same place on 3 different days.</p>'}</div>
    <div class="card"><b>Known police units</b> <span class="msg">(${(aq.units||[]).length} now)</span>
    ${help(`One exact device that was the alert when you saw police (it led that encounter, or alerted at two of them), and that has since been
@@ -611,7 +613,7 @@ async fixed(){
     <td>${e.confirmed} <span class="msg">(${e.confirmed_drives.map(DNum).join(", ")})</span></td>
     <td>${esc(e.why||"")}${e.one_press?' <span class="tag k-unsure" title="It rests on one police sighting: if that press was a mistake, forget it">one sighting</span>':""}
      <div class="msg">${(e.presses||[]).map(([d,m])=>`<a href="#drives/${d}">${DN(d)}</a> mark ${m}`).join(", ")}${(e.leads||[]).length?` · alerting on ${e.leads.map(esc).join(", ")}`:""}
-     · ${e.against?`alerting at ${e.against} "nothing there" sighting${e.against>1?"s":""}`:'never at a "nothing there" press'}</div></td><td>${e.drives.join(", ")}</td><td>${dist(e.span_m)}</td>
+     · ${e.against?`alerting at ${e.against} "nothing there" sighting${e.against>1?"s":""}`:'never at a "nothing there" press'}</div></td><td>${e.drives.map(DNum).join(", ")}</td><td>${dist(e.span_m)}</td>
     <td data-v="${esc(e.last||"")}">${when(e.last)}</td><td><button class="b" data-forget="${esc(e.mac)}">forget</button></td></tr>`).join("")}</tbody></table></div>`
    :'<p class="msg">None yet: it needs a press where the board was alerting on something that later turns up a mile or more away.</p>'}
    ${(aq.forgotten||[]).length?`<p class="msg">Forgotten: ${aq.forgotten.map(m=>`<span class="mono">${esc(m)}</span> <button class="b" data-unforget="${esc(m)}">allow</button>`).join(" ")}</p>`:""}
@@ -699,7 +701,7 @@ async function driveDetail(n,ds,j,ms,dr){
   const seq=++driveSeq;
   const el=$("#drives"),d=ds.find(x=>x.drive===n);
   const alerts=j.alerts.filter(a=>a.drive===n).slice().sort((a,b)=>(a.time||"").localeCompare(b.time||"")),marks=ms.filter(m=>m.drive===n);
-  const health=dr.find(x=>x.drive===n),i0=ds.findIndex(x=>x.drive===n),prev=ds[i0+1],next=ds[i0-1];
+  const health=dr.find(x=>x.drive===n),same=ds.filter(x=>Math.floor(x.drive/CAR_SPAN)===Math.floor(n/CAR_SPAN)),i0=same.findIndex(x=>x.drive===n),prev=i0<0?null:same[i0+1],next=i0<1?null:same[i0-1];
   if(!d){el.innerHTML=`<p class="msg">Drive ${n} not found. <a href="#drives">all drives</a></p>`;return}
   const len=d.first&&d.last?(new Date(d.last)-new Date(d.first))/1000:null,cnt=t=>alerts.filter(a=>a.tier===t).length;
   // one timeline: alerts and marks in time order
@@ -871,7 +873,7 @@ const worth=l=>l.alerted||/Windows (laptop|tablet)/.test(l.vendor||"")||POLICE_H
 const POLICE_HINT=/AXON|TASER|WATCHGUARD|DIGITAL ALLY|MOTOROLA SOLUTIONS|GETAC|PANASONIC|CRADLEPOINT|SIERRA WIRELESS|PEPLINK|PEPWAVE|HAVIS|GAMBER|L-3|HARRIS|KUSTOM|APPLIED CONCEPTS|DECATUR|SAFETY VISION|UTILITY, INC|ICOP|VIEVU|COBAN|ZEBRA|SKYDIO/i;
 const pnCell=pn=>pn?`<td data-v="${pn[0]*100-pn[1]}"${pn[0]>=2&&!pn[1]?' class="hint"':""}>${pn[0]} / ${pn[1]}</td>`:"<td></td>";
 const spotTag=s=>!s?"":s.moves?`<div class="msg" title="Heard on ${DN(s.drive)}, ${dist(s.m)} from here: it moves">moves: ${dist(s.m)} away on drive ${s.drive}</div>`
-  :`<div class="msg" title="Heard within 1,000 ft of here on ${s.drives} other drive(s): a house or a parked car">same spot: drive ${s.drive} (${dist(s.m)})${s.drives>1?` +${s.drives-1}`:""}</div>`;
+  :`<div class="msg" title="Heard within 1,000 ft of here on ${s.drives} other drive(s): a house or a parked car">same spot: ${DN(s.drive)} (${dist(s.m)})${s.drives>1?` +${s.drives-1}`:""}</div>`;
 function nameCell(l){
   if(l.sibling_of)return `<span class="msg" title="Same router (${esc(l.sibling_of.mac)}), same channel">hidden network of "${esc(l.sibling_of.ssid)}"</span>`;
   if(!l.names||!l.names.length)return esc(l.ssid||l.name||"");

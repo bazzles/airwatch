@@ -4064,7 +4064,12 @@ static void seenWriteBlock(uint32_t now) {
       if (stored) { ++seenBlocks; seenStoredBytes += f.storedBytes(); }
     }
   }
-  if (!stored) seenLinesLost += lines;
+  if (!stored) {
+    seenLinesLost += lines;
+    // the compressor could not start (no memory for it): the plain file LogWriter
+    // opened instead is empty - not left behind
+    if (logFileSize(SEEN_PATH) == 0 && LittleFS.exists(SEEN_PATH)) LittleFS.remove(SEEN_PATH);
+  }
   seenWriting.clear();
 }
 
@@ -5654,10 +5659,17 @@ static bool linkPoll(HardwareSerial& port, LinkParser& parser, LinkPeer& peer) {
 }
 
 static void linkTask(void*) {
+  TickType_t lastRest = xTaskGetTickCount();
   for (;;) {
     const bool a = linkPoll(Serial0, linkParseBt, linkBt);
     const bool b = linkPoll(Serial2, linkParseC5, linkC5);
-    if (!a && !b) vTaskDelay(1);
+    // Nothing waiting: rest. Data never stopping: rest anyway every 20 ms, so
+    // core 0's idle task (watched by the task watchdog) still runs; the 16 KB
+    // receive buffers hold ~80 ms at 2 Mbaud.
+    if ((!a && !b) || (xTaskGetTickCount() - lastRest) >= pdMS_TO_TICKS(20)) {
+      vTaskDelay(1);
+      lastRest = xTaskGetTickCount();
+    }
   }
 }
 
@@ -5831,12 +5843,16 @@ static void linkTick(uint32_t now) {
     const uint32_t at = peer->lastAt;
     const bool up = at && static_cast<int32_t>(now - at) < static_cast<int32_t>(LINK_DOWN_MS);
     linkHealthTick(*peer, up, now);
+    LinkHello h;
+    bool hello = false;
+    portENTER_CRITICAL(&linkMux);           // read and clear together: a hello arriving now is not lost
     if (peer->helloNew) {
       peer->helloNew = false;
-      LinkHello h;
-      portENTER_CRITICAL(&linkMux);
       h = peer->hello;
-      portEXIT_CRITICAL(&linkMux);
+      hello = true;
+    }
+    portEXIT_CRITICAL(&linkMux);
+    if (hello) {
       static char seen[2][24] = {"", ""};
       char* last = seen[peer->role == LINK_ROLE_BT ? 0 : 1];
       if (strcmp(last, h.build) != 0 || h.uptimeMs < 15000UL) {
@@ -7364,11 +7380,15 @@ static void webUpdateChunk() {
     maintLastRequestAt = millis();
     Console.printf("[WEB] firmware upload: %s\n", up.filename.c_str());
     uploadPause();
-    if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) Update.printError(Console);
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+      Update.printError(Console);
+      uploadResume();                      // nothing will be written: Bluetooth back now, not at the end
+    }
   } else if (!uploadAuthed) {
     return;
   } else if (up.status == UPLOAD_FILE_WRITE) {
     maintLastRequestAt = millis();
+    if (!Update.isRunning()) return;       // it never started (or already failed): the reply says why
     if (Update.write(up.buf, up.currentSize) != up.currentSize) Update.printError(Console);
   } else if (up.status == UPLOAD_FILE_END) {
     if (!Update.end(true)) { Update.printError(Console); uploadResume(); }
@@ -8366,7 +8386,8 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
     return;
   }
   // the helper's update slot: 3.2 MB on the S3 and C5 (8 MB flash), 1.25 MB on the C3 / C6 (4 MB)
-  const int slot = (chip == 5 || chip == 13) ? 0x140000 : 0x330000;
+  // and on a chip it did not name (the smaller one: a too-big build is refused here, not half-written there)
+  const int slot = (chip == 9 || chip == 23) ? 0x330000 : 0x140000;   // 9 = S3, 23 = C5 (linkChipName)
   if (len <= 0 || len > slot || md5.length() != 32 || build.length() == 0 || build.length() >= 24) {
     Console.printf("[LINK] %s board update: server reply incomplete - skipped\n", peer.name);
     http.end();

@@ -257,7 +257,14 @@ static void helperHandle(const LinkParser& p) {
         helperListenStart();
         break;
       }
-      Update.setMD5(b.md5);
+      if (!Update.setMD5(b.md5)) {                        // never flash a build it cannot check
+        Update.abort();
+        Serial.printf("[%s] update refused: bad checksum string\n", HELPER_NAME);
+        helperUpdReply(LINK_UPD_ERR, 0);
+        helperWdt(HELPER_WDT_MS);
+        helperListenStart();
+        break;
+      }
       hUpdating = true;
       hUpdSize = b.size;
       hUpdGot = 0;
@@ -273,7 +280,7 @@ static void helperHandle(const LinkParser& p) {
       memcpy(&h, d, sizeof(h));
       const size_t len = n - sizeof(h);
       hUpdLastAt = millis();
-      if (h.offset == hUpdGot && len > 0 && hUpdGot + len <= hUpdSize) {
+      if (h.offset == hUpdGot && len > 0 && len <= hUpdSize - hUpdGot) {
         esp_task_wdt_reset();
         if (Update.write(const_cast<uint8_t*>(d + sizeof(h)), len) != len) {
           helperUpdReply(LINK_UPD_ERR, hUpdGot);

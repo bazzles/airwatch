@@ -171,7 +171,9 @@ def t_overview():
 def t_drives(limit=20):
     d = get("api/drives")
     rows = d.get("drives", d) if isinstance(d, dict) else d
-    return sorted(rows, key=lambda r: -r.get("drive", 0))[:limit]
+    # newest first by time, as the receiver sends them (drive numbers can't say:
+    # another car's start at 1,000,001)
+    return sorted(rows, key=lambda r: (r.get("last") or r.get("first") or "", r.get("drive", 0)), reverse=True)[:limit]
 
 
 def t_drive(drive):
@@ -183,7 +185,7 @@ def t_drive(drive):
     alerts = [a for a in get("api/journal", drive=drive)["alerts"] if a.get("drive") == drive]
     marks = [m for m in get("api/marks", drive=drive) if m.get("drive") == drive]
     health = [r for r in get("api/drops") if r.get("drive") == drive]
-    homelog = [r for r in get("api/homelog") if f"drive={drive} " in r.get("line", "")]
+    homelog = [r for r in get("api/homelog") if re.search(rf"\bdrive={drive}\b", r.get("line", ""))]
     return {"drive": info, "alerts": sorted(alerts, key=lambda a: a.get("time") or ""), "marks": marks,
             "capture_health": health, "home_wifi_log": homelog}
 
@@ -352,7 +354,7 @@ TOOLS = [
 INSTRUCTIONS = ("AirWatch is a passive Wi-Fi (2.4 GHz, and 5 GHz in the three-board build: channels 36 and up) "
                 "+ Bluetooth detector of police equipment in the owner's car. Times in the data are UTC; tell the owner times in US Eastern. Use miles and feet, never "
                 "km or metres. Several cars can share one receiver: a drive number from 1,000,001 up belongs to "
-                "another car (its car = number // 1,000,000; its own number = the rest); get_drives gives each "
+                "another car (its car = number // 1,000,000; its own number = the rest); list_drives gives each "
                 "drive's label, e.g. \"Accord 5\". Silence from the board is not proof no officer was near. These tools only read: "
                 "corrections and quieting are done by the owner on the review page.")
 

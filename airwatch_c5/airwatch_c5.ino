@@ -115,7 +115,7 @@ static void onFrame(void* buf, wifi_promiscuous_pkt_type_t type) {
   // here would be left over from an earlier frame.
   if (!frameCheck.hasContents(type == WIFI_PKT_MISC, p->rx_ctrl.dump_len)) return;
   const uint8_t* f = p->payload;
-  if (ctrlOn && ((f[0] >> 2) & 3) == 1) {          // RTS and Block Ack requests are shorter than 28 bytes
+  if (ctrlOn && sig >= 2 && ((f[0] >> 2) & 3) == 1) {          // RTS and Block Ack requests are shorter than 28 bytes
     switch (f[0] >> 4) {
       case 8:  hBump(ctrlBar); break;
       case 9:  hBump(ctrlBa); break;
@@ -125,6 +125,11 @@ static void onFrame(void* buf, wifi_promiscuous_pkt_type_t type) {
     return;
   }
   if (sig < 28) return;
+  // The driver kept fewer bytes than the frame had (dump_len, once it is known to
+  // be filled in): past them the buffer holds an earlier frame. Only what it kept
+  // goes on, and counts as cut.
+  const size_t dump = p->rx_ctrl.dump_len;
+  const size_t avail = (dump >= 28 && dump < sig) ? dump : sig;
   const uint8_t ftype = (f[0] >> 2) & 3, sub = (f[0] >> 4) & 0xF;   // the frame says; the driver's type is unreliable
   hBump(hHeard);
   const uint8_t ch = curCh;
@@ -139,22 +144,22 @@ static void onFrame(void* buf, wifi_promiscuous_pkt_type_t type) {
   const uint32_t now = millis();
   if (ftype == 0) {
     const bool elements = (sub == 8 || sub == 5 || sub == 4 || sub == 0 || sub == 2);
-    fwd = std::min(sig, elements ? WIFI_FULL_MAX : static_cast<size_t>(64));
-    cut = elements && sig > WIFI_FULL_MAX;
+    fwd = std::min(avail, elements ? WIFI_FULL_MAX : static_cast<size_t>(64));
+    cut = elements && (avail > WIFI_FULL_MAX || avail + 4 < sig);
     key = fnv(f + 10, 6, fnv(&sub, 1));            // the sender
     switch (sub) {
       case 8:  windowMs = 1000; break;             // beacon
       case 5:  windowMs = 1000; key = fnv(f + 4, 6, key); break;   // probe answer, per asker
       case 4: {                                    // probe: per name asked for
         windowMs = 500;
-        if (sig >= 26 && f[24] == 0) key = fnv(f + 26, std::min<size_t>(f[25], std::min<size_t>(32, sig - 26)), key);
+        if (avail >= 26 && f[24] == 0) key = fnv(f + 26, std::min<size_t>(f[25], std::min<size_t>(32, avail - 26)), key);
         break;
       }
       case 0: case 2: windowMs = 200; break;       // join requests: rare, all of them
       default: windowMs = 500; key = fnv(f + 4, 6, key); break;
     }
   } else {
-    fwd = std::min(sig, HEADER_BYTES);
+    fwd = std::min(avail, HEADER_BYTES);
     key = fnv(f + 10, 6, fnv(f + 4, 6, 0x5A5A5A5AUL));   // per sender and receiver
     windowMs = 500;
   }

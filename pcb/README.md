@@ -31,9 +31,11 @@ the board, add that script or redraw it in a PCB editor.
   are 1.0 mm in 1.6 mm pads, connector holes 1.4 mm in 2.6 mm pads, vias
   0.4 mm in 0.8 mm. These are within any cheap board maker's limits, and the
   vias are covered by solder mask.
-- **Thickness: order it 1.2 mm thick, not the usual 1.6 mm.** The case's slot
-  is 1.6 mm tall, made for the 1.35 mm perfboard, so a 1.6 mm board would have
-  no clearance to slide in. The other choice is to raise `slot_t` in the case.
+- **Thickness: 1.2 mm is the better fit.** The case's slot leaves 1.9 mm
+  under its lip (`slot_t` 1.6 + `lip_gap` 0.3), made for the 1.35 mm
+  perfboard. That's 0.7 mm of play for a 1.2 mm board, and only 0.3 mm for
+  the usual 1.6 mm, which is tight on a printed slot. Raising `slot_t` in the
+  case is the other choice.
 
 ## What connects to what
 
@@ -67,8 +69,12 @@ and their unused pins connect to nothing, as the firmware expects.
 - **Power to the helpers through D1 / D2:** a helper on its own USB cable for
   flashing powers only itself. The silkscreen says to power the build through
   the main board's USB.
-- **The LED's 5V through D4:** about 4.3 V, so the 3.3 V data line is high
-  enough for the LED.
+- **The LED's 5V through D4:** a lower supply lowers the level the LED needs
+  to see a 1 on its data line, so the 3.3 V signal reads more reliably. Only
+  just: at the LED's small idle current the diode drops ~0.5 V, so on a 5.25 V
+  USB supply the LED sits at ~4.7 V and wants ~3.3 V, about what the pin gives.
+  If the LED ever shows wrong colours, a one-gate level shifter (74AHCT1G125)
+  in a later revision fixes it for good.
 - **The buzzer on 5V through a transistor (Q1), with D3 against voltage
   spikes:** louder than straight from the pin. The firmware drives it the same
   way (high = on).
@@ -80,12 +86,32 @@ and their unused pins connect to nothing, as the firmware expects.
 - **Q1's pins are E, B, C**, left to right as you look at its flat face (the
   silkscreen's straight side, towards R6). The emitter goes to ground. A 2N3904 or 2N2222A in TO-92 fits. A BC547 is
   C-B-E and would go in backwards.
-- **The diode types aren't printed.** A Schottky (1N5817/1N5819) suits D1 and D2,
-  so the helpers lose only ~0.3 V. D4 must be an ordinary silicon diode
-  (1N4001 or 1N4148), because its 0.7 V drop is the point. D3 can be a 1N4148.
-  These are suggestions: the files don't name parts, and there is no parts list.
+- **The diode types aren't printed, and there is no parts list.** My
+  suggestions:
+  - **D1 / D2: 1N5817,** the lowest-drop Schottky of its family. The helpers'
+    power already passes the main board's own diode, so on a weak car charger
+    during a Wi-Fi burst every 0.1 V counts. Fit C1 (470 µF) too.
+  - **D4: a 1N4001,** an ordinary silicon diode, because its drop is the point.
+    Not a 1N4148: that one is fine for one LED but not for a strip, if one is
+    ever fitted.
+  - **D3: a 1N4148.**
+- **Silkscreen:** the legends use cut-out (inverted) text, which some cheap
+  board makers draw wrongly. Check the maker's preview before paying.
+- **Don't leave a helper powered alone on its USB cable for long while the
+  main board is off.** Its data pins then feed the unpowered main board's pins
+  through the 470 Ω resistors, a few mA: harmless for flashing, but not a
+  way to leave it.
 - **Build order:** R1–R5 and C2–C4 sit under the XIAO boards. Solder them first,
   flat against the board, before the XIAOs' headers.
+- **In the case:**
+  - **The GPS antenna:** it sits in a walled pocket on a shelf of the case's
+    carbon-fibre nylon (PA6-CF). Carbon fibre weakens signals at the GPS
+    frequency, which can slow its first fix and lose satellites low in the sky.
+    Printing the shell (or just the top) in plain nylon, ASA or PETG avoids
+    that. The case is a draft, so watch how quickly the GPS gets a fix.
+  - **Antenna clearance:** the top of J2's terminal is only ~0.75 mm below the
+    lowest antenna connector and its cable, so mind the cable's bend when
+    fitting it.
 - **Check a new revision before ordering:**
 
   ```bash

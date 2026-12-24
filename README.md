@@ -1011,7 +1011,7 @@ police units, quiet lists, the full record) learns from all of them together.
   #define OLED_TALL      0
   #define OLED_FLIP      0
   #define ENABLE_LINK    0
-  #define HOME_STATIC_IP "192.168.20.51"   // its own fixed address (allow it in your firewall)
+  #define HOME_STATIC_IP "192.168.1.51"    // its own fixed address (allow it in your firewall)
   #define ALERT_SOUND    2   // optional: sound only known police units (1 = POLICE alerts, 0 = all)
   ```
 

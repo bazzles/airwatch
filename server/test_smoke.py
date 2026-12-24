@@ -306,6 +306,9 @@ with tempfile.TemporaryDirectory() as d:
     assert _text == _b1 + _b2 and _info["partial"] and _info["blocks"] == 2
     _text, _info = receiver.zlog_unpack(_blk(_b1) + b"#NOTE plain text", 10**7)        # not a frame: stops there
     assert _text == _b1 and _info["lost"]
+    _fut = bytearray(_blk(_b2)); _fut[3] = 1                                          # a format this receiver doesn't know
+    _text, _info = receiver.zlog_unpack(_blk(_b1) + bytes(_fut), 10**7)
+    assert _text == _b1 and _info["lost"]
 
     # arrival timing report, shown on the Overview
     req = urllib.request.Request(base + "/upload?kind=arrival&drive=9", data=b"drive=9 heard_to_join_start=3100 join=2400 fast=1 rssi=-61 ch=6 upload=8200 bytes=812000 area=near home_m=112 loop_stack=13060 last_update=21000 last_update_bytes=1540000\n",
@@ -1249,6 +1252,8 @@ with tempfile.TemporaryDirectory() as d:
     assert _get("/firmware?have=x&car=accord")[1] == b"ACCORD" * 100
     assert _get("/firmware?have=current-accord.1&car=accord")[0] == 204
     assert _get("/firmware?have=x&car=civic")[0] == 404                       # no build for that car: nothing
+    assert not os.path.exists(os.path.join(_rx.FIRMWARE, "board-civic.json"))   # and no file for a car it doesn't know
+    assert not glob.glob(os.path.join(_rx.FIRMWARE, "*.tmp"))
     assert json.load(open(os.path.join(_rx.FIRMWARE, "board-accord.json")))["have"] == "current-accord.1"
     # the page: labels, names and owners
     def _papi(path, body=None):
@@ -1284,6 +1289,8 @@ with tempfile.TemporaryDirectory() as d:
     _cs = _bm.car_secrets(b'#define OLED_TALL 1\n', "accord", b'#define OLED_TALL 0\n#define CAR_NAME "x"\nint junk;\n#undef HOME_GATEWAY\n')
     assert _cs.endswith(b'#undef OLED_TALL\n#define OLED_TALL 0\n#undef HOME_GATEWAY\n#undef CAR_NAME\n#define CAR_NAME "accord"\n')
     assert b"junk" not in _cs
+    _cs = _bm.car_secrets(b"", "accord", b'#define HOME_STATIC_IP \\\n  "192.0.2.10"\n')   # a continued #define
+    assert re.search(rb'#define HOME_STATIC_IP\s+"192\.0\.2\.10"\n', _cs), _cs
     _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
 print("cars: own drive ranges, renumbered on arrival, per-car drive sync and builds, labels, delete, builder")
