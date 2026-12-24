@@ -243,6 +243,7 @@
 #include "airwatch_p2p.h"    // a Wi-Fi Direct device's name (also tested on a PC)
 #include "airwatch_match.h"  // pattern matcher and the fleet rules (also tested on a PC)
 #include "airwatch_room.h"   // room on the log partition (also tested on a PC)
+#include "airwatch_button.h" // the mark button: what a press means (also tested on a PC)
 
 // Home Wi-Fi details live in secrets.h, next to this file, so they are never
 // part of this sketch when it is shared. No secrets.h = no maintenance mode.
@@ -764,7 +765,8 @@ enum SourceRadio : uint8_t {
 // silent, but still logged, along with its sibling radios - only while the
 // GPS puts you within QUIET_RADIUS_M of where it was logged. Anywhere else,
 // or without a GPS fix, it alerts as usual, so a router that turns out to be
-// in a vehicle is not silenced on the road. A police-specific (HIGH)
+// in a vehicle is not silenced on the road (one first heard at its spot that
+// then comes along alerts once it is 1.5 radii away: quietMacLeftSpot). A police-specific (HIGH)
 // signature on one always alerts. Format (the log server's Fixed routers tab
 // has a copy button for each):
 //   #define QUIET_ROUTERS "00:30:44:12:34:56@37.12345,-77.12345; D4:13:F8:..@.."
@@ -2472,6 +2474,27 @@ static bool isQuietMac(const uint8_t mac[6], bool sitesOnly) {
   return false;
 }
 
+// A quiet-list router (by address; its other radios too) heard with a fresh fix
+// well outside its spot: it is not where it was logged, so it is in something
+// that moves. Half a radius of margin, so one at the edge does not flip.
+constexpr float QUIET_LEFT_FACTOR = 1.5f;
+static bool quietMacLeftSpot(const uint8_t mac[6], uint32_t now) {
+  if (numQuietRouters == 0 || !gpsFixFresh(now)) return false;
+  const float lat = static_cast<float>(gps.lat), lon = static_cast<float>(gps.lon);
+  const float far = QUIET_RADIUS_M * QUIET_LEFT_FACTOR;
+  bool listed = false;
+  for (size_t i = 0; i < numQuietRouters; ++i) {
+    const QuietRouter& q = quietRouters[i];
+    if (q.unit || q.spot) continue;
+    if (memcmp(q.mac, mac, 6) != 0 && !macsAreSiblings(q.mac, mac)) continue;
+    const float dy = (lat - q.lat) * 111320.0f;
+    const float dx = (lon - q.lon) * 111320.0f * cosf(q.lat * 0.01745329f);
+    if (dx * dx + dy * dy <= far * far) return false;      // still at (one of) its spots
+    listed = true;
+  }
+  return listed;
+}
+
 // Known police units (the server's "=unit" entries): this exact device, or
 // another radio of it, was alerting where the owner saw police and has since
 // been heard a mile or more away. POLICE wherever it is heard; no GPS needed.
@@ -2742,6 +2765,12 @@ static void noteSighting(const Sighting& s, uint32_t now) {
   // Quiet list (see quietSsidTargets). A HIGH signature always lifts the cap.
   if (s.tier >= TIER_HIGH) {
     d->quietCap = false;
+  } else if (d->quietCap && !s.quiet && quietMacLeftSpot(d->mac, now)) {
+    // Quiet at its spot, and still heard well away from it: it came along (a
+    // router in a car that pulled out behind you). The cap used to last the
+    // whole encounter, however far that went; now it alerts like anywhere else.
+    d->quietCap = false;
+    if (detLogReady()) printDeviceLine("[DET] QUIET LIFTED", *d, now);
   } else if (!d->quietCap && d->tier < TIER_HIGH) {
     int sib = -1;
     if (s.quiet) {
@@ -4660,61 +4689,46 @@ static void sampleTick(uint32_t now) {
 #if WEB_UI
 static void roadEnter(uint32_t now);
 #endif
-static void markButtonTick(uint32_t now) {
-  static bool     lastRaw     = false;
-  static bool     pressed     = false;   // debounced state
-  static bool     fired       = false;   // this press already did something
-  static bool     roadPress   = false;   // press began inside the road window
-  static uint32_t rawSince    = 0;
-  static uint32_t pressStart  = 0;
-  static uint8_t  taps        = 0;
-  static uint32_t lastRelease = 0;
+// When an interrupt last saw a button go down (0 = never): a hold is timed
+// from then even if the board was busy and looked late (airwatch_button.h).
+// Edges within 50 ms of the last one are contact bounce.
+static volatile uint32_t markButtonDownAt = 0, markButtonEdgeAt = 0;
+static void ARDUINO_ISR_ATTR markButtonIsr() {
+  const uint32_t now = millis();
+  if ((now - markButtonEdgeAt) > 50) markButtonDownAt = now ? now : 1;
+  markButtonEdgeAt = now;
+}
 
+// Watches the pins and remembers what the press meant. Also called from
+// serviceCore(), so a press during a long job (a block of the full record, a
+// log dump) is seen; nothing is done about it there.
+static ButtonState markButton;
+static uint8_t     markButtonEvent = BTN_NONE;
+static void markButtonSample(uint32_t now) {
+  static const ButtonTimes times{MARK_DEBOUNCE_MS, MARK_LONG_PRESS_MS, MULTI_TAP_GAP_MS, ROAD_HOLD_MS, ROAD_WINDOW_MS};
   const bool raw = (digitalRead(MARK_BUTTON_PIN) == LOW) || (digitalRead(BOOT_BUTTON_PIN) == LOW);
-  if (raw != lastRaw) {
-    lastRaw  = raw;
-    rawSince = now;
-    return;
-  }
-  if ((now - rawSince) < MARK_DEBOUNCE_MS) return;
+  bool roadOk = false;
+#if WEB_UI
+  roadOk = !maintActive && roadWindowOpen(now);
+#endif
+  const ButtonEvent e = buttonStep(markButton, times, raw, now, roadOk, markButtonDownAt);
+  if (e != BTN_NONE) markButtonEvent = e;
+}
 
-  if (raw && !pressed) {
-    pressed    = true;
-    fired      = false;
-    pressStart = rawSince;
+// From loop() only: acts on the press (a mark is a long job itself).
+static void markButtonTick(uint32_t now) {
+  markButtonSample(now);
+  const uint8_t e = markButtonEvent;
+  markButtonEvent = BTN_NONE;
+  switch (e) {
+    case BTN_POLICE:  takeMark(now, /*sawNothing=*/false); break;
+    case BTN_NOTHING: takeMark(now, /*sawNothing=*/true);  break;
+    case BTN_MUTE:    toggleMute(now);                     break;
 #if WEB_UI
-    roadPress  = !maintActive && taps == 0 && roadWindowOpen(now) && (pressStart < ROAD_WINDOW_MS);
+    case BTN_ROAD:    roadEnter(now);                      break;
 #endif
-  } else if (raw && pressed && !fired) {
-    const uint32_t held = now - pressStart;
-#if WEB_UI
-    if (roadPress) {
-      if (held >= ROAD_HOLD_MS) { fired = true; taps = 0; roadEnter(now); }
-      return;
-    }
-#endif
-    if (held >= MARK_LONG_PRESS_MS) {
-      fired = true;
-      taps  = 0;                                  // a hold ends any tap sequence
-      takeMark(now, /*sawNothing=*/true);
-    }
-  } else if (!raw && pressed) {
-    pressed = false;
-    if (!fired) {
-      if (roadPress && (now - pressStart) >= MARK_LONG_PRESS_MS) {
-        taps = 0;
-        takeMark(now, /*sawNothing=*/true);
-      } else {
-        if (taps < 255) ++taps;
-        lastRelease = now;
-      }
-    }
-  } else if (!raw && !pressed && taps > 0 && (now - lastRelease) >= MULTI_TAP_GAP_MS) {
-    if (taps >= 3) toggleMute(now);
-    else           takeMark(now, /*sawNothing=*/false);
-    taps = 0;
+    default: break;
   }
-  (void)roadPress;
 }
 
 #endif  // ENABLE_MARK_LOG
@@ -9461,6 +9475,8 @@ void setup() {
 #if ENABLE_MARK_LOG
   pinMode(MARK_BUTTON_PIN, INPUT_PULLUP);
   pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(MARK_BUTTON_PIN), markButtonIsr, FALLING);
+  attachInterrupt(digitalPinToInterrupt(BOOT_BUTTON_PIN), markButtonIsr, FALLING);
   display.setCursor(0, 24);
   display.println(F("Preparing log..."));   // first boot formats the flash: can take ~10 s
   display.display();
@@ -9615,6 +9631,9 @@ static void serviceCore() {
   feedLoopWatchdog();          // long jobs that keep calling this (log dumps) are alive
   gpsPoll();
   uint32_t now = millis();
+#if ENABLE_MARK_LOG
+  markButtonSample(now);       // seen here; loop() acts on it (markButtonTick)
+#endif
 #if ENABLE_LINK
   linkTick(now);
 #endif

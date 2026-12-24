@@ -113,10 +113,13 @@ def matches(text, pattern, how):
     return False
 
 
-def name_signature(text):
-    """matchSSID(): the strongest name signature (then the longest pattern), or None."""
+def name_signature(text, proof_only=False):
+    """matchSSID(): the strongest name signature (then the longest pattern), or None.
+    proof_only: fleetProofSsid(), only those a fleet word cannot silence."""
     best = None
     for t in SSID_TARGETS:
+        if proof_only and not (t[2] == "police" or t[0] in FLEET_PROOF):
+            continue
         if matches(text, t[0], t[3]) and (best is None or _RANK[t[2]] < _RANK[best[2]] or
                                           (_RANK[t[2]] == _RANK[best[2]] and len(t[0]) > len(best[0]))):
             best = t
@@ -146,7 +149,9 @@ def decide(name):
         return sig[2], sig[0]
     rule = fleet_rule(text)
     if rule:
-        return "fleet", rule
+        sig = name_signature(text, proof_only=True)   # an agency's name beside the maker's and the fleet word
+        if not sig:
+            return "fleet", rule
     return (sig[2], sig[0]) if sig else ("none", None)
 
 

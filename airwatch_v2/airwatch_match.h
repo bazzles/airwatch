@@ -273,6 +273,24 @@ static inline bool ssidBeatsFleet(const SSIDTarget* t) {
   return false;
 }
 
+// The strongest signature in the name that a fleet word cannot silence, or
+// nullptr. Not always matchSSID()'s answer: that is the longest pattern, so in
+// "Sheriff BodyWorn School" it is the camera maker's, and the agency's name
+// next to it used to be overlooked.
+static inline const SSIDTarget* fleetProofSsid(const char* ssid, size_t* matchedIndex = nullptr) {
+  if (!ssid || !*ssid) return nullptr;
+  const SSIDTarget* best = nullptr;
+  for (size_t i = 0; i < NUM_SSID_TARGETS; ++i) {
+    const SSIDTarget& t = ssidTargets[i];
+    if (!ssidBeatsFleet(&t) || !patternMatches(ssid, t.pattern, t.mode)) continue;
+    if (!best || strongerTarget(t.category, t.pattern, best->category, best->pattern)) {
+      best = &t;
+      if (matchedIndex) *matchedIndex = i;
+    }
+  }
+  return best;
+}
+
 // Decides what an (upper-cased) SSID means. Police patterns are checked
 // first: a HIGH police match, or a police agency's LOW name (above), always
 // wins, so "County Police Systems", "FIRE-POLICE" or "Sheriff School Unit"
@@ -281,11 +299,15 @@ static inline bool ssidBeatsFleet(const SSIDTarget* t) {
 // "FIRSTNET-EMS 12").
 static inline const SSIDTarget* classifySsid(const char* ssid, bool& ignored, size_t* matchedIndex = nullptr) {
   ignored = false;
-  const SSIDTarget* match = matchSSID(ssid, matchedIndex);
-  if (ssidBeatsFleet(match)) return match;
-  if (matchIgnoredSSID(ssid)) {
-    ignored = true;
-    return nullptr;
+  size_t index = 0;
+  const SSIDTarget* match = matchSSID(ssid, &index);
+  if (!ssidBeatsFleet(match) && matchIgnoredSSID(ssid)) {
+    match = fleetProofSsid(ssid, &index);   // an agency's name beside the maker's and the fleet word
+    if (!match) {
+      ignored = true;
+      return nullptr;
+    }
   }
+  if (match && matchedIndex) *matchedIndex = index;
   return match;
 }
