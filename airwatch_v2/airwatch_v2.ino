@@ -426,6 +426,11 @@
 // --- Presence / alert timing ---
 // A target counts as "in range" until it has been silent this long.
 constexpr uint32_t PRESENCE_TIMEOUT_MS        = 8000;
+// "Moving with you" on the screen for a MAYBE (AlertView.moving): heard while we
+// drove this far, for this long, and we are moving this fast.
+constexpr uint32_t PACING_MIN_M   = 400;
+constexpr uint32_t PACING_MIN_MS  = 15000;
+constexpr float    PACING_MIN_MPH = 15.0f;
 // Silent for this long = a new encounter next time (announced again).
 constexpr uint32_t ENCOUNTER_GAP_MS           = 30000;
 // Minimum spacing between "new target" jingles of the same tier.
@@ -1103,11 +1108,13 @@ struct AlertView {
   uint8_t  src;
   uint8_t  count;      // targets currently in range
   bool     quiet;      // lead target is a quiet-list router
+  bool     moving;     // a MAYBE that has come along with us (see PACING_*): MOVING on the screen
   char     label[24];
 };
 
 struct DisplaySnapshot {
   bool    inAlert;
+  bool    moving;
   bool    muted;
   uint8_t tier;
   bool    echoOnly;
@@ -1127,7 +1134,7 @@ struct DisplaySnapshot {
              (channel == other.channel) &&
              (src == other.src) &&
              (count == other.count) &&
-             (rssi == other.rssi) &&
+             (rssi == other.rssi) && (moving == other.moving) &&
              (strncmp(label, other.label, sizeof(label)) == 0);
     }
     return (channel == other.channel);
@@ -2569,16 +2576,18 @@ static void loadQuietRouters(bool withFile) {
 
 // Is this address (or a sibling radio of it) currently silenced as a
 // Fire/EMS/transit fleet?
-static bool isIgnoredFleetMac(const uint8_t mac[6], uint32_t now) {
-  if (!mac || isGroupMac(mac)) return false;
+// The label of a silenced fleet router this address is, or is a radio of (nullptr: none).
+static const char* ignoredFleetLabel(const uint8_t mac[6], uint32_t now) {
+  if (!mac || isGroupMac(mac)) return nullptr;
   for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
     const TrackedDevice& d = deviceCache[i];
     if (!d.valid || !d.suppressed) continue;
     if ((now - d.lastSeen) >= ENCOUNTER_GAP_MS) continue;
-    if (macMatches(d.mac, mac) || macsAreSiblings(d.mac, mac)) return true;
+    if (macMatches(d.mac, mac) || macsAreSiblings(d.mac, mac)) return d.label ? d.label : FLEET_EMERGENCY;
   }
-  return false;
+  return nullptr;
 }
+static bool isIgnoredFleetMac(const uint8_t mac[6], uint32_t now) { return ignoredFleetLabel(mac, now) != nullptr; }
 
 // Is a sibling radio of this address currently capped as a quiet-list router?
 // -1 when no other radio of the same router heard this encounter is quiet;
@@ -2950,6 +2959,13 @@ static void alertTick(uint32_t now) {
   alertView.src       = displayLead->src;
   alertView.count     = freshCount;
   alertView.quiet     = displayLead->quietCap;
+  // Moving with us: a MAYBE heard while we drove PACING_MIN_M or more, for
+  // PACING_MIN_MS, and we are moving. 93% of MAYBE alerts on the owner's drives
+  // never got 400 m (a roadside router); the rest were vehicles. Screen only:
+  // the tier and the sound stay what they are.
+  alertView.moving    = displayLead->tier == TIER_LOW && !displayLead->quietCap && !displayLead->suppressed &&
+                        displayLead->movedM >= PACING_MIN_M && (now - displayLead->firstSeen) >= PACING_MIN_MS &&
+                        gpsFixFresh(now) && gps.speedMph >= PACING_MIN_MPH;
   strncpy(alertView.label, displayLead->label ? displayLead->label : "",
           sizeof(alertView.label) - 1);
   alertView.label[sizeof(alertView.label) - 1] = '\0';
@@ -5026,6 +5042,15 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
   // the clear, addressed to its router) says the same about that router, also one
   // that hides its name in its beacons: both are silenced the same way.
   const bool joinFrame = event.frameType == WIFI_PKT_MGMT && (event.subtype == 0x00 || event.subtype == 0x02);
+  // Which fleet the name says: the label the silenced devices get.
+  const char* fleetLabel = FLEET_EMERGENCY;
+  if (isIgnoredSsid && ssidText && ssidText[0]) {
+    char up[AIRWATCH_FLEET_SSID_MAX + 1];
+    strncpy(up, ssidText, sizeof(up) - 1);
+    up[sizeof(up) - 1] = '\0';
+    normalizeStringUpper(up);
+    fleetLabel = ignoredSsidLabel(up);
+  }
   if (isIgnoredSsid && joinFrame && !isGroupMac(event.addr3) && !macMatches(event.addr3, event.addr2)) {
     const bool hasHighHardware =
         (prefixMatch2 && prefixMatch2->category == CAT_HIGH_CONF) ||
@@ -5033,10 +5058,10 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
         (wpsMatch && wpsMatch->category == CAT_HIGH_CONF) ||
         isKnownUnit(event.addr2) || isKnownUnit(event.addr3);
     if (!hasHighHardware) {
-      suppressDevice(event.addr3, "Fire/EMS/school", event, nullptr,
+      suppressDevice(event.addr3, fleetLabel, event, nullptr,
                      REASON_FLEET_SSID | (prefixMatch3 ? REASON_PREFIX_LOW : 0), now);
       if (prefixMatch2 || wpsMatch)
-        suppressDevice(event.addr2, "Fire/EMS/school", event, nullptr, prefixMatch2 ? REASON_PREFIX_LOW : 0, now);
+        suppressDevice(event.addr2, fleetLabel, event, nullptr, prefixMatch2 ? REASON_PREFIX_LOW : 0, now);
       return;
     }
   }
@@ -5048,9 +5073,9 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
     if (!hasHighHardware) {
       const uint16_t why = REASON_FLEET_SSID | (prefixMatch2 ? REASON_PREFIX_LOW : 0) |
                            (wpsMatch ? REASON_WPS_LOW : 0);
-      suppressDevice(event.addr2, "Fire/EMS/school", event, ssidText, why, now);
+      suppressDevice(event.addr2, fleetLabel, event, ssidText, why, now);
       if (!macMatches(event.addr3, event.addr2)) {
-        suppressDevice(event.addr3, "Fire/EMS/school", event, nullptr, REASON_FLEET_SSID, now);
+        suppressDevice(event.addr3, fleetLabel, event, nullptr, REASON_FLEET_SSID, now);
       }
       return;
     }
@@ -5060,8 +5085,10 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
   // non-police fleet (or through one of its sibling radios): the laptops,
   // cameras and extra SSIDs riding on a fire truck's router are not police
   // either. Silence them too - unless something in the frame is HIGH.
-  if (isIgnoredFleetMac(event.addr2, now) || isIgnoredFleetMac(event.addr1, now) ||
-      isIgnoredFleetMac(event.addr3, now)) {
+  const char* riderLabel = ignoredFleetLabel(event.addr2, now);
+  if (!riderLabel) riderLabel = ignoredFleetLabel(event.addr1, now);
+  if (!riderLabel) riderLabel = ignoredFleetLabel(event.addr3, now);
+  if (riderLabel) {
     const bool anyHigh =
         (prefixMatch2 && prefixMatch2->category == CAT_HIGH_CONF) ||
         (prefixMatch1 && prefixMatch1->category == CAT_HIGH_CONF) ||
@@ -5077,11 +5104,11 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
       const bool ownName = (event.frameType == WIFI_PKT_MGMT &&
                             (event.subtype == 0x08 || event.subtype == 0x05));
       if (prefixMatch2 || ssidMatch || wpsMatch)
-        suppressDevice(event.addr2, "Fire/EMS/school", event, ownName ? ssidText : nullptr,
+        suppressDevice(event.addr2, riderLabel, event, ownName ? ssidText : nullptr,
                        prefixMatch2 ? REASON_PREFIX_LOW : 0, now);
-      if (prefixMatch1) suppressDevice(event.addr1, "Fire/EMS/school", event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now);
-      if (prefixMatch3) suppressDevice(event.addr3, "Fire/EMS/school", event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now);
-      if (prefixMatch4) suppressDevice(event.addr4, "Fire/EMS/school", event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now);
+      if (prefixMatch1) suppressDevice(event.addr1, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now);
+      if (prefixMatch3) suppressDevice(event.addr3, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now);
+      if (prefixMatch4) suppressDevice(event.addr4, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now);
       return;
     }
   }
@@ -6272,6 +6299,7 @@ static void refreshDisplay(bool forceRedraw) {
   current.muted    = audioMuted;
   current.channel  = alertView.active ? alertView.channel : currentChannel;
   if (alertView.active) {
+    current.moving   = alertView.moving;
     current.tier     = alertView.tier;
     current.echoOnly = alertView.echoOnly;
     current.hasRssi  = alertView.hasRssi;
@@ -6301,7 +6329,11 @@ static void refreshDisplay(bool forceRedraw) {
     if (audioMuted) drawMuteIcon(116, 0);
     display.setTextSize(2);
     display.setCursor(0, 26);
-    if (alertView.hasRssi && !alertView.echoOnly) display.printf("%d dBm", alertView.rssi);
+    if (alertView.moving) {                       // 10 of the 10 large characters at most
+      if (alertView.hasRssi && !alertView.echoOnly && alertView.rssi > -100) display.printf("%d MOVING", alertView.rssi);
+      else                                                                   display.print(F("MOVING"));
+    }
+    else if (alertView.hasRssi && !alertView.echoOnly) display.printf("%d dBm", alertView.rssi);
     else                                          display.print(F("echo"));
     display.setTextSize(1);
     display.setCursor(0, 46);
@@ -6325,6 +6357,7 @@ static void refreshDisplay(bool forceRedraw) {
     if (alertView.src == SRC_BLE) display.print(F("BLE "));
     else                          display.printf("W%u ", alertView.channel);
     display.printf("x%u", alertView.count);
+    if (alertView.moving) display.print(F(" MOVING"));
     if (audioMuted) drawMuteIcon(116, 24);
 #endif
   } else if (maintActive) {

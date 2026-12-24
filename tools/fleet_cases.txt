@@ -25,7 +25,7 @@ County EMS                | fleet  | fleet  |
 EMS-4                     | fleet  | fleet  |
 EMS12                     | fleet  | fleet  |
 EMT Unit 3                | fleet  | fleet  |
-HenricoEMS                | none   | fleet  | run-together EMS: the WORD rule cannot see it
+HenricoEMS                | none   | fleet  | run-together, EMS at the end: no rule sees it (add the name itself if one turns up)
 GRTC Transit Bus 1203     | fleet  | fleet  | city bus
 GRTC-Transit              | fleet  | fleet  |
 School Bus 45             | fleet  | fleet  |
@@ -71,6 +71,18 @@ MEDICAL CENTER GUEST      | none   | none   |
 ENGINEERING-LAB           | none   | none   |
 LADDERS R US              | none   | none   |
 Ambulance Chasers LLP     | fleet  | fleet  | business name (harmless: see above)
+# --- ambulance, commercial-fleet and business-router names from the owner's drives (Dec 2026)
+EMSdata                   | fleet  | fleet  | run-together, EMS at the start: TOKEN_START sees it
+GMREPCR-1234              | fleet  | fleet  | ambulance reports
+raa                       | fleet  | fleet  | Richmond Ambulance Authority (exact)
+RAAF Base                 | none   | none   | not RAA itself
+GoEnergy-12               | fleet  | fleet  | commercial fleet
+lwtrans-260               | fleet  | fleet  |
+NiFleet                   | fleet  | fleet  |
+H2H-Mobile                | fleet  | fleet  |
+WHUIS                     | fleet  | fleet  | business backup router
+WHMICROS                  | fleet  | fleet  |
+Burger Haven Backup       | fleet  | fleet  |
 # --- MAYBE equipment names (not police by name; the fleet words don't apply)
 DIRECT-AB12C_PJ-773       | maybe  | maybe  | Brother PocketJet ticket printer on Wi-Fi Direct
 DIRECT-XY9_PJ-883         | maybe  | maybe  |

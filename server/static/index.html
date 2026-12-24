@@ -425,6 +425,7 @@ async score(){
    <b>Police sightings</b>: an alert at the press (detected) or none (missed). <b>"Nothing there"</b> presses are usually made because something
    alerted, so they are not a false-alarm rate: which signatures collect them is (the Scorecard below).
    <b>No helper data</b>: a one-board build, or firmware from before the helper boards reported.
+   A miss made 30 s or less after an alert ended is <b>just missed</b>: it was heard and alerting, and gone by the press.
    These are counts of what you happened to mark, not a measured detection rate: police you never noticed are not here, and with a few dozen presses
    one more can move a percentage a lot. <b>Time to alert</b> is from the full record: seconds between the first frame the board recorded from a device
    and its alert - not from when it came within range, which nothing can measure.`)}
@@ -438,7 +439,7 @@ async score(){
    :'<p class="msg">Time to alert: needs drives with the full record.</p>'}
    ${pf.misses.length?`<details><summary>Missed sightings (${pf.misses.length})</summary><div class="scroll"><table><thead><tr><th>Drive</th><th>When</th><th>Speed</th><th>Listening</th><th>Why</th></tr></thead><tbody>
    ${pf.misses.map(e=>`<tr><td><a href="#drives/${e.drive}">${DN(e.drive)}</a> · ${e.presses.join(", ")}</td><td>${when(e.time)}</td><td>${e.mph!=null?Math.round(e.mph)+" mph":""}</td><td>${esc(e.setup)}</td>
-    <td>${esc(e.why)}${e.makers.length?` <span class="msg">(${e.makers.map(esc).join(", ")})</span>`:""}</td></tr>`).join("")}</tbody></table></div></details>`:""}
+    <td>${esc(e.why)}${e.ended_s!=null?` <span class="msg">(${esc(e.ended_label||"an alert")} ended ${e.ended_s} s before)</span>`:""}${e.makers.length?` <span class="msg">(${e.makers.map(esc).join(", ")})</span>`:""}</td></tr>`).join("")}</tbody></table></div></details>`:""}
    ${pf.false_alarms.length?`<details><summary>False alarms (${pf.false_alarms.length})</summary><div class="scroll"><table><thead><tr><th>Drive</th><th>When</th><th>Alerting on</th><th>Listening</th></tr></thead><tbody>
    ${pf.false_alarms.map(e=>`<tr><td><a href="#drives/${e.drive}">${DN(e.drive)}</a> · ${e.presses.join(", ")}</td><td>${when(e.time)}</td><td>${esc(e.lead||"")}</td><td>${esc(e.setup)}</td></tr>`).join("")}</tbody></table></div></details>`:""}</div>`;
   $("#score").innerHTML=perf+`${help(`Every signature that has alerted, and how its alerts lined up with your marks. One row per signature <i>and</i> what it

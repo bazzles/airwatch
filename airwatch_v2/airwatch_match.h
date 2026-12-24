@@ -174,9 +174,15 @@ static inline const SSIDTarget* matchSSID(const char* ssid, size_t* matchedIndex
   return best;
 }
 
+// What a silenced router is labelled (the journal and the review page say it).
+constexpr char FLEET_EMERGENCY[]  = "Fire/EMS/school";
+constexpr char FLEET_COMMERCIAL[] = "Commercial fleet";
+constexpr char FLEET_BUSINESS[]   = "Business router";
+
 struct IgnoredSSIDTarget {
   const char* pattern;
   MatchMode mode;
+  const char* label;     // FLEET_EMERGENCY, FLEET_COMMERCIAL or FLEET_BUSINESS
 };
 
 // Non-law-enforcement fleets (Fire, EMS, transit, schools) that often use
@@ -184,23 +190,36 @@ struct IgnoredSSIDTarget {
 // upper-cased SSID. A router broadcasting one of these is silenced unless
 // the same frame also carries a HIGH (police-specific) signature.
 //
-// Short patterns use WORD / TOKEN_END so they cannot fire inside ordinary
-// words: "EMS" must stand alone ("EMS-4", "COUNTY EMS", "EMS12") and so no
-// longer matches "SYSTEMS" or "ITEMS"; "MEDIC" matches "MEDIC7" and
-// "PARAMEDIC" but not "MEDICAL". A run-together name such as "HenricoEMS"
-// is NOT caught by the WORD rule: add it here as its own line if you see it.
+// Short patterns use TOKEN_START / WORD / TOKEN_END so they cannot fire inside
+// ordinary words: "EMS" must start a word ("EMS-4", "COUNTY EMS", "EMS12",
+// "EMSdata") and so never matches "SYSTEMS" or "ITEMS"; "MEDIC" matches "MEDIC7"
+// and "PARAMEDIC" but not "MEDICAL". A run-together name ending in it, such as
+// "HenricoEMS", is NOT caught: add it here as its own line if you see it.
+// Also by name, from the owner's drives (Dec 2026): ambulance fleets, commercial
+// vehicle fleets, and fixed business backup routers next to a place police were
+// seen (so the automatic quiet list could not take them). None was ever at a
+// police sighting as what was alerting.
 const IgnoredSSIDTarget ignoredSsidTargets[] = {
-  {"FIRE",      MATCH_SUBSTRING},   // e.g. "HenricoFire"
-  {"RESCUE",    MATCH_SUBSTRING},
-  {"AMBULANCE", MATCH_SUBSTRING},
-  {"TRANSIT",   MATCH_SUBSTRING},
-  {"SCHOOL",    MATCH_SUBSTRING},
-  {"EMS",       MATCH_WORD},
-  {"EMT",       MATCH_WORD},
-  {"BUS",       MATCH_WORD},
-  {"MEDIC",     MATCH_TOKEN_END},
-  {"ENGINE",    MATCH_TOKEN_END},   // "ENGINE12", not "ENGINEERING"
-  {"LADDER",    MATCH_TOKEN_END}
+  {"FIRE",      MATCH_SUBSTRING, FLEET_EMERGENCY},   // e.g. "HenricoFire"
+  {"RESCUE",    MATCH_SUBSTRING, FLEET_EMERGENCY},
+  {"AMBULANCE", MATCH_SUBSTRING, FLEET_EMERGENCY},
+  {"TRANSIT",   MATCH_SUBSTRING, FLEET_EMERGENCY},
+  {"SCHOOL",    MATCH_SUBSTRING, FLEET_EMERGENCY},
+  {"EMS",       MATCH_TOKEN_START, FLEET_EMERGENCY}, // "EMSdata" (6 alerts) too
+  {"EMT",       MATCH_WORD,      FLEET_EMERGENCY},
+  {"BUS",       MATCH_WORD,      FLEET_EMERGENCY},
+  {"MEDIC",     MATCH_TOKEN_END, FLEET_EMERGENCY},
+  {"ENGINE",    MATCH_TOKEN_END, FLEET_EMERGENCY},   // "ENGINE12", not "ENGINEERING"
+  {"LADDER",    MATCH_TOKEN_END, FLEET_EMERGENCY},
+  {"GMREPCR",   MATCH_PREFIX,    FLEET_EMERGENCY},   // ambulance reports (14 alerts, 7 drives)
+  {"RAA",       MATCH_EXACT,     FLEET_EMERGENCY},   // Richmond Ambulance Authority (6; a "nothing" press)
+  {"GOENERGY",  MATCH_PREFIX,    FLEET_COMMERCIAL},  // 40 alerts on 9 drives
+  {"LWTRANS",   MATCH_PREFIX,    FLEET_COMMERCIAL},  // followed for 1.9 km, a "nothing" press
+  {"NIFLEET",   MATCH_PREFIX,    FLEET_COMMERCIAL},
+  {"H2H-",      MATCH_PREFIX,    FLEET_COMMERCIAL},
+  {"WHUIS",     MATCH_EXACT,     FLEET_BUSINESS},    // a restaurant's backup routers
+  {"WHMICROS",  MATCH_EXACT,     FLEET_BUSINESS},
+  {"BURGER HAVEN", MATCH_PREFIX, FLEET_BUSINESS}
 };
 constexpr size_t NUM_IGNORED_SSID_TARGETS = sizeof(ignoredSsidTargets) / sizeof(ignoredSsidTargets[0]);
 
@@ -233,6 +252,11 @@ static inline int ignoredSsidRule(const char* ssidIn) {
 }
 
 static inline bool matchIgnoredSSID(const char* ssidIn) { return ignoredSsidRule(ssidIn) >= 0; }
+// The label for a silenced router with this (upper-cased) name.
+static inline const char* ignoredSsidLabel(const char* ssidIn) {
+  const int r = ignoredSsidRule(ssidIn);
+  return r >= 0 ? ignoredSsidTargets[r].label : FLEET_EMERGENCY;
+}
 
 // LOW name signatures that are police agencies, not equipment makers: like a
 // HIGH match, a fleet word in the same name never silences them ("SHERIFF-

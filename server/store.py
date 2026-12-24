@@ -157,6 +157,9 @@ _BT_BASE = bytes.fromhex("FB349B5F8000008000100000")
 
 # What the board writes in alerted=: only these tiers made a sound. QUIET and
 # IGNORED_FLEET were silenced, so they are neither "caught" nor a police hint.
+# "How it did": a press within this long of an alert ending counts as just missed
+# (heard and alerting, gone by the press: a fast pass), not as unheard.
+JUST_MISSED_S = 30
 ALERT_TIERS = ("HIGH", "LOW", "ECHO")
 BEEP_SQL = "('HIGH','LOW','ECHO')"     # the same, for queries: alerts that made a sound
 # Strongest first. SQL MAX(tier) compares the words alphabetically ("QUIET" >
@@ -581,6 +584,11 @@ LABELS = {
     "CalAmp fleet unit?": ("Vehicle telematics (fleet tracking, Wi-Fi)", "vehicle", True),
     "GRTC/Henrico unit": ("Fleet network (GRTC / Henrico)", "vehicle", False),
     "Fire/EMS/school": ("Fire / EMS / school fleet", "vehicle", False),
+    "Fire/EMS/school (silenced)": ("Fire / EMS / school fleet", "vehicle", False),
+    "Commercial fleet": ("Commercial vehicle fleet", "vehicle", False),
+    "Commercial fleet (silenced)": ("Commercial vehicle fleet", "vehicle", False),
+    "Business router": ("Business backup router", "building", False),
+    "Business router (silenced)": ("Business backup router", "building", False),
     # networks named after an agency: a building or a vehicle, the name alone can't say
     "VA State Police": (_E["agency"], "unknown", False), "VA State Police?": (_E["agency"], "unknown", True),
     "State Police": (_E["agency"], "unknown", False), "VA State Hotspot": (_E["agency"], "unknown", False),
@@ -2233,6 +2241,13 @@ class Store:
                 alert_lines.setdefault(l["mark_id"], []).append(l)
             # at a miss: was police-type gear heard that nothing alerted on (a vendor hint)?
             miss_ids = [m["id"] for m in marks if m["kind"] == "miss"]
+            # ... or had something alerted until moments before (an EARLIER line: its ago = since last heard)?
+            ended = {}
+            for part in _parts(miss_ids):
+                for l in c.execute(f"SELECT mark_id, label, ago_ms FROM lines WHERE kind = 'EARLIER' "
+                                   f"AND tier IN {BEEP_SQL} AND mark_id IN ({_qs(part)})", part):
+                    if l["ago_ms"] is not None and (l["mark_id"] not in ended or l["ago_ms"] < ended[l["mark_id"]][0]):
+                        ended[l["mark_id"]] = (l["ago_ms"], l["label"])
             hinted = {}
             for part in _parts(miss_ids):
                 for l in c.execute(f"SELECT mark_id, mac, cid, adv FROM lines WHERE kind IN ('WIFI','BLE') "
@@ -2270,7 +2285,12 @@ class Store:
             elif kind == "miss":
                 makers = sorted(set().union(*(hinted.get(m["id"], set()) for m in ms)))
                 st = info["setup"]
-                info["why"] = ("capture incomplete: can't be judged" if "incomplete" in st or "missing" in st
+                last = min((ended[m["id"]] for m in ms if m["id"] in ended), default=None)
+                info["ended_s"] = round(last[0] / 1000) if last else None
+                info["ended_label"] = last[1] if last else None
+                info["why"] = (f"just missed: an alert ended {JUST_MISSED_S} s or less before the press"
+                               if last and last[0] <= JUST_MISSED_S * 1000
+                               else "capture incomplete: can't be judged" if "incomplete" in st or "missing" in st
                                else "police-type maker heard, nothing alerted" if makers
                                else "nothing police-type heard")
                 info["makers"] = makers[:6]

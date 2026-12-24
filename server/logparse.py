@@ -68,7 +68,9 @@ def _speed(d):
 
 def _label(label):
     """The board's "Ignored Fleet" label, said plainly (older logs carry it)."""
-    return "Fire/EMS/school (silenced)" if label in ("Ignored Fleet", "Fire/EMS/school") else label
+    if label in ("Ignored Fleet", "Fire/EMS/school"):
+        return "Fire/EMS/school (silenced)"
+    return f"{label} (silenced)" if label in ("Commercial fleet", "Business router") else label
 
 
 def parse_marks(text):

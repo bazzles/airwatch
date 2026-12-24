@@ -750,7 +750,8 @@ _mode = {"MATCH_EXACT": "exact", "MATCH_PREFIX": "prefix", "MATCH_SUBSTRING": "s
 assert [(p, l, _cat[c], _mode[m]) for p, l, c, m in re.findall(
     r'\{"([^"]*)",\s*"([^"]*)",\s*(CAT_\w+),\s*(MATCH_\w+)\}', _tab("const SSIDTarget ssidTargets[]"))] == \
     [tuple(t) for t in _fl.SSID_TARGETS], "server/fleet.py SSID_TARGETS differs from airwatch_match.h"
-assert [(p, _mode[m]) for p, m in re.findall(r'\{"([^"]*)",\s*(MATCH_\w+)\}',
+_flab = dict(re.findall(r'constexpr char (FLEET_\w+)\[\]\s*=\s*"([^"]*)"', _h))
+assert [(p, _mode[m], _flab[l]) for p, m, l in re.findall(r'\{"([^"]*)",\s*(MATCH_\w+),\s*(FLEET_\w+)\}',
                                                _tab("const IgnoredSSIDTarget ignoredSsidTargets[]"))] == \
     [tuple(t) for t in _fl.FLEET_RULES], "server/fleet.py FLEET_RULES differs from airwatch_match.h"
 assert re.findall(r'"([^"]*)"', _tab("const char* const ignoredSsidExceptions[]").split("{", 1)[1]) == _fl.FLEET_EXCEPTIONS
@@ -1520,6 +1521,10 @@ with tempfile.TemporaryDirectory() as d:
         f.write('#MARK drive=400 mark=1 saw=POLICE type=NO_ALERT uptime=900s heard=1 obs_dropped=0 ble=on '
                 'time=2026-12-20T17:30:00Z lat=40.5 lon=-75.5 mph=30\n'
                 'WIFI 00:0B:A5:00:00:01 frames=B ch=6 rssi=-70 secs=3 ago=200ms first=3000ms\n'
+                '#MARK drive=400 mark=3 saw=POLICE type=NO_ALERT uptime=1300s heard=1 obs_dropped=0 ble=on '
+                'time=2026-12-20T17:36:40Z lat=40.55 lon=-75.55 mph=70\n'
+                'EARLIER 00:30:44:43:00:07 tier=LOW src=WIFI rssi=-75 ch=11 ago=12000ms seen=5 in_range_for=6s '
+                'beeped=yes label="Sierra AirLink" best=-75 why=[PRF_LO|]\n'
                 '#MARK drive=400 mark=2 saw=NOTHING type=DURING_ALERT uptime=1500s heard=1 obs_dropped=0 ble=on '
                 'time=2026-12-20T17:40:00Z lat=40.6 lon=-75.6 mph=30 alerting=LOW lead="Cradlepoint GW"\n'
                 'ALERT 00:30:44:43:00:09 tier=LOW src=WIFI rssi=-80 ch=149 ago=900ms seen=3 in_range_for=5s beeped=yes '
@@ -1533,9 +1538,12 @@ with tempfile.TemporaryDirectory() as d:
     _s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
     _s.ingest_all()
     _pf = _s.performance()
-    assert (_pf["police"], _pf["hit"], _pf["miss"], _pf["nothing"], _pf["false"]) == (1, 0, 1, 1, 1), _pf
+    assert (_pf["police"], _pf["hit"], _pf["miss"], _pf["nothing"], _pf["false"]) == (2, 0, 2, 1, 1), _pf
     assert _pf["by_setup"][0]["setup"] == "no helper data", _pf["by_setup"]
-    assert len(_pf["misses"]) == 1 and _pf["misses"][0]["why"] in _pf["miss_why"], _pf["misses"]
+    assert len(_pf["misses"]) == 2 and all(m["why"] in _pf["miss_why"] for m in _pf["misses"]), _pf["misses"]
+    _jm = next(m for m in _pf["misses"] if m["mark"] == 3)                 # an alert ended 12 s before the press
+    assert _jm["why"].startswith("just missed") and (_jm["ended_s"], _jm["ended_label"]) == (12, "Sierra AirLink"), _jm
+    assert not next(m for m in _pf["misses"] if m["mark"] == 1)["why"].startswith("just missed")
     assert _pf["delay"]["by_band"] == {"5 GHz": {"alerts": 1, "median_s": 4, "p90_s": 4, "over_5s": 0}}, _pf["delay"]
     assert _pf["false_alarms"][0]["lead"] == "Cradlepoint GW"
     del os.environ["AIRWATCH_DB"]

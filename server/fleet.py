@@ -59,19 +59,28 @@ SSID_TARGETS = [
     ('ARBITRATOR', 'Arbitrator Video', 'maybe', 'substring'),
     ('BODYWORN', 'BodyWorn Cam', 'maybe', 'substring'),
 ]
-# ignoredSsidTargets: (pattern, how it matches)
+# ignoredSsidTargets: (pattern, how it matches, the silenced router's label)
 FLEET_RULES = [
-    ('FIRE', 'substring'),
-    ('RESCUE', 'substring'),
-    ('AMBULANCE', 'substring'),
-    ('TRANSIT', 'substring'),
-    ('SCHOOL', 'substring'),
-    ('EMS', 'word'),
-    ('EMT', 'word'),
-    ('BUS', 'word'),
-    ('MEDIC', 'token_end'),
-    ('ENGINE', 'token_end'),
-    ('LADDER', 'token_end'),
+    ('FIRE', 'substring', 'Fire/EMS/school'),
+    ('RESCUE', 'substring', 'Fire/EMS/school'),
+    ('AMBULANCE', 'substring', 'Fire/EMS/school'),
+    ('TRANSIT', 'substring', 'Fire/EMS/school'),
+    ('SCHOOL', 'substring', 'Fire/EMS/school'),
+    ('EMS', 'token_start', 'Fire/EMS/school'),
+    ('EMT', 'word', 'Fire/EMS/school'),
+    ('BUS', 'word', 'Fire/EMS/school'),
+    ('MEDIC', 'token_end', 'Fire/EMS/school'),
+    ('ENGINE', 'token_end', 'Fire/EMS/school'),
+    ('LADDER', 'token_end', 'Fire/EMS/school'),
+    ('GMREPCR', 'prefix', 'Fire/EMS/school'),
+    ('RAA', 'exact', 'Fire/EMS/school'),
+    ('GOENERGY', 'prefix', 'Commercial fleet'),
+    ('LWTRANS', 'prefix', 'Commercial fleet'),
+    ('NIFLEET', 'prefix', 'Commercial fleet'),
+    ('H2H-', 'prefix', 'Commercial fleet'),
+    ('WHUIS', 'exact', 'Business router'),
+    ('WHMICROS', 'exact', 'Business router'),
+    ('BURGER HAVEN', 'prefix', 'Business router'),
 ]
 # ignoredSsidExceptions: blanked out before the fleet check
 FLEET_EXCEPTIONS = ['FIREWALL', 'FIRESTONE', 'FIREFOX', 'FIREFLY', 'FIRETV', 'FIRE TV', 'FIRESTICK', 'FIRE STICK', 'FIREPLACE', 'FIRESIDE', 'CAMPFIRE', 'BONFIRE', 'SPITFIRE', 'FIREBIRD', 'FIREBALL', 'FIREHOUSE SUBS']
@@ -122,7 +131,7 @@ def fleet_rule(text):
     if "FIRE" in s:
         for x in FLEET_EXCEPTIONS:
             s = s.replace(x, " " * len(x))
-    for p, how in FLEET_RULES:
+    for p, how, _label in FLEET_RULES:
         if matches(s, p, how):
             return p
     return None
