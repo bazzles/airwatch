@@ -164,6 +164,9 @@ _BT_BASE = bytes.fromhex("FB349B5F8000008000100000")
 # IGNORED_FLEET were silenced, so they are neither "caught" nor a police hint.
 # "How it did": a press within this long of an alert ending counts as just missed
 # (heard and alerting, gone by the press: a fast pass), not as unheard.
+# Automatic quiet near a place police were seen: a generic router heard there on
+# this many passes or more, and never what alerted at a police press.
+AT_POLICE_MIN_PASSES = 10
 JUST_MISSED_S = 30
 ALERT_TIERS = ("HIGH", "LOW", "ECHO")
 BEEP_SQL = "('HIGH','LOW','ECHO')"     # the same, for queries: alerts that made a sound
@@ -1818,8 +1821,11 @@ class Store:
         never POLICE; stationary (fixed(): 3+ drives within radius_m); on
         min_days different days; heard on min_ratio of the drives that passed its
         spot and could hear its band (_passes: a car that parks there only
-        sometimes fails this); not heard at or
-        within 500 m of a POLICE mark; never seen moving; not on the keep list.
+        sometimes fails this); not heard at or within 500 m of a POLICE mark -
+        unless it was heard on AT_POLICE_MIN_PASSES or more passes there and
+        neither it nor its other radios was what alerted at any police press (a
+        cruiser parked in the same place would be); never seen moving; not on
+        the keep list.
         Silent only within radius_m of its spot on the board, still logged, and
         it drops off by itself as soon as any of this stops being true."""
         keep = {k.upper() for k in keep}
@@ -1838,7 +1844,28 @@ class Store:
                 whys.setdefault(r["mac"], set()).add(r["why"] or "")
                 ssids.setdefault(r["mac"], set()).add(r["ssid"] or "")
             passes = self._passes(c)
-        risky = [f for f in fx if f["at_police"] or f["near_police_m"] is not None or f["tier"] == "HIGH"]
+            # What was alerting when "police" was pressed: never quieted, nor its other radios
+            police_ids = [m["id"] for m in self._marks(c) if m["saw_effective"] == "POLICE"]
+            alerted_at_police = set()
+            for part in _parts(police_ids):
+                alerted_at_police |= {r[0] for r in c.execute(
+                    f"SELECT DISTINCT mac FROM lines WHERE kind = 'ALERT' AND tier IN ('HIGH','LOW') "
+                    f"AND mark_id IN ({_qs(part)})", part)}
+
+        def led_police(mac):
+            return mac in alerted_at_police or any(mac_siblings(m, mac) for m in alerted_at_police)
+
+        def near_police_ok(f):
+            """Heard at / near a police press, but only as background: enough passes,
+            and never what alerted there."""
+            if not (f["at_police"] or f["near_police_m"] is not None):
+                return True
+            if led_police(f["mac"]):
+                return False
+            heard, _passed = self._heard_of_passed(f, passes, radius_m)
+            return len(heard) >= AT_POLICE_MIN_PASSES
+        risky = [f for f in fx if f["tier"] == "HIGH" or (f["at_police"] or f["near_police_m"] is not None)
+                 and not near_police_ok(f)]
         def cable_modem(mac):
             ls, ws, ns = labels.get(mac, set()), whys.get(mac, set()), ssids.get(mac, set()) - {""}
             return (ls == {CABLE_MODEM_LABEL}
@@ -1853,7 +1880,7 @@ class Store:
         out = []
         for f in fx:
             mac = f["mac"]
-            if (not f["stationary"] or f["tier"] != "LOW" or f["at_police"] or f["near_police_m"] is not None
+            if (not f["stationary"] or f["tier"] != "LOW" or not near_police_ok(f)
                     or mac in keep or mac in movers or not generic(mac)):
                 continue
             sibs = [m for m in labels if m != mac and mac_siblings(m, mac)]

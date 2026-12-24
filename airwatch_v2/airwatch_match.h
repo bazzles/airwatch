@@ -219,7 +219,10 @@ const IgnoredSSIDTarget ignoredSsidTargets[] = {
   {"H2H-",      MATCH_PREFIX,    FLEET_COMMERCIAL},
   {"WHUIS",     MATCH_EXACT,     FLEET_BUSINESS},    // a restaurant's backup routers
   {"WHMICROS",  MATCH_EXACT,     FLEET_BUSINESS},
-  {"BURGER HAVEN", MATCH_PREFIX, FLEET_BUSINESS}
+  {"BURGER HAVEN", MATCH_PREFIX, FLEET_BUSINESS},
+  {"OEMS",      MATCH_PREFIX,    FLEET_COMMERCIAL},  // "OEMS Plumcase": a "nothing" press (drive 204)
+  {"CLUB DEMONSTRATION", MATCH_PREFIX, FLEET_BUSINESS},   // in-store demo staff
+  {"H&R BLOCK", MATCH_PREFIX,    FLEET_BUSINESS}
 };
 constexpr size_t NUM_IGNORED_SSID_TARGETS = sizeof(ignoredSsidTargets) / sizeof(ignoredSsidTargets[0]);
 

@@ -81,6 +81,9 @@ FLEET_RULES = [
     ('WHUIS', 'exact', 'Business router'),
     ('WHMICROS', 'exact', 'Business router'),
     ('BURGER HAVEN', 'prefix', 'Business router'),
+    ('OEMS', 'prefix', 'Commercial fleet'),
+    ('CLUB DEMONSTRATION', 'prefix', 'Business router'),
+    ('H&R BLOCK', 'prefix', 'Business router'),
 ]
 # ignoredSsidExceptions: blanked out before the fleet check
 FLEET_EXCEPTIONS = ['FIREWALL', 'FIRESTONE', 'FIREFOX', 'FIREFLY', 'FIRETV', 'FIRE TV', 'FIRESTICK', 'FIRE STICK', 'FIREPLACE', 'FIRESIDE', 'CAMPFIRE', 'BONFIRE', 'SPITFIRE', 'FIREBIRD', 'FIREBALL', 'FIREHOUSE SUBS']

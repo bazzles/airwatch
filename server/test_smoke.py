@@ -1024,6 +1024,24 @@ with tempfile.TemporaryDirectory() as d:
         4, _R, extra=" from=37.50000,-77.50000 to=37.54500,-77.50000 moved=5000"))])
     assert _st.auto_quiet() == [], _st.auto_quiet()                     # it came along for 5 km: not a fixed router
     del os.environ["AIRWATCH_DB"]
+# Near a place police were seen: quieted only when heard there on 10+ passes and it
+# (or its other radio) was never what alerted at a police press.
+def _ws_police(n, alerting_mac, heard_mac):
+    return (f'#MARK drive={n} mark=1 saw=POLICE type=DURING_ALERT uptime=305s heard=2 lat=37.50010 lon=-77.50000 mph=20 '
+            f'time=2026-12-{n:02d}T15:00:05Z alerting=LOW lead="Cradlepoint"\n'
+            f'ALERT {alerting_mac} tier=LOW src=WIFI rssi=-60 ch=6 ago=500ms seen=9 in_range_for=20s beeped=yes '
+            f'label="Cradlepoint" best=-60 why=[PRF_LO|]\n'
+            f'WIFI {heard_mac} frames=B ch=6 rssi=-70 secs=5 ago=300ms first=9000ms\n')
+for _case, _drives, _alerting, _want in (("12 passes, a cruiser beside it", 12, "00:30:44:99:99:99", [_R]),
+                                          ("3 passes only", 3, "00:30:44:99:99:99", []),
+                                          ("it was the alert", 12, _R, []),
+                                          ("its other radio was the alert", 12, "00:30:44:11:22:34", [])):
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["AIRWATCH_DB"] = os.path.join(d, "wsp.db")
+        _st = _ws_store(d, [("alerts", _ws_alert(n, _R)) for n in range(1, _drives + 1)]
+                        + [("marks", _ws_police(20, _alerting, _R))])
+        assert [e["mac"] for e in _st.auto_quiet()] == _want, (_case, _st.auto_quiet())
+        del os.environ["AIRWATCH_DB"]
 _V = "00:0A:0B:11:22:33"
 def _ws_press(n, mac, label, ssid, why, kind="ALERT"):
     return (f'#MARK drive={n} mark=1 saw=POLICE type=DURING_ALERT uptime=305s heard=0 lat=37.50010 lon=-77.50000 mph=60 '

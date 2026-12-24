@@ -171,7 +171,9 @@ const WPSTarget wpsTargets[] = {
   // name (the network names "DIRECT-..._PJ-773" are in airwatch_match.h). MAYBE.
   {"PJ-773",      "PocketJet printer", CAT_LOW_CONF,  MATCH_SUBSTRING},
   {"PJ-883",      "PocketJet printer", CAT_LOW_CONF,  MATCH_SUBSTRING},
-  {"PANASONIC",   "Panasonic HW",      CAT_LOW_CONF,  MATCH_SUBSTRING},   // LOW: TVs, cameras, printers
+  // ("PANASONIC" anywhere in WPS was here, as "Panasonic HW": 5 alerts, never at
+  // any of 25 police sightings - car head units and TVs. Removed Dec 2026;
+  // Toughbook / Toughpad below still match.)
   {"MOTOROLA",    "Motorola Device HW",CAT_LOW_CONF,  MATCH_SUBSTRING},   // LOW: Motorola-brand home gateways
   {"AXON",        "Axon System HW",    CAT_HIGH_CONF, MATCH_TOKEN_START},  // not "JAXONS-LAPTOP", "MAXON"
   {"WATCHGUARD",  "WatchGuard HW",     CAT_HIGH_CONF, MATCH_SUBSTRING}

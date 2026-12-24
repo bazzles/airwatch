@@ -520,7 +520,11 @@ constexpr size_t   WATCH_MAX                  = 32;
 constexpr uint32_t WATCH_REFRESH_MS           = 250;
 constexpr size_t HEADER_QUEUE_SIZE            = 64;
 constexpr size_t BLE_QUEUE_SIZE               = 24;
-constexpr size_t RAW_IE_MAX                   = 1024;   // was 512: drives showed 2-21 longer frames cut off each
+// 1536 (was 1024, before that 512): 53 of 64 presses still had longer frames cut
+// (ie_over, up to 21 a press), and WPS - where a laptop's maker and model are -
+// often sits at the end. ~0.5 KB more per waiting frame (the queue is in PSRAM).
+// The 5 GHz board's frames stay at its link limit (LINK_MAX_PAYLOAD).
+constexpr size_t RAW_IE_MAX                   = 1536;
 // Preserve up to four trailer bytes so application-side parsing can decide
 // whether the ESP-IDF delivery included an FCS instead of discarding it early.
 constexpr size_t RAW_IE_CAPTURE_MAX           = RAW_IE_MAX + 4;
@@ -865,9 +869,9 @@ struct MgmtIeEvent {
   uint16_t    ieLen;
   uint8_t     ieData[RAW_IE_CAPTURE_MAX];
 };
-// Copied into the queue (mgmtIeQueueCap slots: 48 x ~1.1 KB in PSRAM, or 10 in
+// Copied into the queue (mgmtIeQueueCap slots: 48 x ~1.6 KB in PSRAM, or 10 in
 // internal RAM) from a static buffer in the Wi-Fi callback - never the stack.
-static_assert(sizeof(MgmtIeEvent) <= 1100, "MgmtIeEvent exceeds safe boundary limit");
+static_assert(sizeof(MgmtIeEvent) <= 1650, "MgmtIeEvent exceeds safe boundary limit");
 
 struct BleEvent {
   uint8_t     mac[6];      // most-significant byte first, like a Wi-Fi MAC
