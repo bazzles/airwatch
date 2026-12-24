@@ -907,7 +907,9 @@ class Store:
     def forget_mark(self, drive, mark, uptime=None, emptied=()):
         """One mark deleted from the review page: it, its lines and its notes."""
         if uptime is None:
-            return self._forget("drive = ? AND mark = ?", (drive, mark), None,
+            # the press only: a 3-minute sample has numbers of its own, and one with
+            # the same number stayed in the logs while its row was deleted here
+            return self._forget("drive = ? AND mark = ? AND saw IS NOT 'AUTO'", (drive, mark), None,
                                 "drive = ? AND mark = ?", (drive, mark), emptied)
         return self._forget("drive = ? AND mark = ? AND uptime = ?", (drive, mark, uptime), None,
                             "drive = ? AND mark = ?", (drive, mark), emptied)

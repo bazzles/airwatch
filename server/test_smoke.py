@@ -583,6 +583,12 @@ with tempfile.TemporaryDirectory() as d:
         _site = _rpc(4, "tools/call", {"name": "get_device", "arguments": {"mac": "24:62:CE:00:00:08"}})["result"]
         assert "near-home" in _site["content"][0]["text"] and "40.40000" not in _site["content"][0]["text"]
         assert _rpc(5, "tools/call", {"name": "nope"})["error"]["code"] == -32602
+        # a long answer is cut with where to go on, and offset= gives the rest: nothing is out of reach
+        _whole = _rpc(6, "tools/call", {"name": "get_device", "arguments": {"mac": "00:25:DF:00:00:01"}})["result"]["content"][0]["text"]
+        _tail = _rpc(7, "tools/call", {"name": "get_device", "arguments": {"mac": "00:25:DF:00:00:01", "offset": 10}})["result"]["content"][0]["text"]
+        assert _tail.startswith(_whole[10:]) and f"of {len(_whole)})" in _tail, _tail[-80:]
+        assert all("offset" in t["inputSchema"]["properties"] and t["annotations"]["openWorldHint"]
+                   for t in _rpc(8, "tools/list")["result"]["tools"])
         # positions as bare number pairs (track points) are hidden and the JSON stays valid
         _chk = subprocess.run([_sys.executable, "-c",
             "import importlib.util, json; s = importlib.util.spec_from_file_location('m', %r); m = importlib.util.module_from_spec(s); "
@@ -1399,6 +1405,12 @@ with tempfile.TemporaryDirectory() as d:
     assert b"junk" not in _cs
     _cs = _bm.car_secrets(b"", "accord", b'#define HOME_STATIC_IP \\\n  "192.0.2.10"\n')   # a continued #define
     assert re.search(rb'#define HOME_STATIC_IP\s+"192\.0\.2\.10"\n', _cs), _cs
+    # ... and a failed build's compiler output never carries what secrets.h holds
+    _sec = b'#define HOME_WIFI_PASSWORD "hunter2-wifi"\n  #define UPLOAD_TOKEN "tok\\"en9"\n#define OLED_TALL 1\n#define QUIET_ROUTERS "00:30:44:12:34:56@37.12345,-77.12345"\n'
+    _out = _bm.scrub('secrets.h:3: error: expected ; in WiFi.begin("home", "hunter2-wifi") / "tok\\"en9" tok"en9 at 37.12345,-77.12345 size 1', _sec)
+    assert "hunter2" not in _out and "en9" not in _out and "37.12345" not in _out, _out
+    assert "<HOME_WIFI_PASSWORD>" in _out and "<UPLOAD_TOKEN>" in _out and "size 1" in _out, _out
+    assert _bm.scrub("plain error", b"") == "plain error"
     _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
 print("cars: own drive ranges, renumbered on arrival, per-car drive sync and builds, labels, delete, builder")

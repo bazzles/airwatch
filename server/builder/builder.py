@@ -127,6 +127,26 @@ def log(msg):
     print(f"{now().replace('T', ' ')} {msg}", flush=True)
 
 
+def scrub(text, secrets):
+    """Compiler output without what secrets.h holds: an error in a line that
+    uses a setting quotes that line, or the macro's expansion, and this text
+    goes to status.json, the review page, the MCP server and the container's
+    log. Every quoted value of 4 characters or more is replaced by its name,
+    and so is each entry of a list (6 or more)."""
+    for m in re.finditer(rb'^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)[ \t]+(.*)$', secrets or b"", re.M):
+        name = m.group(1).decode("ascii", "replace")
+        for v in re.findall(rb'"((?:[^"\\]|\\.)*)"', m.group(2)):
+            for value in {v, v.replace(b'\\"', b'"').replace(b"\\\\", b"\\")}:
+                value = value.decode("utf-8", "replace")
+                if len(value) >= 4:
+                    text = text.replace(value, f"<{name}>")
+                # a list (QUIET_ROUTERS: address@place; ...) may be quoted in part
+                for part in re.split(r"[;@\s]+", value):
+                    if len(part) >= 6 and part != value:
+                        text = text.replace(part, f"<{name}>")
+    return text
+
+
 def run(*cmd, cwd=None, timeout=1800):
     p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
     if p.returncode != 0:
@@ -269,8 +289,9 @@ def build_target(t, secrets):
         if not image or len(image) > t["slot"]:
             raise RuntimeError(f"firmware is {len(image)} bytes; a slot holds {t['slot']}")
     except Exception as e:
-        status("failed", out, build=build, chip=t["chip"], error=str(e)[-1500:])
-        log(f"{t['name']}: build {build} FAILED - it keeps the previous one\n{e}")
+        why = scrub(str(e), secrets if t["secrets"] else b"")[-1500:]
+        status("failed", out, build=build, chip=t["chip"], error=why)
+        log(f"{t['name']}: build {build} FAILED - it keeps the previous one\n{why}")
         return False
     finally:
         # the copy with your passwords is not kept around
