@@ -164,6 +164,7 @@ Pins for the XIAO ESP32-S3.
 Three-board version (a second XIAO for Bluetooth, an S3, C3 or C6, and a
 XIAO ESP32-C5 for 5 GHz, side by side on one perfboard; same pins for the parts above):
 [docs/perfboard.md](docs/perfboard.md). Bench tests for the new boards: [bench/](bench/).
+A printed circuit board of the same build (rev B, not ordered yet): [pcb/](pcb/).
 
 Notes:
 - If the board reports "power dipped (brownout)" after a restart, add a 470 µF
