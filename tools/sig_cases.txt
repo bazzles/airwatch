@@ -65,6 +65,9 @@ modem "123456" "MotorolaAP" -> yes
 modem "APX NEXT" "" -> no
 modem "SB" "" -> no
 modem "SBGX" "" -> no
+modem "MG7550" "" -> yes
+modem "MG90" "" -> no
+modem "MG755" "" -> no
 wps "MAXON-NAS" -> -
 wps "CRADLEPOINT IBR900" -> Cradlepoint HW LOW
 wps "PANASONIC TOUGHBOOK CF-33" -> Panasonic Toughbook HIGH

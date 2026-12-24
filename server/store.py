@@ -2241,10 +2241,12 @@ class Store:
                 alert_lines.setdefault(l["mark_id"], []).append(l)
             # at a miss: was police-type gear heard that nothing alerted on (a vendor hint)?
             miss_ids = [m["id"] for m in marks if m["kind"] == "miss"]
-            # ... or had something alerted until moments before (an EARLIER line: its ago = since last heard)?
+            # ... or had something alerted until moments before? At a press with nothing alerting,
+            # the board writes what it heard in the last 30 s as ALERT and older as EARLIER (both
+            # with ago = since last heard): either kind.
             ended = {}
             for part in _parts(miss_ids):
-                for l in c.execute(f"SELECT mark_id, label, ago_ms FROM lines WHERE kind = 'EARLIER' "
+                for l in c.execute(f"SELECT mark_id, label, ago_ms FROM lines WHERE kind IN ('ALERT', 'EARLIER') "
                                    f"AND tier IN {BEEP_SQL} AND mark_id IN ({_qs(part)})", part):
                     if l["ago_ms"] is not None and (l["mark_id"] not in ended or l["ago_ms"] < ended[l["mark_id"]][0]):
                         ended[l["mark_id"]] = (l["ago_ms"], l["label"])

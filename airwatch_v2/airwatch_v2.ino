@@ -1921,13 +1921,14 @@ static void parseRawIEsSingle(const uint8_t* data, size_t len, IeParseResult& ou
         // "Motorola" fields from matching (wpsConsumerModem).
         bool consumerModem = false;
         {
-          char model[MAX_WPS_LEN + 1] = "", name[MAX_WPS_LEN + 1] = "";
+          // model name and model number: a SURFboard can put "SBG6700AC" in either
+          char model[MAX_WPS_LEN + 1] = "", number[MAX_WPS_LEN + 1] = "", name[MAX_WPS_LEN + 1] = "";
           size_t o = 4;
           while (o + 4 <= tagLen) {
             const uint16_t t = (static_cast<uint16_t>(tagPayload[o]) << 8) | tagPayload[o + 1];
             const uint16_t l = (static_cast<uint16_t>(tagPayload[o + 2]) << 8) | tagPayload[o + 3];
             if (o + 4 + l > tagLen) break;
-            char* dst = (t == 0x1023) ? model : (t == 0x1011) ? name : nullptr;
+            char* dst = (t == 0x1023) ? model : (t == 0x1024) ? number : (t == 0x1011) ? name : nullptr;
             if (dst) {
               const size_t c = (l > MAX_WPS_LEN) ? MAX_WPS_LEN : l;
               memcpy(dst, tagPayload + o + 4, c);
@@ -1936,7 +1937,7 @@ static void parseRawIEsSingle(const uint8_t* data, size_t len, IeParseResult& ou
             }
             o += 4 + l;
           }
-          consumerModem = wpsConsumerModem(model, name);
+          consumerModem = wpsConsumerModem(model, name) || wpsConsumerModem(number, nullptr);
         }
 
         size_t subOffset = 4;
@@ -5191,7 +5192,9 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
     s.quiet    = (isQuietSsid && s.ssidSeen) || isQuietMac(event.addr2, false) || atSite ||
                  dashcamV300(event.addr2, ssidMatch) || (s.ssidSeen && sonyTvWnc(prefixMatch2, ssidText));
     s.ssid     = s.ssidSeen ? ssidText : nullptr;   // its own name, not one it is asking for
-    s.asked    = (event.frameType == WIFI_PKT_MGMT && event.subtype == 0x04 && ssidText && ssidText[0])
+    // The name it asked for, or joined (association / reassociation request): the
+    // journal's asked= says which name made it alert.
+    s.asked    = (event.frameType == WIFI_PKT_MGMT && (event.subtype == 0x04 || joinFrame) && ssidText && ssidText[0])
                      ? ssidText : nullptr;
     s.wps      = wpsMatch ? wpsText : nullptr;
 

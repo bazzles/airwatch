@@ -1523,7 +1523,7 @@ with tempfile.TemporaryDirectory() as d:
                 'WIFI 00:0B:A5:00:00:01 frames=B ch=6 rssi=-70 secs=3 ago=200ms first=3000ms\n'
                 '#MARK drive=400 mark=3 saw=POLICE type=NO_ALERT uptime=1300s heard=1 obs_dropped=0 ble=on '
                 'time=2026-12-20T17:36:40Z lat=40.55 lon=-75.55 mph=70\n'
-                'EARLIER 00:30:44:43:00:07 tier=LOW src=WIFI rssi=-75 ch=11 ago=12000ms seen=5 in_range_for=6s '
+                'ALERT 00:30:44:43:00:07 tier=LOW src=WIFI rssi=-75 ch=11 ago=12000ms seen=5 in_range_for=6s '
                 'beeped=yes label="Sierra AirLink" best=-75 why=[PRF_LO|]\n'
                 '#MARK drive=400 mark=2 saw=NOTHING type=DURING_ALERT uptime=1500s heard=1 obs_dropped=0 ble=on '
                 'time=2026-12-20T17:40:00Z lat=40.6 lon=-75.6 mph=30 alerting=LOW lead="Cradlepoint GW"\n'
