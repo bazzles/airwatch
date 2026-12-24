@@ -13,7 +13,10 @@ never holds up the others): airwatch_bt/ -> bt.bin + bt.json (Bluetooth board:
 a XIAO ESP32-S3, -C3 or -C6) and airwatch_c5/ -> c5.bin + c5.json (5 GHz board,
 XIAO ESP32-C5). The Bluetooth board is built for the chip the main board last
 reported (the receiver keeps it in board_bt.json): swap boards and the next
-build is for the new one, within a minute of the main board saying so. They have no network and no secrets: the main board fetches them
+build is for the new one, within a minute of the main board saying so. Each
+chip's build has its own files (bt for the S3, bt-c3, bt-c6) and stays when
+another chip is built, so two cars with different Bluetooth boards do not
+replace each other's build. They have no network and no secrets: the main board fetches them
 at home (/firmware?board=bt|c5) and passes them on over the wires between the
 boards. Their build name: <short commit of the last change in that folder>.<4 hex of the
 toolchain>.
@@ -107,7 +110,10 @@ def resolve(t):
         return t
     chip = bt_chip()
     fqbn, slot = BT_CHIPS[chip]
-    return {**t, "chip": chip, "fqbn": fqbn, "slot": slot, "name": f"{t['name']} ({chip.upper()})"}
+    # its own files per chip (the receiver's bt_target() names them the same); one status for the page
+    out = t["out"] if chip == "s3" else f"{t['out']}-{chip}"
+    return {**t, "chip": chip, "fqbn": fqbn, "slot": slot, "name": f"{t['name']} ({chip.upper()})",
+            "out": out, "status": t["out"]}
 
 
 try:
@@ -258,6 +264,7 @@ def check_once():
 
 def build_target(t, secrets):
     sketch_dir, out = t["sketch"], t["out"]
+    st = t.get("status", out)               # the status file's name (the Bluetooth board: one for all its chips)
     commit = run("git", "log", "-1", "--abbrev=7", "--format=%h", "--", sketch_dir, cwd=SRC)
     subject = run("git", "log", "-1", "--format=%s", "--", sketch_dir, cwd=SRC)
     # the build flags and the toolchain are part of the name: a build made
@@ -266,12 +273,12 @@ def build_target(t, secrets):
     inputs = (secrets if t["secrets"] else b"") + b"|" + salt.encode()
     build = f"{commit}.{hashlib.sha256(inputs).hexdigest()[:4]}"
     if build == current_build(out):
-        status("up to date", out, build=build, chip=t["chip"])
+        status("up to date", st, build=build, chip=t["chip"])
         log(f"{t['name']}: {build} already built")
         return True
 
     log(f"{t['name']}: building {build}: {subject}")
-    status("building", out, build=build, chip=t["chip"])
+    status("building", st, build=build, chip=t["chip"])
     sketch = os.path.join(BUILD, sketch_dir)
     out_dir = os.path.join(BUILD, "out-" + out)
     shutil.rmtree(sketch, ignore_errors=True)
@@ -290,7 +297,7 @@ def build_target(t, secrets):
             raise RuntimeError(f"firmware is {len(image)} bytes; a slot holds {t['slot']}")
     except Exception as e:
         why = scrub(str(e), secrets if t["secrets"] else b"")[-1500:]
-        status("failed", out, build=build, chip=t["chip"], error=why)
+        status("failed", st, build=build, chip=t["chip"], error=why)
         log(f"{t['name']}: build {build} FAILED - it keeps the previous one\n{why}")
         return False
     finally:
@@ -307,7 +314,7 @@ def build_target(t, secrets):
     write_json(f"{out}.json", {"build": build, "md5": hashlib.md5(image).hexdigest(), "size": len(image),
                                "built_at": now(), "commit": commit, "message": subject, "chip": t["chip"]})
     shutil.rmtree(out_dir, ignore_errors=True)
-    status("built", out, build=build, chip=t["chip"])
+    status("built", st, build=build, chip=t["chip"])
     where = "the board installs it" if t["secrets"] else "the main board passes it on"
     log(f"{t['name']}: built {build} ({len(image):,} bytes): {where} when it next gets home")
     return True

@@ -231,6 +231,60 @@ with tempfile.TemporaryDirectory() as d:
     assert _bld.bt_chip() == "c6"
     del os.environ["AIRWATCH_BT_CHIP"]
 
+    # Two cars whose Bluetooth boards are different chips: each chip's build has its own
+    # files, so one car's check no longer makes the other's build disappear (there was one
+    # bt.bin, rebuilt for whichever chip had asked last).
+    assert [receiver.bt_target(c) for c in ("s3", "c3", "c6")] == ["bt", "bt-c3", "bt-c6"]
+    for _chip in _bld.BT_CHIPS:                    # the builder writes where the receiver reads
+        os.environ["AIRWATCH_BT_CHIP"] = _chip
+        t = _bld.resolve(_bld.TARGETS[1])
+        assert (t["out"], t["status"], t["chip"]) == (receiver.bt_target(_chip), "bt", _chip), t
+    del os.environ["AIRWATCH_BT_CHIP"]
+    assert "status" not in _bld.resolve(_bld.TARGETS[2]) and _bld.resolve(_bld.TARGETS[2])["out"] == "c5"
+    bt_s3, bt_c6 = b"\xe9" + os.urandom(2000), b"\xe9" + os.urandom(2100)
+    for _name, _img, _build, _chip in (("bt", bt_s3, "eee5555.0a0a", "s3"), ("bt-c6", bt_c6, "ddd4444.0b0b", "c6")):
+        with open(os.path.join(d, "firmware", _name + ".bin"), "wb") as f:
+            f.write(_img)
+        with open(os.path.join(d, "firmware", _name + ".json"), "w") as f:
+            json.dump({"build": _build, "md5": hashlib.md5(_img).hexdigest(), "size": len(_img), "chip": _chip}, f)
+    for _ in range(2):                             # one car, then the other, and again: each gets its own
+        code, body, h = get("/firmware?board=bt&chip=c6&have=old1.0a0a")
+        assert code == 200 and body == bt_c6 and h["X-Build"] == "ddd4444.0b0b"
+        assert json.loads(get("/api/firmware")[1])["bt"]["build"] == "ddd4444.0b0b"     # the page: the chip that asked last
+        code, body, h = get("/firmware?board=bt&chip=s3&have=old1.0a0a")
+        assert code == 200 and body == bt_s3 and h["X-Build"] == "eee5555.0a0a"
+        assert json.loads(get("/api/firmware")[1])["bt"]["build"] == "eee5555.0a0a"
+    assert get("/firmware?board=bt&chip=c6&have=ddd4444.0b0b")[0] == 204
+    assert get("/firmware?board=bt&chip=s3&have=eee5555.0a0a")[0] == 204
+    assert get("/firmware?board=bt&chip=c3&have=old1.0a0a")[0] == 404      # none built for the C3 yet
+    assert get("/firmware?board=bt&have=old1.0a0a")[1] == bt_s3            # an old main board: the S3's
+
+    # Updates are signed, HMAC-SHA256 over the image: X-Sig with the token, and with
+    # AIRWATCH_UPDATE_KEY set also X-Sig-Key with that key (a board built with UPDATE_KEY
+    # takes nothing without it; one built without still checks X-Sig, so the build that
+    # brings the key in installs).
+    import hmac as _hm
+    assert receiver.UPDATE_KEY == ""
+    code, body, h = get("/firmware?have=dev")
+    assert code == 200 and h["X-Sig"] == _hm.new(b"t0ken", image, hashlib.sha256).hexdigest() and len(h["X-Sig"]) == 64
+    assert h["X-Sig-Key"] is None                                          # no key set: only the token's
+    assert get("/firmware?board=bt&chip=c6&have=x")[2]["X-Sig"] == _hm.new(b"t0ken", bt_c6, hashlib.sha256).hexdigest()
+    assert get("/firmware?have=abc1234.beef")[2]["X-Sig"] is None          # nothing sent, nothing signed
+    # RFC 4231, test case 2: plain HMAC-SHA256, as the board's mbedtls works it out
+    assert receiver.firmware_sig(b"what do ya want for nothing?", "Jefe") == \
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    receiver.UPDATE_KEY = "Jefe"
+    h = get("/firmware?have=dev")[2]
+    assert h["X-Sig-Key"] == _hm.new(b"Jefe", image, hashlib.sha256).hexdigest()
+    assert h["X-Sig"] == _hm.new(b"t0ken", image, hashlib.sha256).hexdigest()   # both: see above
+    h = get("/firmware?board=bt&chip=s3&have=x")[2]                        # the helpers' builds too
+    assert h["X-Sig-Key"] == _hm.new(b"Jefe", bt_s3, hashlib.sha256).hexdigest()
+    receiver.UPDATE_KEY = ""
+    # a key that is not ASCII: as UTF-8, as the board's compiler stores it
+    assert receiver.firmware_sig(b"x", "cl\u00e9") == _hm.new("cl\u00e9".encode("utf-8"), b"x", hashlib.sha256).hexdigest()
+    assert receiver.firmware_sig(b"x", "") == ""                           # no key: no header
+    print("firmware: a build per Bluetooth chip side by side; updates carry a signature")
+
     # quiet list: add, re-add (replaces), remove; refused without the page's header
     def post(body, header=True):
         req = urllib.request.Request(base + "/api/quiet", data=json.dumps(body).encode(), method="POST",

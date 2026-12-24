@@ -21,6 +21,9 @@ services:
       # the stack will not start without them, and the receiver refuses the old
       # example values. AIRWATCH_TOKEN = UPLOAD_TOKEN in airwatch_v2/secrets.h.
       AIRWATCH_TOKEN: ${AIRWATCH_TOKEN:?set AIRWATCH_TOKEN in .env (openssl rand -hex 24)}
+      # Optional (.env): a key of their own for signing firmware updates, the same
+      # value as UPDATE_KEY in secrets.h. Empty: they are signed with the token only.
+      AIRWATCH_UPDATE_KEY: ${AIRWATCH_UPDATE_KEY:-}
       # Password for the review page (any user name works): without it the page
       # and its data are not served (the logs show where you drive and park).
       # The boards' uploads and updates use the token either way.

@@ -76,7 +76,7 @@ jobs:
       - name: Compile (no extra flags, as the builder and the Arduino IDE do; build_opt.h switches BLE 5 on, or it stops)
         run: arduino-cli compile --fqbn "$FQBN" --warnings default airwatch_v2
 
-      - name: Link test (CRC and frame reader, with AddressSanitizer)
+      - name: Link test (CRC, frame reader, cut-off frames and update answers, with AddressSanitizer)
         if: matrix.config == 'no-secrets' && !cancelled()
         run: |
           g++ -std=c++17 -O1 -fsanitize=address,undefined -o /tmp/link_test tools/link_test.cpp
@@ -146,6 +146,12 @@ jobs:
         run: |
           g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/checkpoint_test tools/checkpoint_test.cpp
           /tmp/checkpoint_test
+
+      - name: Firmware files, update signatures, example passwords (airwatch_guard.h against tools/guard_test.cpp)
+        if: matrix.config == 'no-secrets' && !cancelled()
+        run: |
+          g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/guard_test tools/guard_test.cpp
+          /tmp/guard_test
 
       - name: Compressed logs (airwatch_zlog.h against tools/zlog_test.cpp, with miniz, the ROM's library)
         if: matrix.config == 'no-secrets' && !cancelled()

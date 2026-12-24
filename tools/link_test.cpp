@@ -4,6 +4,10 @@
 // 1. The CRC matches the bit-by-bit CRC-16/CCITT-FALSE (and its check value).
 // 2. Frames come through in order through noise, fake frame starts and
 //    corrupted frames: every good frame, no bad one, no memory errors.
+// 3. A frame cut off on the wire: idle() gives up on it, so the frames after
+//    it arrive at once, and a whole frame that was held back is not lost.
+// 4. An update's answers: a late or impossible one is not taken for the answer
+//    waited for.
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -57,6 +61,92 @@ static int run(int fakeStarts) {
   return (next == sent.size() && extra <= 3) ? 0 : 1;
 }
 
+// A frame cut off, then nothing: what follows must not wait for 1,200 more bytes.
+static int cutOff() {
+  static uint8_t big[LINK_MAX_PAYLOAD + LINK_OVERHEAD], small[64], inner[64];
+  static uint8_t data[LINK_UPD_CHUNK];
+  for (size_t i = 0; i < sizeof(data); ++i) data[i] = static_cast<uint8_t>(i * 7);
+  LinkUpdData h{4096};
+  const size_t nBig = linkEncode(big, LINK_UPD_DATA, LINK_ROLE_BT, &h, sizeof(h), data, sizeof(data));
+  LinkConfig c{};
+  c.flags = LINK_CFG_FAST;
+  const size_t nSmall = linkEncode(small, LINK_CONFIG, LINK_ROLE_ALL, &c, sizeof(c));
+  static LinkParser ps;
+  int configs = 0, others = 0;
+  auto on = [&](const LinkParser& q) {
+    if (q.type() == LINK_CONFIG && q.len() == sizeof(LinkConfig) && q.payload()[0] == LINK_CFG_FAST) ++configs;
+    else ++others;
+  };
+  // 1. the first 300 bytes of a piece, then settings frames
+  for (size_t i = 0; i < 300; ++i) ps.feed(big[i], on);
+  if (!ps.midFrame()) { printf("cut off: not waiting in the middle of a frame\n"); return 1; }
+  for (size_t i = 0; i < nSmall; ++i) ps.feed(small[i], on);
+  if (configs != 0) { printf("cut off: the test no longer shows the wait\n"); return 1; }   // held back, as before
+  const uint32_t badBefore = ps.badFrames;
+  ps.idle(on);
+  if (configs != 1 || others != 0 || ps.midFrame() || ps.badFrames == badBefore) {
+    printf("cut off: after idle() %d settings frames (1 expected), %d others\n", configs, others);
+    return 1;
+  }
+  for (size_t i = 0; i < nSmall; ++i) ps.feed(small[i], on);        // and the next one arrives at once
+  if (configs != 2) { printf("cut off: the frame after idle() did not arrive\n"); return 1; }
+  ps.idle(on);                                                       // between frames: nothing to do
+  if (configs != 2 || others != 0) { printf("idle() between frames did something\n"); return 1; }
+  // 2. a false start inside a false start, each hiding the real frame behind it
+  const uint8_t fake[] = {0xA5, 0x5A, 0x33, 0x01, 0xB0, 0x04};      // "1,200 bytes follow"
+  for (uint8_t b : fake) ps.feed(b, on);
+  for (uint8_t b : fake) ps.feed(b, on);
+  const size_t nInner = linkEncode(inner, LINK_CONFIG, LINK_ROLE_ALL, &c, sizeof(c));
+  for (size_t i = 0; i < nInner; ++i) ps.feed(inner[i], on);
+  ps.feed(0xA5, on);                                                 // and a lone start byte at the end
+  ps.idle(on);
+  if (configs != 3 || others != 0 || ps.midFrame()) { printf("cut off: a frame behind two false starts was lost\n"); return 1; }
+  // 3. cut off at every length, random contents after: never a memory error, always back to "between frames"
+  srand(11);
+  for (size_t cut = 1; cut < nBig; cut += 37) {
+    for (size_t i = 0; i < cut; ++i) ps.feed(big[i], on);
+    const int g = rand() % 40;
+    for (int k = 0; k < g; ++k) ps.feed(rand() % 4 == 0 ? 0xA5 : rand() % 4 == 1 ? 0x5A : rand() & 0xFF, on);
+    ps.idle(on);
+    if (ps.midFrame()) { printf("cut off at %zu: still in the middle of a frame\n", cut); return 1; }
+    const int before = configs;
+    for (size_t i = 0; i < nSmall; ++i) ps.feed(small[i], on);
+    if (configs != before + 1) { printf("cut off at %zu: the next frame did not arrive\n", cut); return 1; }
+  }
+  // 4. the whole piece still arrives when nothing is cut
+  for (size_t i = 0; i < nBig; ++i) ps.feed(big[i], on);
+  if (others != 1) { printf("a whole piece did not arrive\n"); return 1; }
+  printf("cut-off frames: given up after a pause, what follows arrives at once, nothing behind them lost\n");
+  return 0;
+}
+
+static int answers() {
+  const uint32_t size = 5000;
+  auto r = [](uint8_t code, uint32_t off) { return LinkUpdReply{code, off}; };
+  const bool ok =
+      // after BEGIN: ready is at 0; a late "got up to 2048" from an earlier try is not it
+      linkBeginSays(r(LINK_UPD_OK, 0)) == LINK_SAYS_GO && linkBeginSays(r(LINK_UPD_OK, 2048)) == LINK_SAYS_WAIT &&
+      linkBeginSays(r(LINK_UPD_ERR, 0)) == LINK_SAYS_STOP && linkBeginSays(r(LINK_UPD_DONE, 0)) == LINK_SAYS_STOP &&
+      // after the piece 1024..2047: taken (2048), not taken (1024), back to an earlier one (0)
+      linkDataSays(r(LINK_UPD_OK, 2048), 1024, 1024) == LINK_SAYS_GO &&
+      linkDataSays(r(LINK_UPD_OK, 1024), 1024, 1024) == LINK_SAYS_GO &&
+      linkDataSays(r(LINK_UPD_OK, 0), 1024, 1024) == LINK_SAYS_GO &&
+      // more than it was ever sent: not believed (it used to move the sender forward)
+      linkDataSays(r(LINK_UPD_OK, 2049), 1024, 1024) == LINK_SAYS_WAIT &&
+      linkDataSays(r(LINK_UPD_OK, size), 1024, 1024) == LINK_SAYS_WAIT &&
+      linkDataSays(r(LINK_UPD_OK, 0xFFFFFFFFu), 1024, 1024) == LINK_SAYS_WAIT &&
+      linkDataSays(r(LINK_UPD_OK, size), 4096, size - 4096) == LINK_SAYS_GO &&       // the last, short piece
+      linkDataSays(r(LINK_UPD_ERR, 1024), 1024, 1024) == LINK_SAYS_STOP &&
+      // after END: a late answer to the last piece is not "refused"
+      linkEndSays(r(LINK_UPD_OK, size), size) == LINK_SAYS_WAIT && linkEndSays(r(LINK_UPD_OK, 4096), size) == LINK_SAYS_WAIT &&
+      linkEndSays(r(LINK_UPD_DONE, size), size) == LINK_SAYS_GO &&
+      linkEndSays(r(LINK_UPD_DONE, 4096), size) == LINK_SAYS_STOP &&                 // installed something else
+      linkEndSays(r(LINK_UPD_BADMD5, size), size) == LINK_SAYS_STOP && linkEndSays(r(LINK_UPD_ERR, 0), size) == LINK_SAYS_STOP;
+  if (!ok) { printf("update answers wrong\n"); return 1; }
+  printf("update answers: a late or impossible one is not the answer waited for\n");
+  return 0;
+}
+
 int main() {
   srand(3);
   static uint8_t b[1300];
@@ -78,5 +168,5 @@ int main() {
     return 1;
   }
   printf("Bluetooth board: stands in only while up, listening and hearing\n");
-  return run(0) | run(1);
+  return run(0) | run(1) | cutOff() | answers();
 }
