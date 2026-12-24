@@ -26,6 +26,14 @@ int main() {
   check(driveNumberAfter(241, 241, T - 3600, 0), 0, "same number, no clock: left alone");
   check(driveNumberAfter(5, 0, 0, T), 0, "a receiver with no drives yet");
   check(driveNumberAfter(5, 0xFFFFFFFFu, 0, T), 0, "a nonsense reply");
+  // what the uploads say about records written before the number changed
+  uint32_t was = 0, now = 0;
+  check(parseDriveMap("1 241\n", was, now) && was == 1 && now == 241, 1, "the saved change is read back");
+  check(parseDriveMap("", was, now), 0, "an empty file: nothing to say");
+  check(parseDriveMap("241", was, now), 0, "half a line (power cut while saving)");
+  check(parseDriveMap("0 241", was, now), 0, "no drive 0");
+  check(parseDriveMap("241 241", was, now), 0, "no change is no change");
+  check(parseDriveMap(nullptr, was, now), 0, "no text");
   if (wrong) { std::printf("%d wrong\n", wrong); return 1; }
   std::printf("drive number: a new or erased board carries on after the receiver's last drive; every case right\n");
   return 0;

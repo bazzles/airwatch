@@ -135,6 +135,12 @@ jobs:
           g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/entry_test tools/entry_test.cpp
           /tmp/entry_test
 
+      - name: Still in range when the power goes (airwatch_checkpoint.h against tools/checkpoint_test.cpp)
+        if: matrix.config == 'no-secrets' && !cancelled()
+        run: |
+          g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/checkpoint_test tools/checkpoint_test.cpp
+          /tmp/checkpoint_test
+
       - name: Compressed logs (airwatch_zlog.h against tools/zlog_test.cpp, with miniz, the ROM's library)
         if: matrix.config == 'no-secrets' && !cancelled()
         run: |

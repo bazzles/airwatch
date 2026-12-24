@@ -27,3 +27,13 @@ constexpr size_t samplesFloorBytes(size_t total, size_t markReserve) {
 constexpr bool heardLongAgo(uint32_t now, uint32_t lastHeard, uint32_t windowMs) {
   return static_cast<int32_t>(now - lastHeard) >= static_cast<int32_t>(windowMs);
 }
+
+// The log partition would not open. Erasing it is right for a new board and
+// wrong for one with a drive's marks on it: one bad read while the engine
+// cranks must not cost them. So a partition that has opened before is erased
+// only after it failed on this many power-ups in a row (each tried more than
+// once); until then the board runs without its log and says so.
+constexpr uint8_t LOG_ERASE_AFTER_STARTS = 3;
+static inline bool logMayErase(bool openedBefore, uint8_t failedStarts) {
+  return !openedBefore || failedStarts >= LOG_ERASE_AFTER_STARTS;
+}
