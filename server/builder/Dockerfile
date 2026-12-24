@@ -35,6 +35,10 @@ RUN arduino-cli core update-index --additional-urls "$ESP32_INDEX" \
                             "Adafruit BusIO@1.17.4" "Adafruit SSD1306@2.5.17" "NimBLE-Arduino@2.6.0" \
  && rm -rf /root/.arduino15/staging
 
+# Runs as root: the toolchain above is installed under /root, your secrets.h
+# is mounted as whoever owns it, and ./data/firmware is shared with the
+# receiver. docker-compose.yml drops every capability but the two for files
+# and forbids new privileges. Not read-only: it clones and compiles in /work.
 WORKDIR /app
 COPY builder.py ./
 CMD ["python3", "-u", "builder.py"]
