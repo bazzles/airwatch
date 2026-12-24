@@ -647,6 +647,9 @@ constexpr uint8_t  LOG_WARN_PERCENT           = 80;     // screen and console sa
 
 // --- Home Wi-Fi maintenance mode (see header) ---
 constexpr uint32_t HOME_SETTLE_MS             = 3000;    // home heard this long before joining
+// ... except right after power-on: the car can't have driven past the end of
+// the street yet, so home heard at HOME_JOIN_RSSI or better is joined at once.
+constexpr uint32_t HOME_BOOT_JOIN_MS          = 60000;
 constexpr uint32_t HOME_GAP_MS                = 15000;   // silent this long = no longer "at home"
 constexpr int8_t   HOME_MIN_RSSI              = -85;     // ignore it when this faint
 constexpr uint32_t HOME_RELEASE_MS            = 30000;   // no GPS fix: not heard this long re-arms it
@@ -9059,7 +9062,8 @@ static void homeTick(uint32_t now) {
   if (!stoppedNow) stoppedSince = 0;
   else if (stoppedSince == 0) stoppedSince = now;
   const bool heardNow = haveSeen && (now - lastSeen) < HOME_GAP_MS;
-  const bool settled  = streak && (now - streakStart) >= HOME_SETTLE_MS;
+  const uint32_t settleMs = (now < HOME_BOOT_JOIN_MS && homeBeaconRssi >= HOME_JOIN_RSSI) ? 0 : HOME_SETTLE_MS;
+  const bool settled  = streak && (now - streakStart) >= settleMs;
   homePosLearn(now, heardNow ? homeBeaconRssi : -127);   // parked next to your Wi-Fi: this is home
 
   // Why it is not joining, written to the home log once each time the reason

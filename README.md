@@ -369,7 +369,11 @@ position decides:
 The rules below apply when there's no GPS fix (a garage, a cold start).
 
 **At home.** When the board has heard your home network for about 3 s, it pauses
-Wi-Fi listening (Bluetooth keeps running) and joins it. It goes straight to the
+Wi-Fi listening (Bluetooth keeps running) and joins it. In the first minute
+after power-on it joins on the first beacon it hears at a decent signal (-78
+dBm or better): the car can't have driven past the end of the street yet. Once
+joined, it uploads the logs first, then fetches the quiet list, then checks for
+a firmware update (and only then updates the helper boards). It goes straight to the
 strongest access point it just heard, with no scan of every channel (it falls
 back to a full scan if that hasn't worked in 6 s). A MAYBE alert, or a quiet
 router near where you park, never delays this. A POLICE alert does only while
