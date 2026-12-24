@@ -28,6 +28,10 @@ int main() {
   check(heardLongAgo(600000, 600120, W), false, "heard after this now was taken");
   check(heardLongAgo(10, 0xFFFFFFF0u, W), false, "across the 49-day wrap: just heard");
   check(heardLongAgo(W, 0xFFFFFFF0u, W), true, "across the wrap: gone");
+  check(logMayErase(false, 1), true, "a new board: prepared on first use");
+  check(logMayErase(true, 1), false, "one bad start: the logs are kept");
+  check(logMayErase(true, LOG_ERASE_AFTER_STARTS - 1), false, "still kept");
+  check(logMayErase(true, LOG_ERASE_AFTER_STARTS), true, "broken for good: started again");
   if (wrong) { std::printf("%d wrong\n", wrong); return 1; }
   std::puts("log room and the full record's gone test: every case right");
   return 0;

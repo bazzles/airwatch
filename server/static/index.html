@@ -300,6 +300,8 @@ async home(){
   const probs=boardProblems(fw,dr,rs,hl,ar);
   if(probs.length)probs.forEach(p=>add(p.bad?"!":"•",p.bad?"bad":"warn",p.html,"board","board"));
   else add("✓","ok",`Board: all good (${fwCurrent(fw)?"firmware current, ":""}no crashes, power dips or lost frames lately).`,"board","board");
+  // an upload the board has already deleted its copy of, that is not in any view here
+  if((s.unread||[]).length)add("!","bad",`<b>${s.unread.length} upload file${s.unread.length>1?"s":""} could not be read</b> into the index, so ${s.unread.length>1?"they are":"it is"} missing from every view (the file${s.unread.length>1?"s are":" is"} kept; the server log says why): ${s.unread.slice(0,3).map(esc).join(", ")}${s.unread.length>3?" …":""}.`,"board","board");
   const sd=s.samples||0;
   $("#home").innerHTML=`<div class="card"><b>Needs you</b>${needs.join("")}
    ${newDrives.length||newMarks.length||!seen?`<p class="msg" style="margin:8px 0 0"><button class="b" id="seenall">mark everything as seen</button></p>`:""}</div>

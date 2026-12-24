@@ -243,6 +243,7 @@
 #include "airwatch_p2p.h"    // a Wi-Fi Direct device's name (also tested on a PC)
 #include "airwatch_match.h"  // pattern matcher and the fleet rules (also tested on a PC)
 #include "airwatch_room.h"   // room on the log partition (also tested on a PC)
+#include "airwatch_checkpoint.h"  // what is still in range is saved before the power can go (also tested on a PC)
 
 // Home Wi-Fi details live in secrets.h, next to this file, so they are never
 // part of this sketch when it is shared. No secrets.h = no maintenance mode.
@@ -1050,6 +1051,7 @@ struct TrackedDevice {
   char        wps[MAX_WPS_LEN + 1];             // WPS field that matched (journal: wps=)
   int8_t      bestRssi;        // strongest direct signal this encounter (-127 = none)
   bool        journaled;       // this encounter's alert is already in the journal
+  uint32_t    journalCheckAt;  // millis() of its last "still in range" journal line (0 = none): airwatch_checkpoint.h
   bool        hasPos;          // posLat/posLon valid: where its signal was strongest
   float       posLat;
   float       posLon;
@@ -2877,13 +2879,25 @@ static void alertTick(uint32_t now) {
   // after this pass's new alerts have been announced (below): a flash write
   // must never hold up the beep for something that has just appeared (PR #2).
   TrackedDevice* toJournal = nullptr;
+  // One that has not ended: a "still in range" line (ongoing=yes) when the car
+  // has just stopped, and now and then while it lasts (airwatch_checkpoint.h).
+  // The power goes with the ignition, and an alert in range at that moment
+  // (or one that never went quiet) used to leave no line at all. The receiver
+  // keeps the latest line per alert, so the finished one replaces it.
+  TrackedDevice* toCheckpoint = nullptr;
+  static uint32_t stopSince = 0;          // stood still (GPS) since; 0 = moving, or no fix
+  if (!stoppedWithFix(now)) stopSince = 0;
+  else if (stopSince == 0)  stopSince = now ? now : 1;
 #endif
   for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
     TrackedDevice& d = deviceCache[i];
 #if ENABLE_MARK_LOG
-    if (!toJournal && d.valid && !d.journaled && !d.suppressed && d.announcedTier != TIER_NONE &&
-        (now - d.lastSeen) >= PRESENCE_TIMEOUT_MS) {
-      toJournal = &d;
+    if (d.valid && !d.journaled && !d.suppressed && d.announcedTier != TIER_NONE) {
+      if ((now - d.lastSeen) >= PRESENCE_TIMEOUT_MS) {
+        if (!toJournal) toJournal = &d;
+      } else if (!toCheckpoint && checkpointDue(now, d.firstSeen, d.journalCheckAt, stopSince)) {
+        toCheckpoint = &d;
+      }
     }
 #endif
     if (!d.valid || d.suppressed || d.tier == TIER_NONE) continue;
@@ -2920,6 +2934,9 @@ static void alertTick(uint32_t now) {
   if (toJournal) {
     toJournal->journaled = true;
     journalAlert(*toJournal, now);
+  } else if (toCheckpoint) {              // one flash write a pass, and a finished alert first
+    toCheckpoint->journalCheckAt = now ? now : 1;
+    journalAlert(*toCheckpoint, now, true);
   }
 #endif
 
@@ -3733,7 +3750,8 @@ static void markLogSetPercent(size_t used) {
 }
 
 // This drive's number from now on (and the next drive's is one more). Lines
-// already written this drive keep the number they were written with.
+// already written this drive keep the number they were written with; the
+// receiver renumbers them on upload (driveMapSet).
 // The drive counter is written to a copy and renamed over the old one, so a
 // power dip (cranking the engine right after power-on) leaves the old number or
 // the new one, never an empty file: an empty one read back as drive 1, and
@@ -3764,8 +3782,75 @@ static bool setDriveNumber(uint32_t n) {
   return writeBootCount(bootCount);
 }
 
+// Records written under a drive number that was changed afterwards
+// (airwatch_drive.h): sent with every upload until the logs have all gone up.
+#define DRIVE_MAP_PATH "/drivemap.txt"
+static uint32_t driveMapWas = 0, driveMapNow = 0;   // 0: nothing to tell the receiver
+
+static void driveMapLoad() {
+  driveMapWas = driveMapNow = 0;
+  File f = LittleFS.open(DRIVE_MAP_PATH, FILE_READ);
+  if (!f) return;
+  char text[32];
+  const size_t n = f.readBytes(text, sizeof(text) - 1);
+  f.close();
+  text[n] = '\0';
+  if (!parseDriveMap(text, driveMapWas, driveMapNow)) driveMapWas = driveMapNow = 0;
+}
+
+[[maybe_unused]] static void driveMapSet(uint32_t was, uint32_t now) {
+  if (driveMapWas && driveMapWas != was)
+    Console.printf("[DRIVE] records still on the board as drive %lu will not be renumbered (one change is kept)\n",
+                   static_cast<unsigned long>(driveMapWas));
+  File f = LittleFS.open(DRIVE_MAP_PATH, FILE_WRITE);
+  if (f) { f.printf("%lu %lu\n", static_cast<unsigned long>(was), static_cast<unsigned long>(now)); f.close(); }
+  driveMapWas = was;                    // in memory even if the file failed: this arrival's uploads still say it
+  driveMapNow = now;
+}
+
+[[maybe_unused]] static void driveMapClear() {
+  if (!driveMapWas) return;
+  driveMapWas = driveMapNow = 0;
+  LittleFS.remove(DRIVE_MAP_PATH);
+}
+
+// Opens the log partition. It is erased ("formatted") on first use, and
+// otherwise only when it has failed to open on several power-ups in a row
+// (airwatch_room.h): it used to be erased on any failure, so one bad read
+// took every mark, alert and the full record not yet uploaded with it.
+static bool logErased = false;           // this start erased a partition that had held logs
+static bool logMount() {
+  Preferences p;
+  const bool nvs = p.begin("logfs", false);
+  const bool openedBefore = nvs && p.getBool("ok", false);
+  bool up = LittleFS.begin(false);
+  for (int i = 0; !up && openedBefore && i < 2; ++i) {   // a dip while the engine cranks: try again shortly
+    delay(300);
+    up = LittleFS.begin(false);
+  }
+  if (!up) {
+    const uint8_t failed = static_cast<uint8_t>(std::min<int>((nvs ? p.getUChar("fails", 0) : 0) + 1, 255));
+    if (logMayErase(openedBefore, failed)) {
+      up = LittleFS.begin(true);
+      logErased = up && openedBefore;
+      if (logErased) Console.printf("[LOG] storage would not open on %u starts in a row: erased, starting again\n",
+                                    static_cast<unsigned>(failed));
+    } else {
+      p.putUChar("fails", failed);
+      Console.printf("[LOG] storage would not open (start %u of %u before it is erased): nothing is saved this drive, "
+                     "what is on it is kept\n", static_cast<unsigned>(failed), static_cast<unsigned>(LOG_ERASE_AFTER_STARTS));
+    }
+  }
+  if (up && nvs) {
+    if (!openedBefore) p.putBool("ok", true);
+    if (p.getUChar("fails", 0)) p.putUChar("fails", 0);
+  }
+  if (nvs) p.end();
+  return up;
+}
+
 static void markLogBegin() {
-  markLogReady = LittleFS.begin(true);   // formats the data partition on first use
+  markLogReady = logMount();
   if (!markLogReady) return;
   markLogRefreshUsage();
   zlogReady();                           // the self-test, now rather than at the first mark
@@ -3774,6 +3859,15 @@ static void markLogBegin() {
   if (!bootCount) bootCount = readBootCount(BOOT_COUNT_TMP_PATH);   // the rename never happened
   ++bootCount;
   writeBootCount(bootCount);
+  driveMapLoad();
+  if (logErased) {                       // on the review page's Board tab, with the crashes and power dips
+    File f = LittleFS.open(RESET_LOG_PATH, FILE_APPEND);
+    if (f) {
+      f.printf("drive=%lu log storage would not open on %u starts in a row: erased, logs not yet uploaded are gone\n",
+               static_cast<unsigned long>(bootCount), static_cast<unsigned>(LOG_ERASE_AFTER_STARTS));
+      f.close();
+    }
+  }
 }
 
 // Appends one mark to the log:
@@ -4106,8 +4200,10 @@ static void seenRecord(size_t slot, uint32_t now, uint8_t why) {
   ++seenPending.lines;
 }
 
-// Ended stays (and progress lines for long ones); all = everything still open too.
-static void seenSweep(uint32_t now, bool all) {
+// Ended stays (and progress lines for long ones); all = everything still open
+// too. stopped = the car has just come to a stop: a progress line for every
+// stay still open that has none, or an old one (airwatch_checkpoint.h).
+static void seenSweep(uint32_t now, bool all, bool stopped = false) {
   if (!recentIndex || !recentTable) return;
   for (size_t i = 0; i < recentCap; ++i) {
     const RecentIndex& x = recentIndex[i];
@@ -4117,7 +4213,8 @@ static void seenSweep(uint32_t now, bool all) {
     const bool gone = heardLongAgo(now, x.lastSeen, MARK_WINDOW_MS);
     if (gone)      seenRecord(i, now, SEEN_ENDED);
     else if (all)  seenRecord(i, now, SEEN_LAST);
-    else if ((now - (r.seenWrittenAt ? r.seenWrittenAt : r.firstSeen)) >= SEEN_ONGOING_MS)
+    else if (stopped ? seenStopLineDue(now, r.seenWrittenAt)
+                     : (now - (r.seenWrittenAt ? r.seenWrittenAt : r.firstSeen)) >= SEEN_ONGOING_MS)
       seenRecord(i, now, SEEN_ONGOING);
   }
 }
@@ -4171,12 +4268,22 @@ static void seenTick(uint32_t now) {
   static uint32_t lastSweep = 0, lastBlock = 0;
   if (!timeReached(now, lastSweep + SEEN_SWEEP_MS)) return;
   lastSweep = now;
-  seenSweep(now, false);
+  // The car has stopped, and the power may go any moment (it goes with the
+  // ignition): what is still in range gets its line now, and the block is
+  // written now instead of within the minute. Once per stop, and every
+  // SEEN_STOP_REPEAT_MS while it stands (airwatch_checkpoint.h). It used to
+  // lose everything in range at switch-off, and up to a minute before it.
+  static uint32_t stopSince = 0, lastStopSave = 0;
+  if (!stoppedWithFix(now)) stopSince = 0;
+  else if (stopSince == 0)  stopSince = now ? now : 1;
+  const bool stopSave = driveLeftHome && seenStopDue(now, stopSince, lastStopSave);
+  if (stopSave) lastStopSave = now ? now : 1;
+  seenSweep(now, false, stopSave);
   if (!driveLeftHome) {                     // still at home: held back (see driveLeftHome)
     if (seenPending.size() >= SEEN_FLUSH_BYTES) seenDropParked();   // parked a long time
     return;
   }
-  if (seenPending.size() && (seenPending.size() >= SEEN_FLUSH_BYTES || timeReached(now, lastBlock + SEEN_FLUSH_MS))) {
+  if (seenPending.size() && (stopSave || seenPending.size() >= SEEN_FLUSH_BYTES || timeReached(now, lastBlock + SEEN_FLUSH_MS))) {
     lastBlock = now;
     seenWriteBlock(now);
   }
@@ -8093,9 +8200,13 @@ static bool uploadFile(const char* path, const char* kind, bool zblocks = false)
     f = LittleFS.open(path, FILE_READ);
     if (!f) return false;
   }
-  char url[200];
-  snprintf(url, sizeof(url), "%s?kind=%s&drive=%lu&mac=%s&car=%s", UPLOAD_URL, kind,
-           static_cast<unsigned long>(bootCount), WiFi.macAddress().c_str(), CAR_NAME);
+  char url[240];
+  int urlLen = snprintf(url, sizeof(url), "%s?kind=%s&drive=%lu&mac=%s&car=%s", UPLOAD_URL, kind,
+                        static_cast<unsigned long>(bootCount), WiFi.macAddress().c_str(), CAR_NAME);
+  // records in this file written before the drive number changed: the receiver renumbers them
+  if (driveMapWas && urlLen > 0 && static_cast<size_t>(urlLen) < sizeof(url))
+    snprintf(url + urlLen, sizeof(url) - urlLen, "&was=%lu&now=%lu",
+             static_cast<unsigned long>(driveMapWas), static_cast<unsigned long>(driveMapNow));
   HTTPClient http;
   http.setTimeout(10000);     // 10 s with nothing moving: give up (the files are kept for next time)
   if (!http.begin(url)) { if (f) f.close(); free(z); return false; }
@@ -8213,6 +8324,7 @@ static bool uploadOnArrival(uint32_t now) {
     if (!uploadLog(RESET_LOG_PATH, RESETS_PENDING_PATH, "resets")) break;
   for (int pass = 0; pass < 2 && ok; ++pass)
     if (!uploadLog(HOME_LOG_PATH, HOME_LOG_PENDING_PATH, "homelog")) break;
+  if (ok && !seenLeft) driveMapClear();   // nothing under the old drive number is left on the board
   markLogRefreshUsage();
   showNotice(ok ? "UPLOADED" : "UPLOAD FAIL",
              !ok ? "kept, retry next time" : seenLeft ? "full record kept" : "logs cleared", millis());
@@ -8251,9 +8363,11 @@ static void syncDriveNumber() {
   const uint32_t next = driveNumberAfter(bootCount, last, at, bootAt);
   if (!next) return;
   const uint32_t was = bootCount;
-  if (setDriveNumber(next))
+  if (setDriveNumber(next)) {
+    driveMapSet(was, next);             // what this drive already wrote says "was": the uploads say so
     Console.printf("[DRIVE] the receiver already has drive %lu: this is drive %lu now (this board had counted %lu)\n",
                    static_cast<unsigned long>(last), static_cast<unsigned long>(next), static_cast<unsigned long>(was));
+  }
 }
 
 // The review page's Quiet list: saved on the board when it changed, used at once.
@@ -9469,6 +9583,8 @@ void setup() {
   if (!markLogReady) {
     Console.println(F("[INIT] Mark log storage failed - marks will not be saved"));
     showNotice("LOG FAILED", "marks will not save", millis());
+  } else if (logErased) {
+    showNotice("LOG ERASED", "it would not open", millis());
   }
 #endif
 

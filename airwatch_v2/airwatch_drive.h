@@ -36,3 +36,16 @@ static uint32_t driveNumberAfter(uint32_t current, uint32_t last, uint32_t at, u
   if (current == last && bootAt && at && at + 60 < bootAt) return last + 1;
   return 0;
 }
+
+// Records written before the number changed keep the old one (they are already
+// in the log, some of it compressed), so the board tells the receiver with
+// every upload, "was=<old>&now=<new>", until those logs have all gone up; the
+// receiver files them under the new number. Kept in a small file, "<was> <now>",
+// because an upload that fails is tried again on a later drive.
+static bool parseDriveMap(const char* text, uint32_t& was, uint32_t& now) {
+  unsigned long w = 0, n = 0;
+  if (!text || std::sscanf(text, "%lu %lu", &w, &n) != 2 || !w || !n || w == n) return false;
+  was = static_cast<uint32_t>(w);
+  now = static_cast<uint32_t>(n);
+  return true;
+}

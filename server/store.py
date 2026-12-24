@@ -20,7 +20,7 @@ import time
 import fleet
 import logparse
 
-SCHEMA_VERSION = 14   # 14: net= (a network's channel width and security)
+SCHEMA_VERSION = 15   # 15: notes are kept by file and line, not by their text
 # (the full record's table, seen, is new in the same layout: created on start, nothing to rebuild)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -39,7 +39,12 @@ CREATE INDEX IF NOT EXISTS lines_mac ON lines(mac);
 CREATE INDEX IF NOT EXISTS lines_mark ON lines(mark_id);
 CREATE INDEX IF NOT EXISTS lines_kind ON lines(kind, tier);
 CREATE INDEX IF NOT EXISTS marks_saw ON marks(saw);
-CREATE TABLE IF NOT EXISTS notes(drive INT, mark INT, saw TEXT, text TEXT, raw TEXT UNIQUE);
+-- One row per #NOTE line of a file (src, line). Not unique by text: the board's
+-- notes carry no time, so POLICE, NOTHING, POLICE on one mark has the same
+-- text twice, and the last one is the answer.
+CREATE TABLE IF NOT EXISTS notes(drive INT, mark INT, saw TEXT, text TEXT, raw TEXT, src TEXT, line INT,
+  UNIQUE(src, line));
+CREATE INDEX IF NOT EXISTS notes_mark ON notes(drive, mark);
 CREATE TABLE IF NOT EXISTS alerts(
   id INTEGER PRIMARY KEY, drive INT, up INT, time TEXT, tier TEXT, src TEXT, mac TEXT,
   best INT, ch INT, dur INT, seen INT, label TEXT, ssid TEXT, lat REAL, lon REAL, mph REAL,
@@ -784,6 +789,7 @@ class Store:
         self._inflight = {}               # key -> (stamp, Event): being computed right now (cached)
         self._cache_lock = threading.Lock()
         self._busy = 0                    # uploads accepted but not indexed yet (busy_enter/exit)
+        self.unread = {}                  # upload file -> why it could not be indexed (see ingest)
         self._busy_cv = threading.Condition()
         # AIRWATCH_DB: keep the index on a local disk when data/ is on NFS or
         # SMB (SQLite's WAL mode needs local file locking). It is rebuilt from
@@ -863,7 +869,7 @@ class Store:
     def ingest_all(self):
         n = 0
         for path in sorted(glob.glob(os.path.join(self.data, "*", "*.log")), key=self._file_time):
-            n += self.ingest(path)
+            n += self.ingest(path)             # never raises: one unreadable file must not stop the start
         if n:
             self.log(f"index: read {n} new upload file(s)")
         with self.lock, self.db() as c:          # an index built before the repair existed
@@ -940,6 +946,24 @@ class Store:
         return n
 
     def ingest(self, path):
+        """Reads one upload file into the index. Returns 1 if it was new. A file
+        that cannot be read is logged and listed in self.unread (the board has
+        already deleted its copy, so this must be seen), and is tried again at
+        the next start: the file itself is kept either way."""
+        try:
+            n = self._ingest(path)
+        except Exception as e:
+            first = path not in self.unread
+            self.unread[path] = f"{type(e).__name__}: {e}"
+            if first:
+                self.log(f"index: could not read {path}: {self.unread[path]}")
+                with self._cache_lock:        # the summary names it
+                    self._gen += 1
+            return 0
+        self.unread.pop(path, None)
+        return n
+
+    def _ingest(self, path):
         name = os.path.basename(path)
         kind = ("marks" if "_marks" in name else "alerts" if "_alerts" in name
                 else "samples" if "_samples" in name else "seen" if "_seen" in name else None)
@@ -992,8 +1016,9 @@ class Store:
                           None if bad_ie else l["fp"], l["net"], l["apch"],
                           0 if bad_ie else int(l["hidden"]), l["raw"])
                          for l in m["lines"]])
-                c.executemany("INSERT OR IGNORE INTO notes(drive,mark,saw,text,raw) VALUES(?,?,?,?,?)",
-                              [(n["drive"], n["mark"], n["saw"], n["text"], n["raw"]) for n in notes])
+                c.executemany("INSERT OR IGNORE INTO notes(drive,mark,saw,text,raw,src,line) VALUES(?,?,?,?,?,?,?)",
+                              [(n["drive"], n["mark"], n["saw"], n["text"], n["raw"], path, n["line"])
+                               for n in notes])
             else:
                 c.executemany(
                     # REPLACE: an alert journaled again (it came back, or rose to HIGH) keeps its latest line
@@ -1062,6 +1087,8 @@ class Store:
                 "files": c.execute("SELECT COUNT(*) FROM files").fetchone()[0],
                 "samples": c.execute("SELECT COUNT(*) FROM marks WHERE saw='AUTO'").fetchone()[0],
                 "vendors_loaded": bool(self.vendors.mac),
+                # uploads saved but not in the index (name only: the folder is the server's business)
+                "unread": sorted(os.path.basename(p) for p in self.unread),
             }
 
     # A helper board's capture over a drive is incomplete (the review page says so,

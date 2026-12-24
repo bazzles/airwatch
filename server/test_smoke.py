@@ -1548,3 +1548,67 @@ with tempfile.TemporaryDirectory() as d:
     assert _pf["false_alarms"][0]["lead"] == "Cradlepoint GW"
     del os.environ["AIRWATCH_DB"]
 print("performance: hits, misses and why, false alarms, time to alert; equipment family and known-unit evidence")
+
+# Data that must not be lost. A damaged line (a number far too long, a header cut
+# off when the board's storage filled) costs that line, never the file or the
+# server's start; a file that still cannot be read is named in the summary; a
+# correction made twice on the board keeps the last answer; and what a board
+# wrote before its drive number changed on arrival is filed under the new one.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "loss.db")
+    day = os.path.join(d, "2026-12-24")
+    os.makedirs(day)
+    with open(os.path.join(day, "100000_drive9_marks.log"), "w") as f:
+        f.write('#MARK drive=9 mark=99999999999999999999999 saw=POLICE type=NO_ALERT uptime=10s heard=0\n'
+                'WIFI 00:0B:A5:00:00:09 frames=B ch=6 rssi=-70 secs=3 ago=200ms first=3000ms\n'
+                '#MARK drive=9 mark=1 saw=POLICE type=DURING_ALERT uptime=100s heard=99999999999999999999999 '
+                'time=2026-12-24T12:00:00Z lat=40.5 lon=-75.5 mph=30\n'
+                'WIFI 00:0B:A5:00:00:01 frames=B ch=6 rssi=-70 secs=3 ago=200ms first=3000ms\n'
+                '#NOTE drive=9 mark=1 saw=POLICE\n#NOTE drive=9 mark=1 saw=NOTHING\n#NOTE drive=9 mark=1 saw=POLICE\n'
+                '#NOTE mark=1 saw=NOTHING\n'
+                '#MARK dri')
+    with open(os.path.join(day, "100001_drive9_alerts.log"), "w") as f:
+        f.write('A drive=9 up=99999999999999999999999 time=2026-12-24T12:00:00Z tier=LOW src=WIFI mac=00:30:44:43:00:09 '
+                'best=-80 ch=6 dur=10 seen=3 label="Cradlepoint GW" why=[PRF_LO|]\n'
+                'A up=5 tier=LOW src=WIFI mac=00:30:44:43:00:0A best=-80\nA drive=9 up=6 tier=LOW src=WIFI best=-80\n')
+    with open(os.path.join(day, "100002_drive9_seen.log"), "w") as f:
+        f.write("#SEEN n=1 uptime=1600s lines=1 total=1 lost=0\n"
+                "WIFI 00:30:44:43:00:09 frames=B ch=6 rssi=-80 secs=4 start=1486s dur=20s best_at=1495s\n")
+    _said = []
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=_said.append)
+    _s.ingest_all()
+    _ms = _s.marks()
+    assert [(m["drive"], m["mark"], m["uptime"], m["saw_effective"]) for m in _ms] == [(9, 1, 100, "POLICE")], _ms
+    assert len(_s.journal()["alerts"]) == 1 and not _s.summary()["unread"]
+    for _f in ("drops", "performance", "police", "finder", "scorecard", "known_units", "auto_quiet", "le_sites", "drives"):
+        getattr(_s, _f)()                                   # none of them trips over what was left out
+    _s.mark(_ms[0]["id"])
+    # the same file again (the board never got the answer and sent it twice): still the last answer
+    shutil.copy(os.path.join(day, "100000_drive9_marks.log"), os.path.join(day, "100005_drive9_marks.log"))
+    _s.ingest_all()
+    assert [m["saw_effective"] for m in _s.marks()] == ["POLICE"]
+    # a file that cannot be read at all: logged once, named in the summary, and the rest still goes in
+    _real = _s._ingest
+    _s._ingest = lambda p: (_ for _ in ()).throw(OverflowError("too large")) if "drive10" in p else _real(p)
+    with open(os.path.join(day, "100010_drive10_marks.log"), "w") as f:
+        f.write('#MARK drive=10 mark=1 saw=POLICE type=NO_ALERT uptime=10s heard=0\n')
+    with open(os.path.join(day, "100011_drive11_marks.log"), "w") as f:
+        f.write('#MARK drive=11 mark=1 saw=POLICE type=NO_ALERT uptime=10s heard=0\n')
+    _s.ingest_all()
+    _s.ingest_all()
+    assert _s.summary()["unread"] == ["100010_drive10_marks.log"] and sum("could not read" in x for x in _said) == 1, _said
+    assert {m["drive"] for m in _s.marks()} == {9, 11}
+    _s._ingest = _real
+    _s.ingest_all()                                         # readable now (a fixed server): in, and no longer listed
+    assert not _s.summary()["unread"] and {m["drive"] for m in _s.marks()} == {9, 10, 11}
+    del os.environ["AIRWATCH_DB"]
+assert logparse._int("9223372036854775807") == 2 ** 63 - 1 and logparse._int("9223372036854775808") is None
+import receiver as _rc
+_old = (b'#MARK drive=1 mark=2 saw=POLICE\nWIFI 00:0B:A5:00:00:01 ssid="drive=1"\n#NOTE drive=1 mark=2 saw=NOTHING\n'
+        b'A drive=1 up=5 mac=00:0B:A5:00:00:01\n#SEEN drive=1 n=1\n#MARK drive=17 mark=1\ndrive=1 home\n')
+_new = _rc.remap_drives(_old, 0, 1, 241)
+assert _new.count(b"drive=241") == 5 and b'ssid="drive=1"' in _new and b"#MARK drive=17 " in _new, _new
+assert _rc.remap_drives(_old, 0) == _old == _rc.remap_drives(_old, 0, 1, 0)
+_new = _rc.remap_drives(_old, 2, 1, 241)                    # a second car: renumbered, then into its own range
+assert _new.count(b"drive=%d" % (2 * _rc.CAR_SPAN + 241)) == 5 and b"#MARK drive=%d " % (2 * _rc.CAR_SPAN + 17) in _new
+print("data loss: damaged lines cost one line, unread files are named, the last correction counts, renumbered drives")

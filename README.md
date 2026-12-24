@@ -568,8 +568,12 @@ How to read a mark:
 
 **Alert journal (`/alerts.log`).** One line per alert, written when the alert ends.
 - It is capped at 256 KB, and the oldest half is dropped when full.
-- `ongoing=yes` means the alert was still in range when it was written (reboot,
-  or a full device table).
+- `ongoing=yes` means the alert was still in range when it was written. The power goes off
+  with the ignition, so an alert that has not ended gets such a line 3 s after the car stops,
+  10 s after it began, and then every 1 to 5 minutes; the line written when it ends replaces
+  it on the receiver. If the last line of an alert says `ongoing=yes`, it was still in range
+  when the board lost power (or restarted, or its device table was full). The full record
+  does the same for every device in range, 5 s after the car stops.
 - `ended=fleet` means it was silenced mid-alert as a Fire/EMS router.
 - `tl=` is its strongest signal in each second of the encounter, up to 3 minutes
   (empty = not heard that second). `from=` and `to=` are where it was first and
@@ -639,7 +643,7 @@ accepts the same commands.
 | `led` | LED colour test |
 | `dim auto` / `dim day` / `dim night` | screen and LED brightness: dim after sunset, always bright, or always dim |
 | `ble coded on` / `ble coded off` | this board's own scan: also listen for BLE 5 long-range (Coded PHY) adverts. Off by default: listening to both radio modes takes time from regular Bluetooth and Wi-Fi. The Board tab's Capture health shows how many were heard |
-| `drive` / `drive <number>` | show this drive's number, or set it (this drive becomes that number, the next one is one more). Normally not needed: on each arrival home the board asks the receiver for its last drive number and, if it is behind (a new board, or its storage was erased), carries on after it, so old and new drives are never mixed up. Let a new board sync at home once before its first drive |
+| `drive` / `drive <number>` | show this drive's number, or set it (this drive becomes that number, the next one is one more). Normally not needed: on each arrival home the board asks the receiver for its last drive number and, if it is behind (a new board, or its storage was erased), carries on after it, so old and new drives are never mixed up. What the board wrote under the old number before that arrival is renumbered by the receiver as it is uploaded, so a new board's first drive need not start at home |
 | `bt coded on` / `bt coded off` | the Bluetooth board's long range (three-board build). **Off** by default: no known signature uses it, and with it on regular and long range get 50 of every 100 ms each, halving the time for regular Bluetooth. `link` shows whether it is running |
 | `w` / `a` / `x` | home web mode / road access / leave web mode. While one is up the screen shows HOME WEB or ROAD WEB, with a GPS pin at the top right: filled with a fix, hollow while it searches, none without a GPS module |
 | `h` | help |

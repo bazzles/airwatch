@@ -22,11 +22,17 @@ def kv(text):
     return out
 
 
+_INT_MAX = 2 ** 63 - 1      # what one SQLite integer column holds
+
+
 def _int(v, default=None):
+    """A whole number, or default. A damaged line can carry any run of digits;
+    one too long for the index would stop the whole file from being read."""
     try:
-        return int(v)
+        n = int(v)
     except (TypeError, ValueError):
         return default
+    return n if -_INT_MAX <= n <= _INT_MAX else default
 
 
 def _float(v, default=None):
@@ -74,9 +80,13 @@ def _label(label):
 
 
 def parse_marks(text):
-    """Returns (marks, notes). Each mark: dict with header fields and 'lines'."""
+    """Returns (marks, notes). Each mark: dict with header fields and 'lines'.
+    A header or note with no drive or mark number (the board keeps only the
+    start of a mark when its storage fills; a line can be damaged) is left out
+    with the lines under it: nothing can be filed under it, and one such row
+    in the index stops every analysis that sorts by drive."""
     marks, notes, cur = [], [], None
-    for raw in text.splitlines():
+    for lineno, raw in enumerate(text.splitlines()):
         line = raw.rstrip("\r")
         if not line:
             continue
@@ -93,11 +103,16 @@ def parse_marks(text):
                 "last_alert": d.get("last_alert"), "followup_of": _int(d.get("followup_of")),
                 "header": line, "lines": [],
             }
+            if cur["drive"] is None or cur["mark"] is None:
+                cur = None
+                continue
             marks.append(cur)
         elif line.startswith("#NOTE"):
             d = kv(line)
+            if _int(d.get("drive")) is None or _int(d.get("mark")) is None:
+                continue
             notes.append({"drive": _int(d.get("drive")), "mark": _int(d.get("mark")),
-                          "saw": d.get("saw"), "text": d.get("text"), "raw": line})
+                          "saw": d.get("saw"), "text": d.get("text"), "raw": line, "line": lineno})
         elif cur is not None:
             parts = line.split(None, 2)
             if len(parts) < 2 or parts[0] not in ("WIFI", "BLE", "ALERT", "EARLIER"):
@@ -159,6 +174,8 @@ def parse_seen(text):
                 except ValueError:
                     t0 = None
             hdr = {"drive": _int(d.get("drive")), "t0": t0}
+            if hdr["drive"] is None:       # a damaged header: its lines belong to no drive
+                hdr = None
             continue
         if hdr is None or line.startswith("#"):
             continue
@@ -197,6 +214,8 @@ def parse_alerts(text):
         if not line.startswith("A "):
             continue
         d = kv(line[2:])
+        if _int(d.get("drive")) is None or not d.get("mac"):   # damaged: no drive or device to file it under
+            continue
         lat, lon = _latlon(d.get("at"))
         out.append({
             "drive": _int(d.get("drive")), "up": _int(d.get("up")), "time": d.get("time"),
