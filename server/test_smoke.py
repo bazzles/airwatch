@@ -1033,13 +1033,16 @@ def _ws_police(n, alerting_mac, heard_mac):
             f'label="Cradlepoint" best=-60 why=[PRF_LO|]\n'
             f'WIFI {heard_mac} frames=B ch=6 rssi=-70 secs=5 ago=300ms first=9000ms\n')
 for _case, _drives, _alerting, _want in (("12 passes, a cruiser beside it", 12, "00:30:44:99:99:99", [_R]),
+                                          ("its 5 GHz radio heard near the press once", 12, "00:30:44:99:99:99", [_R]),
                                           ("3 passes only", 3, "00:30:44:99:99:99", []),
                                           ("it was the alert", 12, _R, []),
                                           ("its other radio was the alert", 12, "00:30:44:11:22:34", [])):
     with tempfile.TemporaryDirectory() as d:
         os.environ["AIRWATCH_DB"] = os.path.join(d, "wsp.db")
+        _extra = ([("alerts", _ws_alert(21, "00:30:44:11:22:34", ssid="IBR600-abc-5G"))]
+                  if _case.startswith("its 5 GHz radio heard") else [])
         _st = _ws_store(d, [("alerts", _ws_alert(n, _R)) for n in range(1, _drives + 1)]
-                        + [("marks", _ws_police(20, _alerting, _R))])
+                        + [("marks", _ws_police(20, _alerting, _R))] + _extra)
         assert [e["mac"] for e in _st.auto_quiet()] == _want, (_case, _st.auto_quiet())
         del os.environ["AIRWATCH_DB"]
 _V = "00:0A:0B:11:22:33"

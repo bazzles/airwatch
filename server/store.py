@@ -1864,8 +1864,12 @@ class Store:
                 return False
             heard, _passed = self._heard_of_passed(f, passes, radius_m)
             return len(heard) >= AT_POLICE_MIN_PASSES
-        risky = [f for f in fx if f["tier"] == "HIGH" or (f["at_police"] or f["near_police_m"] is not None)
-                 and not near_police_ok(f)]
+        # Another radio of the router blocks it when it is POLICE or led a police press
+        # (always), or when it was heard near one on too few passes - unless the router
+        # being quieted has enough passes of its own (its 5 GHz radio, heard by a newer
+        # board on 2 drives, kept E110-dbf's 21 drives alerting).
+        risky = [f for f in fx if f["tier"] == "HIGH" or led_police(f["mac"])]
+        weak = [f for f in fx if (f["at_police"] or f["near_police_m"] is not None) and not near_police_ok(f)]
         def cable_modem(mac):
             ls, ws, ns = labels.get(mac, set()), whys.get(mac, set()), ssids.get(mac, set()) - {""}
             return (ls == {CABLE_MODEM_LABEL}
@@ -1889,6 +1893,8 @@ class Store:
             if len(days.get(mac, ())) < min_days:
                 continue
             heard, passed = self._heard_of_passed(f, passes, radius_m)
+            if len(heard) < AT_POLICE_MIN_PASSES and any(mac_siblings(r["mac"], mac) for r in weak):
+                continue
             ratio = len(heard) / max(len(passed), 1)
             if ratio < min_ratio:
                 continue
