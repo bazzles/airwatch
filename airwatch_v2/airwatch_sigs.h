@@ -167,6 +167,10 @@ const WPSTarget wpsTargets[] = {
   {"GETAC",       "Getac System HW",   CAT_HIGH_CONF, MATCH_SUBSTRING},
   {"TOUGHBOOK",   "Panasonic Toughbook",CAT_HIGH_CONF, MATCH_SUBSTRING},
   {"TOUGHPAD",    "Panasonic Toughpad",CAT_HIGH_CONF, MATCH_SUBSTRING},
+  // Brother PocketJet in-car ticket printers by model, in WPS or a Wi-Fi Direct
+  // name (the network names "DIRECT-..._PJ-773" are in airwatch_match.h). MAYBE.
+  {"PJ-773",      "PocketJet printer", CAT_LOW_CONF,  MATCH_SUBSTRING},
+  {"PJ-883",      "PocketJet printer", CAT_LOW_CONF,  MATCH_SUBSTRING},
   {"PANASONIC",   "Panasonic HW",      CAT_LOW_CONF,  MATCH_SUBSTRING},   // LOW: TVs, cameras, printers
   {"MOTOROLA",    "Motorola Device HW",CAT_LOW_CONF,  MATCH_SUBSTRING},   // LOW: Motorola-brand home gateways
   {"AXON",        "Axon System HW",    CAT_HIGH_CONF, MATCH_TOKEN_START},  // not "JAXONS-LAPTOP", "MAXON"

@@ -240,6 +240,7 @@
 #include <MD5Builder.h>
 #include "airwatch_link.h"   // the three-board link (Bluetooth and 5 GHz helper boards)
 #include "airwatch_netcfg.h" // a network's width and security, for the logs (also tested on a PC)
+#include "airwatch_p2p.h"    // a Wi-Fi Direct device's name (also tested on a PC)
 #include "airwatch_match.h"  // pattern matcher and the fleet rules (also tested on a PC)
 #include "airwatch_room.h"   // room on the log partition (also tested on a PC)
 
@@ -1949,6 +1950,30 @@ static void parseRawIEsSingle(const uint8_t* data, size_t len, IeParseResult& ou
           subOffset += 4 + attrLen;
         }
       }
+
+      // Wi-Fi Direct (airwatch_p2p.h): a printer or laptop can name itself here with
+      // no WPS element at all. Its name is matched against the WPS table, the same way.
+      const uint8_t* p2pName = nullptr;
+      size_t p2pLen = 0;
+      if (p2pDeviceName(tagPayload, tagLen, p2pName, p2pLen)) {
+        char tempAttr[MAX_WPS_LEN + 1];
+        const size_t copyLen = (p2pLen > MAX_WPS_LEN) ? MAX_WPS_LEN : p2pLen;
+        memcpy(tempAttr, p2pName, copyLen);
+        tempAttr[copyLen] = '\0';
+        normalizeStringUpper(tempAttr);
+        size_t hitIdx = 0;
+        const WPSTarget* match = matchWPS(tempAttr, &hitIdx);
+        if (match && (!out.wpsMatch ||
+                      (match->category == CAT_HIGH_CONF && out.wpsMatch->category != CAT_HIGH_CONF))) {
+          out.wpsMatch    = match;
+          out.wpsMatchIdx = hitIdx;
+          for (size_t k = 0; k < copyLen; ++k) {
+            const uint8_t ch = p2pName[k];
+            out.wpsText[k] = (ch >= 0x20 && ch < 0x7F && ch != '"') ? static_cast<char>(ch) : '.';
+          }
+          out.wpsText[copyLen] = '\0';
+        }
+      }
     }
 
     offset += 2 + tagLen;
@@ -3072,6 +3097,8 @@ static void obsExtractIeDetail(Observation& o, const uint8_t* ies, size_t len, b
   uint32_t fp = 2166136261UL;
   bool fpAny = false;
   bool dsSeen = false;          // a DS element (tag 3): 2.4 GHz access points send it, most 5 GHz ones do not
+  const uint8_t* p2pName = nullptr;   // a Wi-Fi Direct device name (airwatch_p2p.h), if any
+  size_t p2pNameLen = 0;
   while (offset + 2 <= len) {
     const uint8_t tagId  = ies[offset];
     const uint8_t tagLen = ies[offset + 1];
@@ -3108,6 +3135,7 @@ static void obsExtractIeDetail(Observation& o, const uint8_t* ies, size_t len, b
 
     if (tagId == 221 && tagLen >= 3) {
       const bool microsoft = (p[0] == 0x00 && p[1] == 0x50 && p[2] == 0xF2);
+      if (!p2pNameLen) p2pDeviceName(p, tagLen, p2pName, p2pNameLen);   // Wi-Fi Direct: logged below
       if (!microsoft) {                       // 00:50:F2 (WPA/WMM/WPS) is on nearly everything
         bool known = false;
         for (uint8_t i = 0; i < o.ouiCount; ++i) {
@@ -3141,6 +3169,21 @@ static void obsExtractIeDetail(Observation& o, const uint8_t* ies, size_t len, b
       }
     }
     offset += 2 + static_cast<size_t>(tagLen);
+  }
+  // A Wi-Fi Direct name, when there were no WPS details: in the same field, marked
+  // "P2P:" (the finder counts it as a WPS device; the board matches it as one).
+  if (p2pNameLen && o.detail[0] == 0) {
+    static const uint8_t tag[] = {'P', '2', 'P', ':'};
+    char* dst = reinterpret_cast<char*>(o.detail);
+    memcpy(dst, tag, sizeof(tag));
+    dst[sizeof(tag)] = '\0';
+    size_t used = sizeof(tag);
+    const size_t n = std::min(p2pNameLen, static_cast<size_t>(OBS_DETAIL_LEN - 1 - used));
+    for (size_t i = 0; i < n; ++i) {
+      const uint8_t c = p2pName[i];
+      dst[used + i] = (c >= 0x20 && c < 0x7F && c != '"' && c != '/') ? static_cast<char>(c) : '.';
+    }
+    dst[used + n] = '\0';
   }
   if (fpAny) o.fp = fp ? fp : 1;
   // mayTrimFcs = the capture is the whole frame (and len is without its FCS now)

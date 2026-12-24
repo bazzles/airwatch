@@ -55,6 +55,8 @@ derived 00:30:44:AB:CD:EF -> -
 wps "AXON BODY 3" -> Axon System HW HIGH
 wps "AXON-FLEET" -> Axon System HW HIGH
 wps "JAXONS-LAPTOP" -> -
+wps "BROTHER PJ-773" -> PocketJet printer LOW
+wps "PJ-883" -> PocketJet printer LOW
 wps "MAXON-NAS" -> -
 wps "CRADLEPOINT IBR900" -> Cradlepoint HW LOW
 wps "PANASONIC TOUGHBOOK CF-33" -> Panasonic Toughbook HIGH

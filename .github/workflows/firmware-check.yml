@@ -82,6 +82,11 @@ jobs:
           g++ -std=c++17 -O1 -fsanitize=address,undefined -o /tmp/link_test tools/link_test.cpp
           /tmp/link_test
 
+      - name: Wi-Fi Direct device names (the board's own reader against tools/p2p_test.cpp)
+        if: matrix.config == 'no-secrets' && !cancelled()
+        run: |
+          g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/p2p_test tools/p2p_test.cpp
+          /tmp/p2p_test
       - name: Network settings for the logs (the board's own decoder against tools/netcfg_test.cpp)
         if: matrix.config == 'no-secrets' && !cancelled()
         run: |
