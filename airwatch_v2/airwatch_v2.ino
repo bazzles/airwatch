@@ -2738,8 +2738,9 @@ static void alertTick(uint32_t now) {
 #if ENABLE_MARK_LOG
     if (d.valid && !d.journaled && !d.suppressed && d.announcedTier != TIER_NONE) {
       if ((now - d.lastSeen) >= PRESENCE_TIMEOUT_MS) {
-        // (heard again since its last line and quiet again: not a line every time, airwatch_checkpoint.h)
-        if (!toJournal && comebackLineDue(now, d.firstSeen, d.journalAt, d.tier > d.journalTier)) toJournal = &d;
+        // (heard again since its last line and quiet again: not a line every time, but at a
+        // stop like the ones still in range: airwatch_checkpoint.h)
+        if (!toJournal && comebackLineDue(now, d.firstSeen, d.journalAt, d.tier > d.journalTier, stopSince)) toJournal = &d;
       } else if (!toCheckpoint && checkpointDue(now, d.firstSeen, d.journalCheckAt, stopSince)) {
         toCheckpoint = &d;
       }

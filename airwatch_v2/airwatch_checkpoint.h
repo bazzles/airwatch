@@ -50,15 +50,30 @@ static inline bool checkpointDue(uint32_t now, uint32_t firstSeen, uint32_t last
 // and the journal file holds 128 KB before its older half is dropped. Now a
 // comeback's line waits as long as a "still in range" line would (a minute,
 // more for an old alert, five at most), unless the alert has become stronger
-// (MAYBE to POLICE): that is written at once. Nothing is lost by waiting: the
-// line is written when the wait is over, when the slot is reused and before a
-// reboot, and the receiver keeps the latest line per alert.
-static inline bool comebackLineDue(uint32_t now, uint32_t firstSeen, uint32_t lastLineAt, bool stronger) {
+// (MAYBE to POLICE): that is written at once.
+// The wait had no rule for the car stopping, though the power goes with the
+// ignition: an alert that came back, went quiet and was waiting here when the
+// car was parked and switched off never had its end written (before the wait
+// existed it was written 8 s after going quiet). A stop now ends the wait as
+// it does for an alert still in range: 3 s after stopping, once per stop, and
+// in stop-and-go not within 20 s of its last line. Once per stop, because the
+// router at the edge of range is heard while parked: comebacks later in the
+// same stop wait as before, so what can still be lost at power-off is a
+// comeback that began after this stop's line, no more than a "still in range"
+// line loses. Otherwise the line is written when the wait is over, when the
+// slot is reused and before a reboot; the receiver keeps the latest per alert.
+// stopSince: stood still (GPS) since, 0 = moving or no fix.
+static inline bool comebackLineDue(uint32_t now, uint32_t firstSeen, uint32_t lastLineAt, bool stronger,
+                                   uint32_t stopSince) {
   if (lastLineAt == 0 || stronger) return true;
+  const uint32_t since = now - lastLineAt;
+  // a stop that began after its last line
+  if (stoodStill(now, stopSince, CHECKPOINT_STOP_MS) && since >= CHECKPOINT_STOP_GAP_MS &&
+      static_cast<int32_t>(stopSince - lastLineAt) > 0) return true;
   const uint32_t ageThen = lastLineAt - firstSeen;
   const uint32_t gap = ageThen < CHECKPOINT_GAP_MS ? CHECKPOINT_GAP_MS
                      : ageThen > CHECKPOINT_GAP_MAX_MS ? CHECKPOINT_GAP_MAX_MS : ageThen;
-  return (now - lastLineAt) >= gap;
+  return since >= gap;
 }
 
 // The full record: write the devices still in range and the waiting block now?
