@@ -1255,6 +1255,7 @@ with tempfile.TemporaryDirectory() as d:
     assert not os.path.exists(os.path.join(_rx.FIRMWARE, "board-civic.json"))   # and no file for a car it doesn't know
     assert not glob.glob(os.path.join(_rx.FIRMWARE, "*.tmp"))
     assert json.load(open(os.path.join(_rx.FIRMWARE, "board-accord.json")))["have"] == "current-accord.1"
+    assert os.stat(os.path.join(_rx.FIRMWARE, "board-accord.json")).st_mode & 0o777 == 0o644   # not owner-only
     # the page: labels, names and owners
     def _papi(path, body=None):
         req = urllib.request.Request(_base + path, data=None if body is None else json.dumps(body).encode(),

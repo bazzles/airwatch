@@ -751,6 +751,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 os.makedirs(FIRMWARE, exist_ok=True)
                 fd, tmp = tempfile.mkstemp(prefix=seen + ".", suffix=".tmp", dir=FIRMWARE)   # one per request
+                os.fchmod(fd, 0o644)            # mkstemp makes it owner-only: readable like the others
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
                     json.dump({"have": have, "bad": q.get("bad", [""])[0][:40], "chip": chip,
                                "bad_why": q.get("bad_why", [""])[0][:12],
