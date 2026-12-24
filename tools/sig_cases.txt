@@ -6,6 +6,7 @@
 #   wps      "TEXT"         -> LABEL TIER   a WPS field (upper-cased by the board)
 #   ble      "NAME"         -> LABEL TIER   an advertised Bluetooth name (upper-cased by the board)
 #   siblings ADDRESS ADDRESS -> yes|no      two radios of the same router?
+#   modem    "MODEL" "NAME"  -> yes|no      a home cable modem's WPS block (wpsConsumerModem)?
 # "-" = no match. TIER is HIGH, LOW or MINOR.
 
 # --- the prefix table: police-only makers HIGH, generic routers LOW ---
@@ -57,6 +58,13 @@ wps "AXON-FLEET" -> Axon System HW HIGH
 wps "JAXONS-LAPTOP" -> -
 wps "BROTHER PJ-773" -> PocketJet printer LOW
 wps "PJ-883" -> PocketJet printer LOW
+# a home cable modem's WPS block: its "Motorola" fields don't match (model, device name)
+modem "SBG6700AC" "" -> yes
+modem "SBG6900AC" "Motorola" -> yes
+modem "123456" "MotorolaAP" -> yes
+modem "APX NEXT" "" -> no
+modem "SB" "" -> no
+modem "SBGX" "" -> no
 wps "MAXON-NAS" -> -
 wps "CRADLEPOINT IBR900" -> Cradlepoint HW LOW
 wps "PANASONIC TOUGHBOOK CF-33" -> Panasonic Toughbook HIGH

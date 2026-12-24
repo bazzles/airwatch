@@ -307,6 +307,17 @@ static const MacPrefixTarget* matchDerivedApPrefix(const uint8_t mac[6], size_t*
   return t;
 }
 
+// A home cable modem's WPS block (upper-cased model and device name): a
+// SURFboard ("SBG6700AC") or a Motorola-brand modem naming itself "MOTOROLAAP".
+// Its "Motorola" fields are not Motorola Solutions: on the owner's drives 12
+// alerts, all modems, none at a police press. The detector skips the generic
+// "Motorola Device HW" match for such a block; everything else still counts.
+static inline bool wpsConsumerModem(const char* modelUpper, const char* nameUpper) {
+  if (modelUpper && modelUpper[0] == 'S' && modelUpper[1] == 'B' && modelUpper[2] == 'G' &&
+      modelUpper[3] >= '0' && modelUpper[3] <= '9') return true;
+  return nameUpper && strcmp(nameUpper, "MOTOROLAAP") == 0;
+}
+
 static const WPSTarget* matchWPS(const char* wps, size_t* matchedIndex = nullptr) {
   if (!wps || !*wps) return nullptr;
 

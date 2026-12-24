@@ -1917,6 +1917,28 @@ static void parseRawIEsSingle(const uint8_t* data, size_t len, IeParseResult& ou
           out.wpsEnd   = static_cast<int16_t>(offset + 2 + tagLen);
         }
 
+        // First the model and device name: a home cable modem's block keeps its
+        // "Motorola" fields from matching (wpsConsumerModem).
+        bool consumerModem = false;
+        {
+          char model[MAX_WPS_LEN + 1] = "", name[MAX_WPS_LEN + 1] = "";
+          size_t o = 4;
+          while (o + 4 <= tagLen) {
+            const uint16_t t = (static_cast<uint16_t>(tagPayload[o]) << 8) | tagPayload[o + 1];
+            const uint16_t l = (static_cast<uint16_t>(tagPayload[o + 2]) << 8) | tagPayload[o + 3];
+            if (o + 4 + l > tagLen) break;
+            char* dst = (t == 0x1023) ? model : (t == 0x1011) ? name : nullptr;
+            if (dst) {
+              const size_t c = (l > MAX_WPS_LEN) ? MAX_WPS_LEN : l;
+              memcpy(dst, tagPayload + o + 4, c);
+              dst[c] = '\0';
+              normalizeStringUpper(dst);
+            }
+            o += 4 + l;
+          }
+          consumerModem = wpsConsumerModem(model, name);
+        }
+
         size_t subOffset = 4;
         while (subOffset + 4 <= tagLen) {
           const uint16_t attrType = (static_cast<uint16_t>(tagPayload[subOffset]) << 8) |
@@ -1941,6 +1963,7 @@ static void parseRawIEsSingle(const uint8_t* data, size_t len, IeParseResult& ou
 
             size_t hitIdx = 0;
             const WPSTarget* match = matchWPS(tempAttr, &hitIdx);
+            if (match && consumerModem && strcmp(match->label, "Motorola Device HW") == 0) match = nullptr;
             if (match) {
               if (!out.wpsMatch ||
                   (match->category == CAT_HIGH_CONF && out.wpsMatch->category != CAT_HIGH_CONF)) {
@@ -4991,7 +5014,10 @@ static void reportEcho(const uint8_t mac[6], const MacPrefixTarget* prefixMatch,
 // WatchGuard V300: three of them so far (8C:BD:37 parked near where drives
 // start; 04:4A:69 twice, passing at 51 and 74 mph), none at a police mark.
 // Quiet (silent, still logged and journaled); V300- from anyone else alerts.
-static const uint32_t V300_DASHCAM_OUIS[] = { 0x8CBD37, 0x044A69 };
+// All nine of Shenzhen Phaten's address blocks (IEEE registry, Dec 2026): a
+// tenth V300 alert, on drive 272, came from CC:B8:5E, one of the seven missing.
+static const uint32_t V300_DASHCAM_OUIS[] = { 0x044A69, 0x0CC119, 0x10B06E, 0x2C0547, 0x34A6EF,
+                                              0x8CBD37, 0xB0FC4B, 0xBCFD0C, 0xCCB85E };
 
 // A Sony TV's Wi-Fi Direct network ("DIRECT-xx-BRAVIA"): Sony uses WNC Wi-Fi
 // modules, so its address matches "Axon? (WNC)". Quiet (still logged) when

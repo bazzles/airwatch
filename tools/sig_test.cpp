@@ -99,6 +99,14 @@ int main(int argc, char** argv) {
         if (best) got = result(best->label, best->category);
       }
       if (got != want) fail(n, kind + " \"" + text + "\"", want, got);
+    } else if (kind == "modem") {               // modem "MODEL" "NAME" -> yes|no (wpsConsumerModem)
+      std::string model, name, rest, rest2;
+      if (!quoted(line.substr(0, arrow), model, rest) || !quoted(rest, name, rest2)) {
+        fail(n, line, "two quoted texts", "none");
+        continue;
+      }
+      const std::string got = wpsConsumerModem(upper(model).c_str(), upper(name).c_str()) ? "yes" : "no";
+      if (got != want) fail(n, "modem \"" + model + "\" \"" + name + "\"", want, got);
     } else if (kind == "siblings") {
       std::string a, b;
       ls >> a >> b;
