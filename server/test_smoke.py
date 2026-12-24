@@ -191,6 +191,8 @@ with tempfile.TemporaryDirectory() as d:
     assert json.loads(get("/api/firmware")[1])["board"]["bad"] == "x1.beef"
     assert get("/firmware?have=dev&bad=x1.beef&bad_why=no_home")[0] == 200     # a build that never reached home
     assert json.loads(get("/api/firmware")[1])["board"]["bad_why"] == "no_home"
+    code, body, h = get("/firmware?have=dev&bad=abc1234.beef")                 # the build on hand is the one it went back from:
+    assert code == 204 and not body and h["X-Skipped"] == "abc1234.beef"       # not sent again (the board would hang up on it)
 
     # the three-board build's helpers: their own builds, and what each says it runs
     assert get("/firmware?board=bt&have=dev")[0] == 404          # none built yet
