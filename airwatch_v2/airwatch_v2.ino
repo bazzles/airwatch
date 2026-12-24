@@ -1654,13 +1654,26 @@ static void gpsHandleSentence(char* line) {
   ++gps.sentences;
 
   if (strcmp(type, "RMC") == 0 && nf >= 10) {
-    gps.fix = (f[2][0] == 'A');
+    // "A" alone is not a measured position: with no sky (a garage, a tunnel)
+    // many modules keep saying A and carry the last course and speed forward,
+    // marked E (estimated) in the mode field NMEA 2.3 added. That guess put
+    // marks, the home check and the quiet list's spots where the car was not.
+    // E, M (typed in), S (simulator) and N are not used; a module without the
+    // field is taken at its word.
+    const char mode = (nf >= 13) ? f[12][0] : '\0';
+    const bool measured = (mode == '\0' || mode == 'A' || mode == 'D' || mode == 'F' || mode == 'R' || mode == 'P');
+    gps.fix = (f[2][0] == 'A') && measured;
     if (gps.fix && f[3][0] && f[5][0]) {
-      gps.lat      = nmeaCoord(f[3], f[4]);
-      gps.lon      = nmeaCoord(f[5], f[6]);
-      gps.speedMph = static_cast<float>(atof(f[7]) * 1.15078);   // knots -> mph
-      gps.fixAt    = millis();
-      gpsSetClock(f[1], f[9]);
+      const double lat = nmeaCoord(f[3], f[4]), lon = nmeaCoord(f[5], f[6]);
+      if (lat == 0.0 && lon == 0.0) {      // an empty module's 0,0 with "A": not a place
+        gps.fix = false;
+      } else {
+        gps.lat      = lat;
+        gps.lon      = lon;
+        gps.speedMph = static_cast<float>(atof(f[7]) * 1.15078);   // knots -> mph
+        gps.fixAt    = millis();
+      }
+      gpsSetClock(f[1], f[9]);             // the time is good either way
     }
   } else if (strcmp(type, "GGA") == 0 && nf >= 9) {
     gps.sats = static_cast<uint8_t>(atoi(f[7]));
@@ -2291,7 +2304,10 @@ static bool hushedBeepDue(const TrackedDevice& d, uint32_t now) {
 
 static void startEncounter(TrackedDevice& d, const uint8_t mac[6], uint32_t now) {
   // the slot's last encounter, before it is cleared: its strongest signal counts as "before"
-  if (d.valid && d.announcedTier != TIER_NONE) beepEncounterBest(beepMemory, d.mac, d.bestRssi);
+  // (not of one whose beep was held back: it was never heard, and counting it
+  // moved the bar up a little each pass, so a device coming closer in steps
+  // smaller than the margin was never heard at all)
+  if (d.valid && d.announcedTier != TIER_NONE && !d.hushed) beepEncounterBest(beepMemory, d.mac, d.bestRssi);
 #if ENABLE_MARK_LOG
   // The slot is being reused (evicted from a full cache, or after a long
   // stall): an alert in it that never reached the journal goes there now.
