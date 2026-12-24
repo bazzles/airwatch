@@ -3201,6 +3201,9 @@ static void observeWifiFrame(const HeaderEvent& h, const uint8_t* ssid, size_t s
   const bool joinReq = h.frameType == WIFI_PKT_MGMT && (h.subtype == 0x00 || h.subtype == 0x02);
   uint32_t salt = ies ? 0x9E3779B9UL : 0;
   if (joinReq) salt ^= 0x85EBCA6BUL;
+  // A probe response apart from beacons: a router hiding its name in its beacons
+  // gives it in its probe responses, which a beacon a moment before cut out.
+  if (h.frameType == WIFI_PKT_MGMT && h.subtype == 0x05) salt ^= 0xC2B2AE35UL;
   if ((h.subtype == 0x04 || joinReq) && ssid && ssidLen) {
     for (size_t i = 0; i < ssidLen; ++i) salt = (salt ^ ssid[i]) * 16777619UL;
   }
@@ -5019,6 +5022,24 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
   // If this is a beacon or probe response for an ignored SSID (e.g. "HenricoFire"),
   // suppress the AP's MAC so its generic router OUI (Cradlepoint/Sierra/Peplink)
   // does not trigger LOW/ECHO alerts on data or management frames.
+  // A device JOINING a fleet network (association request: the network's name in
+  // the clear, addressed to its router) says the same about that router, also one
+  // that hides its name in its beacons: both are silenced the same way.
+  const bool joinFrame = event.frameType == WIFI_PKT_MGMT && (event.subtype == 0x00 || event.subtype == 0x02);
+  if (isIgnoredSsid && joinFrame && !isGroupMac(event.addr3) && !macMatches(event.addr3, event.addr2)) {
+    const bool hasHighHardware =
+        (prefixMatch2 && prefixMatch2->category == CAT_HIGH_CONF) ||
+        (prefixMatch3 && prefixMatch3->category == CAT_HIGH_CONF) ||
+        (wpsMatch && wpsMatch->category == CAT_HIGH_CONF) ||
+        isKnownUnit(event.addr2) || isKnownUnit(event.addr3);
+    if (!hasHighHardware) {
+      suppressDevice(event.addr3, "Fire/EMS/school", event, nullptr,
+                     REASON_FLEET_SSID | (prefixMatch3 ? REASON_PREFIX_LOW : 0), now);
+      if (prefixMatch2 || wpsMatch)
+        suppressDevice(event.addr2, "Fire/EMS/school", event, nullptr, prefixMatch2 ? REASON_PREFIX_LOW : 0, now);
+      return;
+    }
+  }
   if (isIgnoredSsid && event.frameType == WIFI_PKT_MGMT &&
       (event.subtype == 0x08 || event.subtype == 0x05)) {
     const bool hasHighHardware =
@@ -5062,6 +5083,20 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
       if (prefixMatch3) suppressDevice(event.addr3, "Fire/EMS/school", event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now);
       if (prefixMatch4) suppressDevice(event.addr4, "Fire/EMS/school", event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now);
       return;
+    }
+  }
+
+  // A tracked router that hides its name in its beacons: a device joining it says
+  // the name (addressed to the router), so the alert and journal can show it.
+  if (joinFrame && ssidText && ssidText[0] && !isGroupMac(event.addr3) && !macMatches(event.addr3, event.addr2)) {
+    for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
+      TrackedDevice& ap = deviceCache[i];
+      if (!ap.valid || !macMatches(ap.mac, event.addr3)) continue;
+      if (!ap.ssid[0]) {
+        strncpy(ap.ssid, ssidText, sizeof(ap.ssid) - 1);
+        ap.ssid[sizeof(ap.ssid) - 1] = '\0';
+      }
+      break;
     }
   }
 

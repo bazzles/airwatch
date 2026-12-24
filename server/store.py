@@ -1993,6 +1993,8 @@ class Store:
                 for r in rows:
                     if r["lat"] is not None:
                         pts.setdefault(mac, []).append((r["drive"], _iso(r["t0"], r["start"]), r["lat"], r["lon"]))
+                    if r["from_lat"] is not None:     # where the stay began: the other end of it
+                        pts.setdefault(mac, []).append((r["drive"], _iso(r["t0"], r["start"]), r["from_lat"], r["from_lon"]))
             # the ones that qualify (heard in enough places), before anything else is looked up
             # Places: in order, a point more than place_m from every place so far
             # starts a new one. The same as before, but only the places in the
@@ -2059,7 +2061,7 @@ class Store:
         """The full record's stays of these devices: {mac: [row]}, in time order."""
         out = {}
         for part in _parts(sorted(macs)):
-            for r in c.execute("SELECT mac, drive, t0, start, dur, lat, lon FROM seen "
+            for r in c.execute("SELECT mac, drive, t0, start, dur, lat, lon, from_lat, from_lon FROM seen "
                                f"WHERE mac IN ({_qs(part)}) ORDER BY drive, start", part):
                 out.setdefault(r["mac"], []).append(r)
         return out

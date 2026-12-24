@@ -155,7 +155,7 @@ static void onFrame(void* buf, wifi_promiscuous_pkt_type_t type) {
         if (avail >= 26 && f[24] == 0) key = fnv(f + 26, std::min<size_t>(f[25], std::min<size_t>(32, avail - 26)), key);
         break;
       }
-      case 0: case 2: windowMs = 200; break;       // join requests: rare, all of them
+      case 0: case 2: windowMs = 200; key = fnv(f + 16, 6, key); break;   // join requests, per router (a roam to another is new)
       default: windowMs = 500; key = fnv(f + 4, 6, key); break;
     }
   } else {
