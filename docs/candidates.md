@@ -5,18 +5,25 @@ signature** (the review page's Signature finder, or the assistant's `backtest`
 tool) as drives come in, and promote one only when its numbers hold up. Counts
 are encounters (presses within 2 minutes that say the same are one).
 
-| Candidate | Backtest | Dec 24, 2026 | Why it's watched |
-|---|---|---|---|
-| HP Bluetooth service data `FDF7:01DA` | Bluetooth service data, exact | police 5 of 25 (3 that nothing else caught), "nothing there" 0 of 13, background samples 5 of 268 | ~10x more common at police sightings. HP makes in-car printers. The plain `FDF7` service is everywhere (201 of 268 samples). |
-| Knox Company `40:ED:98` | Address, prefix | police 1 of 25, samples 1 of 268 | Vehicle key vaults. Fire and EMS carry them too. |
+Counted by separate place since Dec 25 (UTC): a device that is always at a spot
+where police sit, or that drove along with us, no longer counts.
 
-Promote one (as MAYBE first) when it has 3+ drives at police sightings, few or
-no "nothing there" presses, and a low rate in the full record (stays per hour).
+| Candidate | Backtest | Dec 25, 2026 | Why it's watched |
+|---|---|---|---|
+| Mobilogix Bluetooth `09E5` | Bluetooth company, exact | 3 of 20 police places; passing the same places without police: 0 of 22 | Vehicle tracker maker. Often faint, so unproven. |
+| Wi-Fi fingerprint `0D19C026` | Wi-Fi fingerprint, exact | 3 of 20 places, without police 0 of 37 | Several devices share it; what they are is unknown. |
+| HP Bluetooth service data `FDF7:01DA` | Bluetooth service data, exact | 3 of 20 places, **but without police there 5 of 17** | Weaker than first written here: heard at those places anyway. The plain `FDF7` service is everywhere. |
+| Knox Company `40:ED:98` | Address, prefix | police 1 of 25 sightings, samples 1 of 268 | Vehicle key vaults. Fire and EMS carry them too. |
+
+Promote one (as MAYBE first) when it has 3+ separate police places on 3+ drives,
+is rarely heard at those places without police, few or no "nothing there"
+presses, and a low rate in the full record (stays per hour).
 
 ## Checked and kept (the backtester disagreed with a review)
 
 - **CalAmp `00:0A:99`:** police 5 of 25 (3 new), "nothing there" 0, samples
-  13 of 268. About 4x more common at police sightings: kept as MAYBE.
+  13 of 268. By place: 3 of 20, and 2 of 41 passes there without police: kept as
+  MAYBE.
 
 ## The 2.4 GHz plan at highway speed (Dec 24, 2026)
 
