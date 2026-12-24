@@ -8438,6 +8438,18 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
   } else if (result == 0) {
     Console.printf("[LINK] %s board now runs %s\n", peer.name, build.c_str());
     if (peer.bad[0]) { peer.bad[0] = '\0'; linkSaveBad(peer); }
+    // Tell the receiver now (it came back saying this build): otherwise the review
+    // page shows the old one until the next arrival's check. The reply is 204.
+    HTTPClient told;
+    told.setTimeout(5000);
+    String turl = serverUrl("/firmware?board=");
+    turl += board; turl += "&have="; turl += build;
+    if (linkChipName(chip)[0]) { turl += "&chip="; turl += linkChipName(chip); }
+    if (told.begin(turl)) {
+      told.addHeader("X-AirWatch-Token", UPLOAD_TOKEN);
+      told.GET();
+      told.end();
+    }
     showNotice("UPDATED", note, millis());
   } else {
     strlcpy(peer.bad, build.c_str(), sizeof(peer.bad));
