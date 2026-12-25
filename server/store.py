@@ -1861,13 +1861,14 @@ class Store:
             self._summarise(alerts)
         fixed = next((f for f in self.fixed() if f["mac"] == mac), None)
         moving = next((m for m in self._all_moves() if m["mac"] == mac), None)
+        totals = self.seen_totals(mac=mac)      # of every stay: "seen" is the newest 1,000 only
         return {"mac": mac, "vendor": self.vendor(mac), "alerts": alerts, "heard_in": heard,
-                "fixed": fixed, "moves": moving, "seen": self.seen(mac=mac, limit=1000)}
+                "fixed": fixed, "moves": moving, "seen_total": totals["total"], "seen_drives": totals["drives"],
+                "seen": self.seen(mac=mac, limit=1000)}
 
-    def seen(self, drive=None, mac=None, q=None, limit=2000):
-        """The full record: one row per device per stay in range, newest first.
-        time = when the stay began (from the board's clock; None without one),
-        lat / lon = where its signal was strongest, from_* = where it began."""
+    @staticmethod
+    def _seen_where(drive, mac, q):
+        """The full record's filter, for the rows and for counting them."""
         where, args = [], []
         if drive is not None:
             where.append("drive = ?")
@@ -1883,8 +1884,23 @@ class Store:
         if q:
             where.append("(ssid LIKE ? OR name LIKE ? OR probes LIKE ? OR joined LIKE ? OR wps LIKE ?)")
             args += [f"%{q}%"] * 5
-        sql = ("SELECT * FROM seen" + (" WHERE " + " AND ".join(where) if where else "")
-               + " ORDER BY drive DESC, start DESC LIMIT ?")
+        return (" WHERE " + " AND ".join(where) if where else ""), args
+
+    def seen_totals(self, drive=None, mac=None, q=None):
+        """How many stays match, and on which drives: counted over all of them,
+        not only the newest ones seen() hands out."""
+        cond, args = self._seen_where(drive, mac, q)
+        with self.db() as c:
+            per = c.execute("SELECT drive, COUNT(*) AS n FROM seen" + cond + " GROUP BY drive ORDER BY drive",
+                            args).fetchall()
+        return {"total": sum(r["n"] for r in per), "drives": [r["drive"] for r in per]}
+
+    def seen(self, drive=None, mac=None, q=None, limit=2000):
+        """The full record: one row per device per stay in range, newest first.
+        time = when the stay began (from the board's clock; None without one),
+        lat / lon = where its signal was strongest, from_* = where it began."""
+        cond, args = self._seen_where(drive, mac, q)
+        sql = "SELECT * FROM seen" + cond + " ORDER BY drive DESC, start DESC LIMIT ?"
         with self.db() as c:
             rows = [dict(r) for r in c.execute(sql, (*args, max(1, min(int(limit), 20000))))]
         for r in rows:

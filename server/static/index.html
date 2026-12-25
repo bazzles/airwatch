@@ -143,6 +143,8 @@ const DN=n=>multiCar()?`${carName(n)} drive ${+n%CAR_SPAN}`:`drive ${n}`;      /
 const DNC=n=>{const t=DN(n);return t[0].toUpperCase()+t.slice(1)};             // starting one
 const DNum=n=>multiCar()?`${carName(n)} ${+n%CAR_SPAN}`:String(n);             // in a table cell
 const DS=n=>multiCar()?`${carName(n)} ${+n%CAR_SPAN}`:`D${n}`;                  // short
+// The receiver's own text (a log line, a note, a refusal) has the number written into it: "drive 1000004", "drive=1000004".
+const named=t=>String(t??"").replace(/\bdrive([ =])(\d+)\b/g,(_,s,n)=>s==="="?"drive="+DNum(n):DN(n));
 // "new" since this browser last looked: per car (drive numbers of different cars are not comparable)
 const seenMap=()=>{try{const m=JSON.parse(store.get("aw_seen_map")||"null");if(m)return m}catch(e){}
   const old=+(store.get("aw_seen_drive")||0);return old?{"0":old}:{}};
@@ -217,7 +219,7 @@ const STRENGTH_HELP={"police equipment ID":"The device itself identified as poli
   "agency network":"An agency's Wi-Fi (a station, an office): officers may be around, but it is not an officer by itself",
   "indirect":"Only traffic sent to it was heard, never the device itself","silenced":"Silenced (Fire/EMS, quiet router, LE site): logged, no beep"};
 function summaryLine(a){const s=a.summary;if(!s)return"";
-  const where={"fixed spot":`fixed spot (${esc(s.where_note||"")})`,"moves":`moves: ${esc(s.where_note||"")}`,
+  const where={"fixed spot":`fixed spot (${esc(named(s.where_note))})`,"moves":`moves: ${esc(named(s.where_note))}`,
     "travelled with you":`travelled with you for ${dist(s.where_m)}`,"you were stopped":"you were stopped nearby",
     "drove past":s.where_m>=30?`you drove past (heard over ${dist(s.where_m)})`:"heard briefly as you drove",
     "unknown":"no position"}[s.where]||esc(s.where);
@@ -288,7 +290,7 @@ async home(){
   const needs=[];const add=(ic,cls,html,go,label)=>needs.push(`<div class="need"><span class="ic ${cls}">${ic}</span><span class="tx">${html}</span>${go?`<a class="go" href="#${go}">${label||"open"} →</a>`:""}</div>`);
   // drives and marks since you last looked
   if(!seen)add("●","","Welcome: everything below is new to this browser.","drives","drives");
-  else if(newDrives.length)add("●","",`<b>${newDrives.length} new drive${newDrives.length>1?"s":""}</b> since you last looked (${newDrives.slice(0,6).map(d=>d.drive).join(", ")}${newDrives.length>6?" …":""}).`,"drives","drives");
+  else if(newDrives.length)add("●","",`<b>${newDrives.length} new drive${newDrives.length>1?"s":""}</b> since you last looked (${newDrives.slice(0,6).map(d=>DNum(d.drive)).join(", ")}${newDrives.length>6?" …":""}).`,"drives","drives");
   if(newMarks.length){const c=x=>newMarks.filter(m=>m.kind===x).length;
     add("✎","",`<b>${newMarks.length} new mark${newMarks.length>1?"s":""}</b>: ${["hit","miss","false","none"].filter(x=>c(x)).map(x=>`${c(x)} ${kindTag(x)}`).join(" ")}. Fix a mis-tap or add a note in Marks.`,"marks","marks")}
   // routers
@@ -349,7 +351,7 @@ async board(){
    inside the home area, "near" (250&ndash;500 ft from the home spot) or no fix yet, and how far from the home spot.
    <b>Stack left</b> = the main task's lowest free memory since power-on, the way into home mode and the uploads included (<span class="t-HIGH">red</span> = close to a crash: tell Claude).`)}
    ${ar.length?`<div class="scroll"><table><thead><tr><th>When</th><th>Drive</th><th>Waited</th><th>Joined</th><th>Signal</th><th>Upload</th><th>Update</th><th>Where</th><th>Stack left</th></tr></thead><tbody>
-   ${ar.map(a=>`<tr><td class="msg">${esc(a.at)}</td><td>${a.drive??""}</td><td>${sec(a.wait_ms)}</td>
+   ${ar.map(a=>`<tr><td class="msg">${esc(a.at)}</td><td>${a.drive!=null?DNum(a.drive):""}</td><td>${sec(a.wait_ms)}</td>
     <td>${sec(a.join_ms)} <span class="msg">${a.fast?"direct":"scan"}${a.assoc_ms?` · connect ${sec(a.assoc_ms)} + address ${sec(a.join_ms-a.assoc_ms)}`:""}</span></td><td>${a.rssi??""} dBm <span class="msg">ch ${a.ch??""}</span></td>
     <td>${sec(a.upload_ms)} <span class="msg">${a.bytes!=null?Math.round(a.bytes/1024)+" KB":""}</span></td>
     <td>${a.update_ms!=null?sec(a.update_ms)+' <span class="msg">'+Math.round((a.update_bytes||0)/1024)+" KB</span>":""}</td>
@@ -359,11 +361,11 @@ async board(){
    <div class="card"><b>Home Wi-Fi log</b>${help(`What the board decided about your Wi-Fi at home, newest first, kept on the board through power cuts
    and sent on the next arrival: when it started <b>joining</b> and why, why it was <b>not joining</b> while your Wi-Fi was in view, when it <b>left</b>
    and why. <b>home</b> = how far from the home spot (GPS), <b>wifi</b> = your Wi-Fi's signal, drive = boot number. If it didn't sync by itself, this says why.`)}
-   ${hl.length?`<div class="scroll"><table><tbody>${hl.slice(0,40).map(r=>`<tr><td class="msg">${esc(r.uploaded)}</td><td class="mono ${/not joining/.test(r.line)?"t-LOW":/browned|crashed|locked/.test(r.line)?"t-HIGH":""}">${esc(r.line)}</td></tr>`).join("")}</tbody></table></div>`
+   ${hl.length?`<div class="scroll"><table><tbody>${hl.slice(0,40).map(r=>`<tr><td class="msg">${esc(r.uploaded)}</td><td class="mono ${/not joining/.test(r.line)?"t-LOW":/browned|crashed|locked/.test(r.line)?"t-HIGH":""}">${esc(named(r.line))}</td></tr>`).join("")}</tbody></table></div>`
    :'<p class="msg">Nothing yet. (Sent on arrival from this firmware version on.)</p>'}</div>
    <div class="card"><b>Crashes and power dips</b>${help(`Restarts the board didn't choose, newest first: <b>CRASH</b> or <b>FROZE</b> is a firmware
    problem (tell Claude, with the line); <b>POWER DIPPED</b> means the car's USB supply sagged (a better charger or cable fixes it). Drive = boot number.`)}
-   ${rs.length?`<table><tbody>${rs.slice(0,15).map(r=>`<tr><td class="msg">${esc(r.uploaded)}</td><td class="mono ${/CRASH|FROZE/.test(r.line)?"t-HIGH":/POWER/.test(r.line)?"t-LOW":""}">${esc(r.line)}</td></tr>`).join("")}</tbody></table>`
+   ${rs.length?`<table><tbody>${rs.slice(0,15).map(r=>`<tr><td class="msg">${esc(r.uploaded)}</td><td class="mono ${/CRASH|FROZE/.test(r.line)?"t-HIGH":/POWER/.test(r.line)?"t-LOW":""}">${esc(named(r.line))}</td></tr>`).join("")}</tbody></table>`
    :'<p class="msg">None reported. (Sent on arrival from this firmware version on.)</p>'}</div>
    <div class="card"><b>Capture health</b>${help(`Per drive, from power-on. <b>Target</b> drops are frames from matching devices
    that were lost (they can delay or miss an alert); <b>background</b> drops only thin out marks and samples; "phone adverts held back" = phone / earbud / tag adverts that waited while the queue was busy (everything else went first). <b>Cut off</b> = frames too long to
@@ -633,7 +635,7 @@ async fixed(){
    flashes yellow three times, with no sound. While you are there, a MAYBE alert gets the POLICE sound. Unsure marks don't count; marking
    presses there Unsure removes a spot.`)}
    ${(aq.spots||[]).length?`<div class="scroll"><table><thead><tr><th>Days</th><th>Presses</th><th>Drives</th><th></th></tr></thead><tbody>
-   ${aq.spots.map(e=>`<tr><td>${e.days.length} <span class="msg">(${e.days.join(", ")})</span></td><td>${e.presses}</td><td>${e.drives.map(DNum).join(", ")}</td><td>${mapLink(e.lat,e.lon)}</td></tr>`).join("")}</tbody></table></div>`
+   ${aq.spots.map(e=>`<tr><td>${e.days.length} <span class="msg">(${e.days.map(named).join(", ")})</span></td><td>${e.presses}</td><td>${e.drives.map(DNum).join(", ")}</td><td>${mapLink(e.lat,e.lon)}</td></tr>`).join("")}</tbody></table></div>`
    :'<p class="msg">None yet: it needs presses at the same place on 3 different days.</p>'}</div>
    <div class="card"><b>Known police units</b> <span class="msg">(${(aq.units||[]).length} now)</span>
    ${help(`One exact device that was the alert when you saw police (it led that encounter, or alerted at two of them - at one at least still alerting when you pressed, not ended up to 90 s before), and that has since been
@@ -671,7 +673,7 @@ async fixed(){
    :'<p class="msg">No fleet names heard yet.</p>'}</div>`;
   const drawMv=()=>{const all=$("#mvall").checked,rows=mv.filter(e=>all||e.alerted||e.hint);
    $("#mvb").innerHTML=rows.map(e=>`<tr><td>${e.alerted?tier(e.alerted):""} ${esc(e.label||"")} ${e.ssid?`"${esc(e.ssid)}"`:""}<div class="mac">${esc(e.radio)} ${esc(e.mac)}</div></td>
-    <td class="${e.hint?"hint":""}">${vend(e.vendor)}</td><td>${e.places}</td><td>${e.drives.length} <span class="msg">(${e.drives.slice(-6).join(", ")})</span></td>
+    <td class="${e.hint?"hint":""}">${vend(e.vendor)}</td><td>${e.places}</td><td>${e.drives.length} <span class="msg">(${e.drives.slice(-6).map(DNum).join(", ")})</span></td>
     <td data-v="${e.with_you.length?e.with_you[0].km:0}">${e.with_you.length?e.with_you.slice(0,3).map(w=>`<a href="#drives/${w.drive}">${DN(w.drive)}</a>: ${(w.km/1.60934).toFixed(1)} mi`).join("<br>"):'<span class="msg">no</span>'}</td>
     <td data-v="${esc(e.last||"")}">${when(e.last)}</td><td>${mapLink(e.lat,e.lon)}</td></tr>`).join("")||'<tr><td colspan="7" class="msg">Nothing yet.</td></tr>'};
   $("#mvall").onchange=()=>{drawMv();applySearch()};drawMv();
@@ -750,7 +752,7 @@ async function driveDetail(n,ds,j,ms,dr){
   const el=$("#drives"),d=ds.find(x=>x.drive===n);
   const alerts=j.alerts.filter(a=>a.drive===n).slice().sort((a,b)=>(a.time||"").localeCompare(b.time||"")),marks=ms.filter(m=>m.drive===n);
   const health=dr.find(x=>x.drive===n),same=ds.filter(x=>Math.floor(x.drive/CAR_SPAN)===Math.floor(n/CAR_SPAN)),i0=same.findIndex(x=>x.drive===n),prev=i0<0?null:same[i0+1],next=i0<1?null:same[i0-1];
-  if(!d){el.innerHTML=`<p class="msg">Drive ${n} not found. <a href="#drives">all drives</a></p>`;return}
+  if(!d){el.innerHTML=`<p class="msg">${DNC(n)} not found. <a href="#drives">all drives</a></p>`;return}
   const len=d.first&&d.last?(new Date(d.last)-new Date(d.first))/1000:null,cnt=t=>alerts.filter(a=>a.tier===t).length;
   // one timeline: alerts and marks in time order
   const items=[...alerts.map((a,i)=>({t:a.time||"",a,i})),...marks.map(m=>({t:m.time||"",m}))].sort((x,y)=>x.t.localeCompare(y.t));
@@ -781,7 +783,7 @@ async function driveDetail(n,ds,j,ms,dr){
     try{const r=await post("api/drive/delete",{drive:n,confirm:+v});
       alert(r.note?`${DNC(n)} deleted: ${r.note}.`:`${DNC(n)} deleted: ${r.records} record(s) moved to ${r.moved_to} on the receiver.`);
       for(const k of Object.keys(loaded))delete loaded[k];location.hash="#drives";location.reload()}
-    catch(e){alert("Not deleted: "+e.message)}};
+    catch(e){alert("Not deleted: "+named(e.message))}};
   const tb=$("#dt");tb.onclick=e=>{const tr=e.target.closest("tr.click[data-i]");if(!tr||e.target.tagName==="A")return;const nx=tr.nextElementSibling;
     if(nx&&nx.classList.contains("detail")){nx.remove();return}const dd=document.createElement("tr");dd.className="detail";
     dd.innerHTML=`<td colspan="9">${alertDetail(alerts[+tr.dataset.i])}</td>`;tr.after(dd)};
@@ -876,7 +878,7 @@ function carsCard(cars){
    <div class="scroll"><table><thead><tr><th>Car</th><th>Owner</th><th>File</th><th>Its drives here</th><th>Board</th><th>Build</th><th></th></tr></thead><tbody>
    ${cars.map(c=>`<tr data-car="${esc(c.key)}"><td><input class="cn" value="${esc(c.name||"")}" placeholder="${esc(c.label)}" style="width:120px"></td>
     <td><input class="co" value="${esc(c.owner||"")}" style="width:120px"></td><td><code>${c.key?esc(c.key)+".h":"secrets.h"}</code></td>
-    <td>from ${c.first_drive}</td><td><code>${esc(c.board||"")}</code></td>
+    <td>from ${DNum(c.first_drive)}</td><td><code>${esc(c.board||"")}</code></td>
     <td>${c.key?(c.build?`<a href="firmware/current-${esc(c.key)}.bin" title="This car's own build, for a first install by USB or the board's update page">${esc(c.build.build)}</a>${c.runs?` <span class="msg">${c.runs.have===c.build.build?"installed":"board has "+esc(c.runs.have||"?")}</span>`:""}`:'<span class="msg">no build yet</span>')+carBuild(c.builder):'<span class="msg">see Firmware</span>'}</td>
     <td><button class="b" data-carsave="1">save</button></td></tr>`).join("")}</tbody></table></div></div>`}
 document.addEventListener("click",async ev=>{const b=ev.target.closest("[data-carsave]");if(!b)return;const tr=b.closest("tr");
@@ -907,7 +909,7 @@ document.addEventListener("click",async ev=>{const b=ev.target.closest("[data-de
   if(!confirm(`Delete mark ${mark} of ${DN(drive)}? It leaves every list and analysis.`))return;b.disabled=true;
   try{const r=await post("api/mark/delete",{drive,mark,uptime:up===""?null:+up});for(const k in loaded)delete loaded[k];DRV=null;
    alert(r.note?`Mark ${mark} of ${DN(drive)} deleted: ${r.note}.`:`Mark ${mark} of ${DN(drive)} deleted: ${r.records} record(s) moved to ${r.moved_to} on the receiver.`);route()}
-  catch(err){b.disabled=false;alert("Not deleted: "+err.message)}});
+  catch(err){b.disabled=false;alert("Not deleted: "+named(err.message))}});
 document.addEventListener("click",async ev=>{const b=ev.target.closest("[data-fix]");if(!b)return;const box=b.closest(".fix");
   const text=box.querySelector(".fixtext").value.trim(),saw=b.dataset.fix;if(!saw&&!text)return;b.disabled=true;
   try{await post("api/note",{drive:+box.dataset.drive,mark:+box.dataset.mark,saw,text});for(const k in loaded)delete loaded[k];DRV=null;
@@ -930,7 +932,7 @@ const worth=l=>l.alerted||/Windows (laptop|tablet)/.test(l.vendor||"")||POLICE_H
 // the same list as store.py POLICE_HINTS (test_smoke.py checks they match)
 const POLICE_HINT=/AXON|TASER|WATCHGUARD|DIGITAL ALLY|MOTOROLA SOLUTIONS|GETAC|PANASONIC|CRADLEPOINT|SIERRA WIRELESS|PEPLINK|PEPWAVE|HAVIS|GAMBER|L-3|HARRIS|KUSTOM|APPLIED CONCEPTS|DECATUR|SAFETY VISION|UTILITY, INC|ICOP|VIEVU|COBAN|ZEBRA|SKYDIO/i;
 const pnCell=pn=>pn?`<td data-v="${pn[0]*100-pn[1]}"${pn[0]>=2&&!pn[1]?' class="hint"':""}>${pn[0]} / ${pn[1]}</td>`:"<td></td>";
-const spotTag=s=>!s?"":s.moves?`<div class="msg" title="Heard on ${DN(s.drive)}, ${dist(s.m)} from here: it moves">moves: ${dist(s.m)} away on drive ${s.drive}</div>`
+const spotTag=s=>!s?"":s.moves?`<div class="msg" title="Heard on ${DN(s.drive)}, ${dist(s.m)} from here: it moves">moves: ${dist(s.m)} away on ${DN(s.drive)}</div>`
   :`<div class="msg" title="Heard within 1,000 ft of here on ${s.drives} other drive(s): a house or a parked car">same spot: ${DN(s.drive)} (${dist(s.m)})${s.drives>1?` +${s.drives-1}`:""}</div>`;
 function nameCell(l){
   if(l.sibling_of)return `<span class="msg" title="Same router (${esc(l.sibling_of.mac)}), same channel">hidden network of "${esc(l.sibling_of.ssid)}"</span>`;
