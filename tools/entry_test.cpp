@@ -212,17 +212,23 @@ int main() {
     // the notes of a board as the sketch keeps them, through the same steps
     struct Notes {
       bool pending = false, unproven = false;
-      int  arrivals = 0;
+      int  arrivals = 0, crashes = 0, boots = 0;
       char img[ENTRY_IMAGE_TEXT] = "";
-      void install() { pending = unproven = true; arrivals = 0; img[0] = 0; }     // markUpdatePending
-      void oldInstall() { pending = unproven = true; arrivals = 0; }               // ... of a build from before the note
+      void install() { pending = unproven = true; arrivals = crashes = boots = 0; img[0] = 0; }   // markUpdatePending
+      void oldInstall() { pending = unproven = true; arrivals = crashes = boots = 0; }            // ... of a build from before the note
+      void oldInstallNoUploads() { pending = true; crashes = 0; }                  // ... compiled without uploads: only these two
+      void oldEndsTrial() { pending = unproven = false; }                          // such a build ends a trial: the note stays
+      void counted() { if (unproven) ++boots; }                                    // homeGuardBoot, after updateGuardOwner
       void ranFiveMin() { pending = false; if (!unproven) img[0] = 0; }            // updateGuardTick
       void reachedHome() { unproven = false; if (!pending) img[0] = 0; }           // homeContactOk
       TrialNotes start(const char* mine) {                                         // updateGuardOwner
-        const TrialNotes t = entryTrialNotes(pending || unproven, img, mine);
+        const bool fresh = entryTrialFresh(pending, static_cast<unsigned>(crashes), unproven,
+                                           static_cast<unsigned>(arrivals), static_cast<unsigned>(boots));
+        const TrialNotes t = entryTrialNotes(pending || unproven, img, mine, fresh);
         if (t == TRIAL_NOTES_NEW) snprintf(img, sizeof(img), "%s", mine);
         if (t == TRIAL_NOTES_DONE) img[0] = 0;
-        if (t == TRIAL_NOTES_OTHERS) { pending = unproven = false; arrivals = 0; img[0] = 0; }
+        if (t == TRIAL_NOTES_OTHERS) { pending = unproven = false; arrivals = crashes = boots = 0; img[0] = 0; }
+        counted();
         return t;
       }
     };
@@ -267,7 +273,52 @@ int main() {
     check(left.start(b), TRIAL_NOTES_DONE, "a note with nothing on trial is removed at the next start");
     left.oldInstall();
     check(left.start(a), TRIAL_NOTES_NEW, "... so an older build's install is not taken for a stranger's");
-    check(entryTrialNotes(false, a, ""), TRIAL_NOTES_DONE, "also when this image cannot be read");
+    check(entryTrialNotes(false, a, "", false), TRIAL_NOTES_DONE, "also when this image cannot be read");
+    // A trial still running when an older build is put on by USB: that build
+    // ends the trial and leaves the note. The update it installs next lost its
+    // crash guard and its must-reach-home check to that note.
+    Notes dg;
+    dg.install();
+    check(dg.start(a), TRIAL_NOTES_NEW, "build A installed, on trial");
+    dg.oldEndsTrial();                                // an older build by USB runs the trial out
+    check(dg.img[0] != 0, true, "the older build leaves A's note lying");
+    dg.oldInstall();                                  // ... and installs another build
+    check(dg.start(b), TRIAL_NOTES_NEW, "a fresh install beside another image's note: this build's own trial");
+    check(dg.pending && dg.unproven, true, "... crash guard and must-reach-home both kept");
+    check(strcmp(dg.img, b) == 0, true, "... and the note now names this image");
+    check(dg.start(b), TRIAL_NOTES_MINE, "its next start: its own notes");
+    check(dg.start(a), TRIAL_NOTES_OTHERS, "another image by USB after that first start: dropped as before");
+    Notes cr;                                         // any count set: not an install's notes
+    cr.install(); cr.start(a); cr.crashes = 1;
+    check(cr.start(b), TRIAL_NOTES_OTHERS, "one crash counted: another image's notes, dropped");
+    check(entryTrialNotes(true, a, b, entryTrialFresh(true, 0, true, 1, 0)), TRIAL_NOTES_OTHERS, "one arrival counted: dropped");
+    check(entryTrialNotes(true, a, b, entryTrialFresh(true, 0, true, 0, 1)), TRIAL_NOTES_OTHERS, "one start counted: dropped");
+    check(entryTrialNotes(true, a, b, entryTrialFresh(false, 0, true, 0, 0)), TRIAL_NOTES_OTHERS,
+          "crash check over, still to reach home: no install leaves that, dropped");
+    check(entryTrialNotes(true, a, a, false), TRIAL_NOTES_MINE, "its own image: its own, counts or not");
+    check(entryTrialNotes(true, "", b, false), TRIAL_NOTES_NEW, "no image noted: taken as this build's, counts or not");
+    check(entryTrialNotes(true, a, "", true), TRIAL_NOTES_MINE, "an image that cannot be read: left as they are, fresh or not");
+    check(entryTrialNotes(false, a, b, false), TRIAL_NOTES_DONE, "nothing on trial: the note only goes");
+    // An older build compiled without uploads writes the crash notes alone at
+    // an install and leaves the other counts of an earlier trial lying. With
+    // nothing to reach home for they say nothing.
+    Notes nu;
+    nu.install(); nu.start(a); nu.start(a); nu.arrivals = 2;
+    nu.oldEndsTrial();
+    nu.oldInstallNoUploads();
+    check(nu.boots > 0 && nu.arrivals > 0 && !nu.unproven, true, "stale counts of the earlier trial are still there");
+    check(nu.start(b), TRIAL_NOTES_NEW, "a crash-only install with stale counts lying about: still this build's trial");
+    check(nu.pending, true, "... crash guard kept");
+    Notes five;                                       // the other limit: home reached, crash check still running
+    five.install(); five.start(a); five.reachedHome();
+    check(five.start(b), TRIAL_NOTES_NEW, "USB inside the crash check, no crash yet: takes it over with nothing counted");
+    check(five.pending && !five.unproven && five.crashes == 0, true, "... three crashes of its own, nothing to reach");
+    five.crashes = 1;
+    check(five.start(a), TRIAL_NOTES_OTHERS, "... but not once a crash is counted");
+    Notes stuck;                                      // the limit: such a build that never ended must-reach-home
+    stuck.install(); stuck.start(a);                  // unproven stays set, one start counted
+    stuck.oldInstallNoUploads();
+    check(stuck.start(b), TRIAL_NOTES_OTHERS, "unproven left set with a start counted: cannot be told from USB, dropped");
   }
   // Parked beside the home Wi-Fi outside the stored home area: what the line advises.
   {

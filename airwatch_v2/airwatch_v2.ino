@@ -9963,9 +9963,16 @@ static void updateGuardOwner() {
   updateImageMine(mine);
   Preferences p;
   if (!p.begin("upd", false)) return;
-  const bool onTrial = p.getBool("pending", false) || p.getBool("unproven", false);
+  const bool pending  = p.getBool("pending", false);
+  const bool unproven = p.getBool("unproven", false);
+  const bool onTrial  = pending || unproven;
+  // Notes just as an install leaves them are this build's own even beside
+  // another image's note: a build from before the note installed it, and left
+  // lying what a trial it took over by USB had written (airwatch_entry.h).
+  const bool fresh = entryTrialFresh(pending, p.getUChar("crashes", 0), unproven,
+                                     p.getUChar("arrivals", 0), p.getUShort("boots", 0));
   const String noted = p.isKey("img") ? p.getString("img", "") : String();
-  switch (entryTrialNotes(onTrial, noted.c_str(), mine)) {
+  switch (entryTrialNotes(onTrial, noted.c_str(), mine, fresh)) {
     case TRIAL_NOTES_NEW:
       p.putString("img", mine);
       break;

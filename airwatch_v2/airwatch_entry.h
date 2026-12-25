@@ -112,21 +112,53 @@ inline bool entryAnswerProvesHome(int code) {
 // dropped them, and so ran with no crash guard and no check that it reaches
 // home. The sketch removes it where a trial ends, and a start that finds a
 // note with nothing on trial removes it too (TRIAL_NOTES_DONE).
+//
+// That covers a trial that had ended. One still running when a build from
+// before this is put on by USB keeps its note for as long as that build runs:
+// it takes the trial over and ends it, and knows of no note to remove. The
+// next update it installs then again found another image's note beside its own
+// fresh ones and lost both checks, on the first update after going back to an
+// old release (which is when the update is a fix nobody has tried). So notes
+// that are plainly an install's own are kept, whatever image is written down:
+// an install has just set them to "on trial, nothing counted", and the first
+// start of the build it installed is the only start that finds them so (this
+// is asked before that start is counted). A build put on by USB over one on
+// trial finds at least that one start counted, and drops them as before.
+// Two limits:
+// - Starts are counted only while a build still has to reach home: not after
+//   the receiver has answered it, and never by a build without uploads. A
+//   build put on by USB over one that is past that but still inside its
+//   5-minute crash check, with no crash yet, now takes that check over with
+//   nothing counted. It then needs three crashes of its own to be sent back,
+//   so nothing of the other build's is held against it.
+// - An old build without uploads never ends the must-reach-home part of a
+//   trial it took over, and its own installs leave those counts alone. An
+//   update it installs is then still dropped: its notes look exactly like
+//   those of a build put on by USB.
 //   onTrial  either note is set
 //   noted    the image written down ("" = none yet)
 //   mine     the running image ("" = could not be read: left as they are)
+//   fresh    the notes are as an install leaves them (entryTrialFresh)
 constexpr size_t ENTRY_IMAGE_TEXT = 17;      // 16 hex digits and the end
 enum TrialNotes : uint8_t {
   TRIAL_NOTES_MINE = 0,    // nothing on trial, or this image's own notes: go on
   TRIAL_NOTES_NEW,         // the first start after an install: write this image down
-  TRIAL_NOTES_OTHERS,      // another image's: drop them, nothing is on trial
+  TRIAL_NOTES_OTHERS,      // another image's, with something counted: drop them, nothing is on trial
   TRIAL_NOTES_DONE,        // nothing on trial, an image still written down: remove it
 };
-inline TrialNotes entryTrialNotes(bool onTrial, const char* noted, const char* mine) {
+// Are the notes as an install leaves them? On trial for crashes with none
+// counted, and if the build must also reach home, no arrival and no start
+// counted. Without that second note the two counts say nothing (an old build
+// without uploads leaves an earlier trial's lying), so they are not asked.
+inline bool entryTrialFresh(bool pending, unsigned crashes, bool unproven, unsigned arrivals, unsigned boots) {
+  return pending && crashes == 0 && (!unproven || (arrivals == 0 && boots == 0));
+}
+inline TrialNotes entryTrialNotes(bool onTrial, const char* noted, const char* mine, bool fresh) {
   if (!onTrial) return (noted && noted[0]) ? TRIAL_NOTES_DONE : TRIAL_NOTES_MINE;
   if (!mine || !mine[0]) return TRIAL_NOTES_MINE;
   if (!noted || !noted[0]) return TRIAL_NOTES_NEW;
-  return strcmp(noted, mine) == 0 ? TRIAL_NOTES_MINE : TRIAL_NOTES_OTHERS;
+  if (strcmp(noted, mine) == 0) return TRIAL_NOTES_MINE;
+  return fresh ? TRIAL_NOTES_NEW : TRIAL_NOTES_OTHERS;   // NEW writes this image over the stale note
 }
 // The image's name for that note: its first 8 checksum bytes as hex. "" when
 // there is no checksum (all zero), which entryTrialNotes reads as "not known".
