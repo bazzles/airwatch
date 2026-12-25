@@ -20,7 +20,7 @@ import time
 import fleet
 import logparse
 
-SCHEMA_VERSION = 16   # 16: beeped= of a mark's alert lines, hushed= / sound= of the journal; where drives went
+SCHEMA_VERSION = 17   # 17: shown= of a mark's alert lines. 16: their beeped=, hushed= / sound= of the journal; where drives went
 # (the full record's table, seen, is new in the same layout: created on start, nothing to rebuild)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS lines(
   ssid TEXT, name TEXT, cid TEXT, svc TEXT, wps TEXT, vie TEXT, frames TEXT, peer TEXT,
   secs INT, first_ms INT, addr TEXT, adv TEXT, alerted TEXT, tier TEXT, src TEXT, label TEXT,
   why TEXT, at_lat REAL, at_lon REAL, at_mph REAL, ago_ms INT, tl TEXT,
-  from_lat REAL, from_lon REAL, to_lat REAL, to_lon REAL, probes TEXT, joined TEXT, fp TEXT, net TEXT, apch INT, hidden INT, raw TEXT, beeped INT);
+  from_lat REAL, from_lon REAL, to_lat REAL, to_lon REAL, probes TEXT, joined TEXT, fp TEXT, net TEXT, apch INT, hidden INT, raw TEXT, beeped INT, shown INT);
 CREATE INDEX IF NOT EXISTS lines_mac ON lines(mac);
 CREATE INDEX IF NOT EXISTS lines_mark ON lines(mark_id);
 CREATE INDEX IF NOT EXISTS lines_kind ON lines(kind, tier);
@@ -185,13 +185,37 @@ PLACE_PRIOR = 10
 JUST_MISSED_S = 30
 ALERT_TIERS = ("HIGH", "LOW", "ECHO")
 BEEP_SQL = "('HIGH','LOW','ECHO')"     # the same, for queries: alerts that made a sound
-# A mark's ALERT / EARLIER line the board had announced. It also writes the devices
-# it is only tracking so far (beeped=no: matched, still waiting out the fleet check,
-# never shown or heard), with the tier they would get - and those were counted as
-# alerts that beeped: as confirmations and false alarms on the Scorecard, as evidence
-# for a known police unit, as "an alert ended just before the press".
-# NULL (logs from before the board wrote beeped=) counts as announced, as before.
-ANNOUNCED_SQL = "beeped IS NOT 0"
+# Was a mark's ALERT / EARLIER line an alert on the screen? The board also writes the
+# devices it is only tracking so far (matched, still waiting out the fleet check, never
+# shown or heard), with the tier they would get - and those were counted as alerts: as
+# confirmations and false alarms on the Scorecard, as evidence for a known police unit,
+# as "an alert ended just before the press". What the line says, by firmware:
+#   shown=yes|no        it was / was not on the screen. The answer, when it is there.
+#   beeped= alone       first it meant "announced" (yes: shown). Then, for a short while
+#                       before shown= came, "a jingle or heartbeat really played": no is
+#                       written both for a device only tracked and for an alert that was
+#                       shown without sound (its beep held back while stopped, a car that
+#                       sounds only POLICE, the board muted, a second MAYBE within 1.5 s of
+#                       another). The line alone cannot tell those apart; the journal can,
+#                       because the board journals only what it announced.
+#   neither             the oldest logs: counts as shown, as before.
+# Two tests, because the two mistakes do not cost the same.
+# SHOWN_SQL: it was shown, as far as can be told (a bare beeped=no needs the journal's
+# row for that device around the press). For giving credit: a confirmation, a false
+# alarm, evidence for a known unit, "it alerted".
+# MAYBE_SHOWN_SQL: it cannot be ruled out (a bare beeped=no counts: the journal's row
+# is missing when the power went before it was written). For the guards, where leaving
+# out a shown alert makes the board quieter or promotes the wrong device: what was
+# alerting at a police press is never quieted; with two devices under the lead label,
+# neither led.
+JOURNALED_SQL = ("EXISTS (SELECT 1 FROM alerts a JOIN marks k ON k.id = lines.mark_id "
+                 "WHERE a.drive = k.drive AND a.mac = lines.mac AND a.tier IN ('HIGH','LOW','ECHO') AND (k.uptime IS NULL OR a.up IS NULL OR "
+                 "(a.up - 5 <= k.uptime AND (a.ongoing = 'yes' OR k.uptime <= a.up + COALESCE(a.dur, 0) + 90))))")
+# (90 = MARK_REACH_S: a mark lists what alerted up to that long before it. ongoing: the
+# journal's last word was "still in range", so nothing says when it ended. Not a QUIET
+# row: a quiet-list router is journaled too, and was never on the screen.)
+SHOWN_SQL = f"(shown = 1 OR (shown IS NULL AND (beeped IS NOT 0 OR {JOURNALED_SQL})))"
+MAYBE_SHOWN_SQL = "shown IS NOT 0"
 # Strongest first. SQL MAX(tier) compares the words alphabetically ("QUIET" >
 # "LOW" > "HIGH"), which showed the wrong one: use this instead.
 TIER_RANK = {"HIGH": 5, "LOW": 4, "ECHO": 3, "QUIET": 2, "SILENCED": 1}
@@ -1063,8 +1087,8 @@ class Store:
                     c.executemany(
                         "INSERT INTO lines(mark_id,kind,mac,rssi,best,ch,ssid,name,cid,svc,wps,vie,frames,peer,"
                         "secs,first_ms,addr,adv,alerted,tier,src,label,why,at_lat,at_lon,at_mph,ago_ms,tl,"
-                        "from_lat,from_lon,to_lat,to_lon,probes,joined,fp,net,apch,hidden,raw,beeped) "
-                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        "from_lat,from_lon,to_lat,to_lon,probes,joined,fp,net,apch,hidden,raw,beeped,shown) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         [(mid, l["kind"], l["mac"], l["rssi"], l["best"], l["ch"], l["ssid"], l["name"],
                           l["cid"], l["svc"], l["wps"], l["vie"], l["frames"], l["peer"], l["secs"],
                           l["first_ms"], l["addr"], l["adv"], l["alerted"], l["tier"], l["src"], l["label"],
@@ -1074,7 +1098,8 @@ class Store:
                           "|".join(l["joined"]) if l["joined"] else None,
                           None if bad_ie else l["fp"], l["net"], l["apch"],
                           0 if bad_ie else int(l["hidden"]), l["raw"],
-                          None if l["beeped"] is None else int(l["beeped"]))
+                          None if l["beeped"] is None else int(l["beeped"]),
+                          None if l["shown"] is None else int(l["shown"]))
                          for l in m["lines"]])
                 c.executemany("INSERT OR IGNORE INTO notes(drive,mark,saw,text,raw,src,line) VALUES(?,?,?,?,?,?,?)",
                               [(n["drive"], n["mark"], n["saw"], n["text"], n["raw"], path, n["line"])
@@ -1340,10 +1365,13 @@ class Store:
         with self.db() as c:
             out = []
             alerts, notes = {}, {}
-            for l in c.execute("SELECT mark_id, kind, mac, tier, label, ssid, rssi, best, beeped FROM lines WHERE kind IN "
-                               "('ALERT','EARLIER') ORDER BY kind, best DESC"):
+            for l in c.execute(f"SELECT mark_id, kind, mac, tier, label, ssid, rssi, best, beeped, {SHOWN_SQL} AS was_shown "
+                               "FROM lines WHERE kind IN ('ALERT','EARLIER') ORDER BY kind, best DESC"):
                 d = dict(l)
-                d["tracked_only"] = d.pop("beeped") == 0      # matched, not announced yet: never shown or heard
+                # (a QUIET or silenced line says by its tier why it was not an alert: neither flag)
+                alert, shown, beeped = d["tier"] in ALERT_TIERS, d.pop("was_shown"), d.pop("beeped")
+                d["tracked_only"] = alert and not shown          # matched, not announced yet: never shown or heard
+                d["unheard"] = alert and bool(shown) and beeped == 0   # on the screen, no sound
                 alerts.setdefault(d.pop("mark_id"), []).append(d)
             for n in c.execute("SELECT drive, mark, saw, text FROM notes ORDER BY rowid"):
                 notes.setdefault((n["drive"], n["mark"]), []).append({"saw": n["saw"], "text": n["text"]})
@@ -1368,8 +1396,8 @@ class Store:
                 "AND mac IN (SELECT mac FROM lines WHERE mark_id=?) AND mark_id != ? GROUP BY mac",
                 (mark_id, mark_id))}
             lines = []
-            for l in c.execute("SELECT * FROM lines WHERE mark_id=? ORDER BY kind IN ('ALERT','EARLIER') DESC, "
-                               "COALESCE(best, rssi) DESC", (mark_id,)):
+            for l in c.execute(f"SELECT *, {SHOWN_SQL} AS was_shown FROM lines WHERE mark_id=? "
+                               "ORDER BY kind IN ('ALERT','EARLIER') DESC, COALESCE(best, rssi) DESC", (mark_id,)):
                 l = _decode(dict(l))
                 l["vendor"] = self.vendor(l["mac"], l["cid"], l["adv"])
                 l["ms_device"] = ble_ms_device(l["adv"]) if (l["cid"] or "").upper() == "0006" else ""
@@ -1378,7 +1406,9 @@ class Store:
                 l["first_at"] = iso_minus(m["time"], l["first_ms"])
                 l["since_start"] = since_start(l["first_ms"], m["uptime"])   # came with you
                 l["last_at"] = iso_minus(m["time"], l["ago_ms"])
-                l["tracked_only"] = l["beeped"] == 0
+                alert, shown = l["kind"] in ("ALERT", "EARLIER") and l["tier"] in ALERT_TIERS, l.pop("was_shown")
+                l["tracked_only"] = alert and not shown
+                l["unheard"] = alert and bool(shown) and l["beeped"] == 0
                 l.pop("raw", None)
                 lines.append(l)
             m["lines"] = lines
@@ -1672,7 +1702,7 @@ class Store:
             for a in c.execute(f"SELECT mac, drive, label, ssid, tier FROM alerts WHERE tier IN {BEEP_SQL}"):
                 dev(a["mac"], a["label"], a["ssid"], a["tier"])["drives"].setdefault(a["drive"], set())
             for l in c.execute(f"SELECT mark_id, mac, label, ssid, tier FROM lines WHERE kind IN ('ALERT','EARLIER') "
-                               f"AND tier IN {BEEP_SQL} AND {ANNOUNCED_SQL}"):
+                               f"AND tier IN {BEEP_SQL} AND {SHOWN_SQL}"):
                 m = marks.get(l["mark_id"])
                 if m:
                     dev(l["mac"], l["label"], l["ssid"], l["tier"])["drives"].setdefault(m["drive"], set()).add(m["kind"])
@@ -1729,7 +1759,7 @@ class Store:
         with self.db() as c:
             # only things that beeped (silenced / quiet ones need no quieting)
             alerted = {r[0] for r in c.execute(f"SELECT mac FROM alerts WHERE tier IN {BEEP_SQL} UNION SELECT mac FROM lines "
-                                               f"WHERE (kind IN ('ALERT','EARLIER') AND tier IN {BEEP_SQL} AND {ANNOUNCED_SQL}) "
+                                               f"WHERE (kind IN ('ALERT','EARLIER') AND tier IN {BEEP_SQL} AND {SHOWN_SQL}) "
                                                f"OR alerted IN {BEEP_SQL}")}
             pos = {}   # mac -> list of (drive, lat, lon)
             for r in c.execute("SELECT drive, mac, lat, lon FROM alerts WHERE lat IS NOT NULL"):
@@ -1865,18 +1895,21 @@ class Store:
 
     def _led_police(self, c):
         """Devices that were the only one alerting under the lead label when the
-        owner pressed "police" (ALERT lines only: alerting at the press)."""
+        owner pressed "police" (ALERT lines only: alerting at the press).
+        This is a guard (what led is not quieted as a site), so a line that cannot
+        be told from a shown alert (MAYBE_SHOWN_SQL) is protected too, as long as
+        no more than one device was certainly shown under the lead."""
         marks = {m["id"]: m for m in self._marks(c)}
         at_hit = {}
-        for r in c.execute("SELECT mark_id, mac, label FROM lines WHERE kind = 'ALERT' AND tier IN ('HIGH','LOW') "
-                           f"AND {ANNOUNCED_SQL}"):
+        for r in c.execute(f"SELECT mark_id, mac, label, {SHOWN_SQL} AS was_shown FROM lines "
+                           f"WHERE kind = 'ALERT' AND tier IN ('HIGH','LOW') AND {MAYBE_SHOWN_SQL}"):
             if r["mark_id"] in marks and marks[r["mark_id"]]["kind"] == "hit":
                 at_hit.setdefault(r["mark_id"], []).append(r)
         led = set()
         for mid, rows in at_hit.items():
             lead = marks[mid].get("lead")
             cands = {r["mac"] for r in rows if lead and r["label"] == lead}
-            if len(cands) == 1:
+            if len({r["mac"] for r in rows if lead and r["label"] == lead and r["was_shown"]}) <= 1:
                 led |= cands
         return led
 
@@ -1912,13 +1945,14 @@ class Store:
                 whys.setdefault(r["mac"], set()).add(r["why"] or "")
                 ssids.setdefault(r["mac"], set()).add(r["ssid"] or "")
             # What was alerting when "police" was pressed: never quieted, nor its other radios
-            # (announced alerts only: one the board was still only tracking was never shown)
+            # (not one the board says it was only tracking: that was never shown. A line that
+            # cannot be told from an alert shown without sound counts: MAYBE_SHOWN_SQL)
             police_ids = [m["id"] for m in self._marks(c) if m["saw_effective"] == "POLICE"]
             alerted_at_police = set()
             for part in _parts(police_ids):
                 alerted_at_police |= {r[0] for r in c.execute(
                     f"SELECT DISTINCT mac FROM lines WHERE kind = 'ALERT' AND tier IN ('HIGH','LOW') "
-                    f"AND {ANNOUNCED_SQL} AND mark_id IN ({_qs(part)})", part)}
+                    f"AND {MAYBE_SHOWN_SQL} AND mark_id IN ({_qs(part)})", part)}
         passes = self._pass_grid(radius_m)
 
         def led_police(mac):
@@ -2013,7 +2047,10 @@ class Store:
         when the owner saw the police car) counts less: it can be the second
         sighting of a device that was alerting at the press of another, never
         the only evidence, and never the device that "led". One the board was
-        only tracking (beeped=no) does not count at all.
+        only tracking does not count at all; one that cannot be told from an
+        alert shown without sound (see SHOWN_SQL) is no evidence for itself, but
+        is still a second device under the lead, and still weighs against at a
+        "nothing there" press.
         Never: a device silenced as Fire/EMS, one alerting at as many "nothing
         there" encounters as confirmed ones (at the press, both), a changing
         (random) address, or one on the forget list. The board
@@ -2025,10 +2062,12 @@ class Store:
             hit = {i for i, m in marks.items() if m["kind"] == "hit"}
             false = {i for i, m in marks.items() if m["kind"] == "false"}
             enc = encounters(marks.values())
-            seen, bad, label, at_hit, at_false, at_press = {}, set(), {}, {}, {}, {}
-            for r in c.execute("SELECT mark_id, kind, mac, tier, label, best, rssi, beeped FROM lines "
-                               "WHERE kind IN ('ALERT','EARLIER')"):
-                announced = r["beeped"] != 0           # beeped=no: tracked, never shown or heard
+            seen, bad, label, at_hit, at_false, at_press, under = {}, set(), {}, {}, {}, {}, {}
+            for r in c.execute(f"SELECT mark_id, kind, mac, tier, label, best, rssi, {SHOWN_SQL} AS was_shown, "
+                               f"{MAYBE_SHOWN_SQL} AS maybe_shown FROM lines WHERE kind IN ('ALERT','EARLIER')"):
+                announced, maybe = r["was_shown"], r["maybe_shown"]    # only tracked: neither
+                if maybe and r["kind"] == "ALERT" and r["tier"] in ("HIGH", "LOW") and r["mark_id"] in hit:
+                    under.setdefault(r["mark_id"], []).append(r)      # alerting at the press, or may have been
                 if announced and r["tier"] in ("HIGH", "LOW") and r["mark_id"] in hit:
                     seen.setdefault(r["mac"], set()).add(r["mark_id"])
                     label.setdefault(r["mac"], r["label"])
@@ -2039,7 +2078,7 @@ class Store:
                 # (ALERT), not what ended up to 90 s before (EARLIER: a camera
                 # passed a mile back); and one such press weighs against the
                 # confirmed encounters, it does not cancel them all (below).
-                if r["mark_id"] in false and r["kind"] == "ALERT" and announced and r["tier"] in ("HIGH", "LOW", "ECHO"):
+                if r["mark_id"] in false and r["kind"] == "ALERT" and maybe and r["tier"] in ("HIGH", "LOW", "ECHO"):
                     at_false.setdefault(r["mac"], set()).add(enc[r["mark_id"]])
                 if r["tier"] == "IGNORED_FLEET":           # a Fire / EMS / transit fleet: never a police unit
                     bad.add(r["mac"])
@@ -2056,7 +2095,10 @@ class Store:
             for mid, rows in at_hit.items():
                 lead = marks[mid].get("lead")
                 cands = {r["mac"] for r in rows if lead and r["label"] == lead}
-                if len(cands) == 1:
+                # ... counting one that may have been shown too: it is not promoted, but it
+                # makes two, and which of the two was police can't be told
+                rivals = {r["mac"] for r in under.get(mid, ()) if lead and r["label"] == lead}
+                if len(cands) == 1 and rivals <= cands:
                     led |= cands
                     led_at.setdefault(next(iter(cands)), set()).add(mid)
             seen = {m: ids for m, ids in seen.items()
@@ -2446,8 +2488,8 @@ class Store:
             for m in marks:
                 groups.setdefault(enc[m["id"]], []).append(m)
             alert_lines = {}
-            for l in c.execute("SELECT mark_id, mac, label, src, ch, rssi, best FROM lines WHERE kind = 'ALERT' "
-                               f"AND tier IN {BEEP_SQL} AND {ANNOUNCED_SQL}"):
+            for l in c.execute("SELECT mark_id, mac, label, src, ch, rssi, best, beeped FROM lines WHERE kind = 'ALERT' "
+                               f"AND tier IN {BEEP_SQL} AND {SHOWN_SQL}"):
                 alert_lines.setdefault(l["mark_id"], []).append(l)
             # at a miss: was police-type gear heard that nothing alerted on (a vendor hint)?
             miss_ids = [m["id"] for m in marks if m["kind"] == "miss"]
@@ -2457,7 +2499,7 @@ class Store:
             ended = {}
             for part in _parts(miss_ids):
                 for l in c.execute(f"SELECT mark_id, label, ago_ms FROM lines WHERE kind IN ('ALERT', 'EARLIER') "
-                                   f"AND tier IN {BEEP_SQL} AND {ANNOUNCED_SQL} AND mark_id IN ({_qs(part)})", part):
+                                   f"AND tier IN {BEEP_SQL} AND {SHOWN_SQL} AND mark_id IN ({_qs(part)})", part):
                     if l["ago_ms"] is not None and (l["mark_id"] not in ended or l["ago_ms"] < ended[l["mark_id"]][0]):
                         ended[l["mark_id"]] = (l["ago_ms"], l["label"])
             hinted = {}
@@ -2480,9 +2522,11 @@ class Store:
                                f"WHERE a.tier IN {BEEP_SQL} GROUP BY a.id").fetchall()
 
         def unheard(m, l):
-            """The journal's line for this device's alert around the press says it made no sound."""
+            """This device's alert made no sound: the mark's own line says so (beeped=no on a
+            line that was shown: also the board muted, which the journal's two flags do not
+            cover), or the journal's line for it around the press does."""
             u = m["uptime"]
-            return any(u is None or up - 5 <= u <= end + MARK_REACH_S for up, end in silent.get((m["drive"], l["mac"]), ()))
+            return l["beeped"] == 0 or any(u is None or up - 5 <= u <= end + MARK_REACH_S for up, end in silent.get((m["drive"], l["mac"]), ()))
 
         tot = {"police": 0, "hit": 0, "miss": 0, "nothing": 0, "false": 0, "quiet": 0, "hit_silent": 0}
         by_setup, by_band, misses, falses, silent_hits = {}, {}, [], [], []
@@ -2544,7 +2588,7 @@ class Store:
         for e in misses:
             why[e["why"]] = why.get(e["why"], 0) + 1
         return {"police": tot["police"], "hit": tot["hit"], "miss": tot["miss"], "hit_rate": pct(tot["hit"], tot["police"]),
-                # of the hits: shown on the board but not sounded (the journal's hushed= / sound=off)
+                # of the hits: shown on the board but not sounded (the mark's beeped=no, the journal's hushed= / sound=off)
                 "hit_silent": tot["hit_silent"], "hit_heard": tot["hit"] - tot["hit_silent"],
                 "silent_hits": sorted(silent_hits, key=newest, reverse=True)[:40],
                 "miss_why": why,
@@ -2607,7 +2651,7 @@ class Store:
             # only lines that actually made a sound: silenced Fire/EMS and quiet routers
             # can't be a false alarm (or a confirmation)
             for l in c.execute("SELECT mark_id, label, tier, why, src, best, rssi FROM lines WHERE kind IN ('ALERT','EARLIER') "
-                               f"AND tier IN ('HIGH','LOW','ECHO') AND {ANNOUNCED_SQL}"):
+                               f"AND tier IN ('HIGH','LOW','ECHO') AND {SHOWN_SQL}"):
                 m = marks.get(l["mark_id"])
                 if m and m["kind"] in ("hit", "false"):
                     e = row(l["label"], l["tier"], evidence(l["why"], l["src"], l["best"] if l["best"] is not None else l["rssi"]))

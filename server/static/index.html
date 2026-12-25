@@ -261,9 +261,11 @@ function toggleAlert(tbody,alerts){tbody.onclick=e=>{const tr=e.target.closest("
 function markRow(m){return `<tr class="click" data-id="${m.id}"><td>${DNC(m.drive)} · ${m.mark}${m.followup_of?" (follow-up)":""}</td><td>${when(m.time)}</td><td>${kindTag(m.kind)}</td>
   <td>${m.alert_lines.length?m.alert_lines.map(a=>`${tier(a.tier)} ${esc(a.label||"")}${a.ssid?` "${esc(a.ssid)}"`:""}${trackedOnly(a)}`).join("<br>"):'<span class="msg">nothing</span>'}</td>
   <td>${m.mph!=null?Math.round(m.mph)+" mph":""}</td><td>${mapLink(m.lat,m.lon)}</td></tr>`}
-// A device the board had matched but not announced when the mark was saved (beeped=no in the log): it was
+// A device the board had matched but not announced when the mark was saved (shown=no in the log): it was
 // still checking it (a fleet's name may follow), and it was neither shown nor heard. Not counted as an alert anywhere.
-const trackedOnly=a=>a.tracked_only?' <span class="msg" title="The board had matched it but not announced it yet: not shown, not heard, and not counted as an alert">(not announced yet)</span>':"";
+// Not the same as an alert that was on the screen without a sound (beeped=no): that one counts, and is said so.
+const trackedOnly=a=>a.tracked_only?' <span class="msg" title="The board had matched it but not announced it yet: not shown, not heard, and not counted as an alert">(not announced yet)</span>'
+  :a.unheard?' <span class="msg" title="It was on the screen, but made no sound: its beep was held back (stopped where it had beeped already), this car sounds only some alerts, or the board was muted">(shown, no sound)</span>':"";
 // A mark inside a drive's timeline (same 9 columns as an alert row).
 function markLine(m){return `<tr class="click" data-id="${m.id}" style="background:#1a2230"><td data-l="" data-v="${esc(m.time||"")}">${clock(m.time)}</td><td data-l=""></td>
   <td data-l="" colspan="4"><b>You pressed</b> ${kindTag(m.kind)} <span class="msg">mark ${m.mark}${m.followup_of?" (follow-up)":""}</span>
@@ -436,7 +438,7 @@ async score(){
    one more can move a percentage a lot. <b>Time to alert</b> is from the full record: seconds between the first frame the board recorded from a device
    and its alert - not from when it came within range, which nothing can measure.`)}
    <div>Police sightings: detected ${of(pf.hit,pf.police)}${few(pf.police)}${pf.hit?` · on ${Object.entries(pf.hits_by_band).map(([k,v])=>`${esc(k)} ${v}`).join(", ")}`:""}</div>
-   ${pf.hit_silent?`<div class="t-LOW">${pf.hit_silent} of those ${pf.hit} made no sound: the board showed the alert, but its beep was held back (you were stopped where it had beeped already, or this car sounds only some alerts). Heard: ${pf.hit_heard}.
+   ${pf.hit_silent?`<div class="t-LOW">${pf.hit_silent} of those ${pf.hit} made no sound: the board showed the alert, but its beep was held back (you were stopped where it had beeped already, or this car sounds only some alerts) or the board was muted. Heard: ${pf.hit_heard}.
     <span class="msg">${(pf.silent_hits||[]).map(e=>`<a href="#drives/${e.drive}">${DN(e.drive)}</a> mark ${e.presses.join(", ")}`).join(" · ")}</span></div>`:""}
    <div>"Nothing there" presses: ${pf.nothing} <span class="msg">(${pf.false} made during an alert: per signature in the Scorecard)</span></div>
    ${pf.miss?`<div>Missed sightings: ${Object.entries(pf.miss_why).map(([k,v])=>`${esc(k)} ${v}`).join(" · ")}</div>`:""}
@@ -699,10 +701,16 @@ const legend=()=>Object.entries({hit:"confirmed",miss:"missed",false:"false alar
 let DRV=null;   // drives and capture health, loaded once per refresh; DRV.one = the drive opened last
 async function driveData(){if(!DRV||!loaded.drives){loaded.drives=true;const [ds,dr]=await Promise.all([get("api/drives"),get("api/drops")]);DRV={ds,dr,one:null}}return DRV}
 async function driveOne(n){const D=DRV;if(!D.one||D.one.n!==n){const [j,ms]=await Promise.all([get("api/journal?drive="+n),get("api/marks?drive="+n)]);D.one={n,j,ms}}return D.one}
+// The page waits for the receiver between the tap and the drawing, and answers can come back
+// in another order than they were asked for: tap drive 5, then at once drive 6, and drive 5's
+// slower answer used to replace drive 6's page (its map and its delete button with it) under
+// the address of drive 6. Only the call made last may draw, its error message included.
+let viewSeq=0;
 async function driveView(arg){
-  const el=$("#drives");try{const {ds,dr}=await driveData();
-  if(arg){driveOpen=arg;const {j,ms}=await driveOne(+arg);return driveDetail(+arg,ds,j,ms,dr)}
-  driveOpen=null;const newest=ds.length?ds[0].drive:0,sm=seenMap(),seen=Object.keys(sm).length;
+  const el=$("#drives"),my=++viewSeq;driveOpen=arg||null;try{const {ds,dr}=await driveData();
+  if(my!==viewSeq)return;
+  if(arg){const {j,ms}=await driveOne(+arg);if(my!==viewSeq)return;return driveDetail(+arg,ds,j,ms,dr)}
+  const newest=ds.length?ds[0].drive:0,sm=seenMap(),seen=Object.keys(sm).length;
   el.innerHTML=`<div class="card"><b>Find a device in the full record</b> <span class="msg">every drive: a whole address, its first bytes (one maker, e.g. 00:30:44), or part of a network / Bluetooth name</span><br>
    <input id="seenq" placeholder="00:30:44 or AA:BB:CC:DD:EE:FF or a name" style="width:320px;max-width:100%;margin-top:6px"> <button class="b" id="seengo">find</button><div id="seenres"></div></div>
    <p class="msg">${ds.length} drives, newest first. Tap one for its map and everything that alerted, in order.
@@ -724,7 +732,7 @@ async function driveView(arg){
     catch(err){$("#seenres").innerHTML=`<p class="msg">${esc(err.message)}</p>`}};
   $("#seengo").onclick=seenFind;$("#seenq").onkeydown=e=>{if(e.key==="Enter")seenFind()};
   if(newest)markAllSeen(ds);delete loaded.home;applySearch();
-  }catch(e){el.innerHTML=`<p class="msg">${esc(e.message)}</p>`}}
+  }catch(e){if(my===viewSeq)el.innerHTML=`<p class="msg">${esc(e.message)}</p>`}}
 let driveSeq=0;   // the drive page opened last: a slower, older one's map must not land on it
 async function driveDetail(n,ds,j,ms,dr){
   const seq=++driveSeq;
