@@ -81,7 +81,7 @@ assert logparse.parse_alerts(ALERTS)[0]["moved"] == 640 and logparse.parse_alert
 _a = logparse.parse_alerts('A drive=9 up=5 tier=HIGH src=WIFI mac=04:E8:B9:00:00:01 best=-58 label="Govt laptop" asked="govt" wps="HP/OfficeJet" why=[SSID_HI|PROBE|]')[0]
 assert _a["asked"] == "govt" and _a["wps"] == "HP/OfficeJet"
 
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     day = os.path.join(d, "2026-11-26")
     os.makedirs(day)
     for name, text in (("1_drive7_marks.log", MARKS), ("2_drive8_samples.log", SAMPLES), ("3_drive7_alerts.log", ALERTS)):
@@ -339,7 +339,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # commit it was made from, and a C3 board fitted again later (flashed with today's
     # source) was handed that old build as the newest. The builder's own check, with git
     # and the compiler replaced by stand-ins, in a folder of its own.
-    with tempfile.TemporaryDirectory() as _w:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as _w:
         _keep = {k: getattr(_bld, k) for k in ("OUT", "SRC", "BUILD", "SECRETS", "CARS", "run", "update_source", "log")}
         _commit, _broken, _compiled = ["aaaaaaa"], set(), []
         def _run(*cmd, cwd=None, timeout=0, **_more):
@@ -740,7 +740,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             break
         _ti.sleep(0.02)
     srv.handle_error = _err
-    assert _failed[:3] == [OSError, PermissionError, FileExistsError], _failed
+    # (each is reported by its own thread after its reply is out: in any order)
+    assert {OSError, PermissionError, FileExistsError} <= set(_failed), _failed
     assert _raw("GET", "/api/summary") == 200
     print("review page requests: a wrong body, field or number is answered 400, never a dropped connection")
     # The open page (no password) answers only under a name that can be this machine's:
@@ -808,7 +809,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
 # Automatic quiet: a generic router at one spot on 3 drives over 2+ days
 # qualifies; an Axon at the same spot, and a router at a place marked
 # POLICE, do not; the keep list overrides.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "aq.db")
     day = os.path.join(d, "2026-11-05")
     os.makedirs(day)
@@ -841,7 +842,7 @@ with tempfile.TemporaryDirectory() as d:
 # LE sites: an agency network NAME at one spot on 3 drives over 2+ days is a
 # site even beside a POLICE mark; an Axon there, or a name alerting by address
 # too, is not; the keep list overrides.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "site.db")
     day = os.path.join(d, "2026-11-05")
     os.makedirs(day)
@@ -868,7 +869,7 @@ with tempfile.TemporaryDirectory() as d:
 # Known police units: the device that LED a confirmed encounter and has since
 # been heard a mile away is learned; one merely alerting alongside is not;
 # forget works; the board's list carries it as "=unit".
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "units.db")
     day = os.path.join(d, "2026-11-05")
     os.makedirs(day)
@@ -915,7 +916,7 @@ with tempfile.TemporaryDirectory() as d:
     del os.environ["AIRWATCH_DB"]
 # Historical scenarios (made-up addresses and places, modelled on drives 220,
 # 168, 173 and 219): each alert's what / how strong / where / vehicle.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "hist.db")
     day = os.path.join(d, "2026-11-05")
     os.makedirs(day)
@@ -1023,7 +1024,7 @@ assert _st.Store._file_time("/d/notes/20261219-101500-123_review_marks.log") > \
        _st.Store._file_time("/d/2026-12-19/100000_drive9_marks.log")
 assert _st.Store._file_time("/d/notes/20261218-101500-123_review_marks.log") < \
        _st.Store._file_time("/d/2026-12-19/100000_drive9_marks.log")
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     day = os.path.join(d, "2026-11-25")
     os.makedirs(day)
     with open(os.path.join(day, "182918_drive5_marks.log"), "w") as f:
@@ -1100,7 +1101,7 @@ print("MCP police hints match the store's")
 # the drive page and the MCP server's get_drive took it from the Board tab's list (30 drives
 # a car), and a miss on a drive where Bluetooth never started came with no word about the board.
 # The same for its home Wi-Fi log lines, picked out of the newest 80.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     for n in range(1, 36):
         _day = os.path.join(d, f"2026-{10 + (n - 1) // 28:02d}-{(n - 1) % 28 + 1:02d}")
         os.makedirs(_day)
@@ -1222,7 +1223,7 @@ print("finder backtest and full-record search: the answer shown is the one asked
 # The vendor lists: a page that is not the list (a maintenance page served with
 # 200) never replaces the working copy.
 import vendors as _vd
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     v = _vd.Vendors(d, log=lambda *a: None)
     os.makedirs(v.dir)
     good = "Registry,Assignment,Organization Name\nMA-L,003044,CradlePoint Inc\n"
@@ -1285,7 +1286,7 @@ for _line in _read("tools", "fleet_cases.txt").decode().splitlines():
 assert _n >= 50
 assert _fl.matches("AXON3-X1234", "AXON", "token_start") and not _fl.matches("JAXONS-LAPTOP", "AXON", "token_start")
 assert _fl.word_continues("TRANSITION HOUSE", "TRANSIT") and not _fl.word_continues("HenricoFire", "FIRE")
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     day = os.path.join(d, "2026-11-27")
     os.makedirs(day)
     with open(os.path.join(day, "120000_drive40_marks.log"), "w") as f:
@@ -1339,7 +1340,7 @@ assert _st2.ble_services("1107FB349B5F80000080001000006DFE0000") == [0xFE6D]
 assert _st2.ble_services128("1107FB349B5F80000080001000006DFE0000") == []
 assert _st2.ble_services("1321" + _b + "0102") == [0xFEF3] and _st2.ble_services("1107" + _u) == []
 # Bluetooth members' 16-bit service IDs, named in the finder
-with tempfile.TemporaryDirectory() as _vd:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as _vd:
     os.makedirs(os.path.join(_vd, "vendors"))
     open(os.path.join(_vd, "vendors", "member_uuids.yaml"), "w").write(
         "uuids:\n - uuid: 0xFDF7\n   name: HP Inc.\n - uuid: 0xFE04\n   name: \"Motorola Solutions, Inc.\"\n"
@@ -1413,7 +1414,7 @@ for _ in range(2):                                       # an error leaves nothi
         pass
 assert _fs.calls == 2 and not _fs._inflight
 
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "veto.db")
     day = os.path.join(d, "2026-12-01")
     os.makedirs(day)
@@ -1446,7 +1447,7 @@ print("review server: grid = brute force, one computation per key, nothing-there
 # device's own label back (from its alerts that were not quiet, and from mark
 # lines), also when that label arrives in a later upload; a real E-series
 # factory name with nothing better keeps it; the raw text is left alone.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "ql.db")
     day = os.path.join(d, "2026-12-20")
     os.makedirs(day)
@@ -1480,7 +1481,7 @@ print("quiet labels: old placeholder rows get the device's own label back")
 # Automatic quiet for a home cable modem matched only on its "Motorola" WPS:
 # only when it is certainly a Surfboard gateway (factory name, consumer modem
 # maker, WPS the only evidence) and passes the same tests as a router.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "cm.db")
     day = os.path.join(d, "2026-12-10")
     os.makedirs(day)
@@ -1535,13 +1536,13 @@ def _ws_store(d, files):
     st.ingest_all()
     return st
 _R = "00:30:44:11:22:33"
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "ws1.db")
     _files = [("alerts", _ws_alert(n, _R)) for n in (1, 2, 3)]
     _st = _ws_store(d, _files)
     assert [e["mac"] for e in _st.auto_quiet()] == [_R]                 # heard on every drive past it: quiet
     del os.environ["AIRWATCH_DB"]
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "ws2.db")
     for n in range(4, 14):          # ten more drives past the spot that did not hear it; their samples fell 2 km on
         _files.append(("seen", f'#SEEN drive={n} n=1 uptime=400s lines=2 total=2 lost=0\n' + "".join(
@@ -1552,13 +1553,13 @@ with tempfile.TemporaryDirectory() as d:
     _st = _ws_store(d, _files)
     assert _st.auto_quiet() == [], _st.auto_quiet()                     # 3 of 13 passes: not "always there"
     del os.environ["AIRWATCH_DB"]
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "ws3.db")
     _st = _ws_store(d, [("alerts", _ws_alert(n, _R)) for n in (1, 2, 3)] + [("alerts", _ws_alert(
         4, _R, extra=" from=37.50000,-77.50000 to=37.54500,-77.50000 moved=5000"))])
     assert _st.auto_quiet() == [], _st.auto_quiet()                     # it came along for 5 km: not a fixed router
     del os.environ["AIRWATCH_DB"]
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # ... and still not after a long history: the Moves tab shows 300 rows, and the rule read
     # that cut list. With 320 other vehicles' routers met along the road before it, the one
     # that left its spot once (two places: the first to fall off) was quieted as fixed.
@@ -1593,7 +1594,7 @@ for _case, _drives, _alerting, _want in (("12 passes, a cruiser beside it", 12, 
                                           ("3 passes only", 3, "00:30:44:99:99:99", []),
                                           ("it was the alert", 12, _R, []),
                                           ("its other radio was the alert", 12, "00:30:44:11:22:34", [])):
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         os.environ["AIRWATCH_DB"] = os.path.join(d, "wsp.db")
         _extra = ([("alerts", _ws_alert(21, "00:30:44:11:22:34", ssid="IBR600-abc-5G"))]
                   if _case.startswith("its 5 GHz radio heard") else [])
@@ -1610,7 +1611,7 @@ def _pl_snap(n, saw, lat, lines, up=300):
     return (kind.lower() + "s", head + f"uptime={up}s heard=2 time=2026-12-{n:02d}T15:00:00Z lat={lat:.5f} lon=-77.50000 "
             f"mph=60 alerting=NONE\n" + "".join(
                 f'WIFI {mac} frames=B ch=6 rssi=-70 secs=3 ago=300ms first=3000ms ssid="{ssid}"\n' for mac, ssid in lines))
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "place.db")
     _H, _far = ("10:00:00:00:00:01", "HouseNet"), 37.9
     _st = _ws_store(d, [
@@ -1701,19 +1702,19 @@ def _ws_press(n, mac, label, ssid, why, kind="ALERT"):
             f'time=2026-12-{n:02d}T15:00:05Z alerting=LOW lead="{label}"\n'
             f'{kind} {mac} tier=LOW src=WIFI rssi=-60 ch=6 ago=100ms seen=9 in_range_for=5s beeped=yes label="{label}" '
             f'ssid="{ssid}" best=-60 at=37.50000,-77.50000 mph=60 why=[{why}|]\n')
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "ws4.db")
     _site = [("alerts", _ws_alert(n, _V, label="State Police", ssid="VSP-417")) for n in (1, 2, 3)]
     _st = _ws_store(d, _site)
     assert [e["mac"] for e in _st.le_sites()] == [_V]                   # always there, name only: a site
     del os.environ["AIRWATCH_DB"]
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "ws5.db")
     # police pressed nearby while it had ended (EARLIER): police near a police site is expected, still a site
     _st = _ws_store(d, _site + [("marks", _ws_press(1, _V, "State Police", "VSP-417", "SSID_LO", kind="EARLIER"))])
     assert [e["mac"] for e in _st.le_sites()] == [_V]
     del os.environ["AIRWATCH_DB"]
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "ws6.db")
     # the only thing alerting when "police" was pressed: that was the patrol car
     _st = _ws_store(d, _site + [("marks", _ws_press(1, _V, "State Police", "VSP-417", "SSID_LO"))])
@@ -1728,7 +1729,7 @@ _site2 = _site + [("alerts", _ws_alert(n, _V5, label="State Police", ssid="VSP-4
 _press1 = _ws_press(1, _V, "State Police", "VSP-417", "SSID_LO")
 for _case, _marks, _led in (("no press", "", set()), ("both radios at the press", _press1 + _press1.split("\n")[1].replace(_V, _V5) + "\n", {_V, _V5}),
                             ("one radio at the press", _press1, {_V})):
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         os.environ["AIRWATCH_DB"] = os.path.join(d, "ws6b.db")
         _st = _ws_store(d, _site2 + ([("marks", _marks)] if _marks else []))
         with _st.db() as c:
@@ -1782,7 +1783,7 @@ for _case, _files, _keep, _want in (
             _far_press(4, _al5.replace(_R5, "00:30:44:99:99:99") + _heard5)], (), []),
         ("... something else heard there", _lot[::2] + [
             _far_press(4, _al5.replace(_R5, "00:30:44:99:99:99") + _heard5.replace(_R5, "00:30:44:99:99:98"))], (), [_R])):
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         os.environ["AIRWATCH_DB"] = os.path.join(d, "ws6c.db")
         _st = _ws_store(d, _files)
         assert [e["mac"] for e in _st.auto_quiet(keep=_keep)] == _want, (_case, _st.auto_quiet(keep=_keep))
@@ -1795,14 +1796,14 @@ for _case, _files, _keep, _want in (("four drives, never seen moving", _site4, (
                                     ("it came along itself", _site4 + [("alerts", _came5.replace(_V5, _V))], (), []),
                                     ("its other radio is kept alerting", _site, (_V5,), []),
                                     ("an unrelated address is kept", _site, ("00:0A:0B:11:22:53",), [_V])):
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         os.environ["AIRWATCH_DB"] = os.path.join(d, "ws6d.db")
         _st = _ws_store(d, _files)
         assert [e["mac"] for e in _st.le_sites(keep=_keep)] == _want, (_case, _st.le_sites(keep=_keep))
         del os.environ["AIRWATCH_DB"]
 assert [sorted(g) for g in _st2._devices({_V5, "00:30:44:00:00:01", _V, "00:0A:0B:11:22:3A"})] == [
     [_V, _V5, "00:0A:0B:11:22:3A"], ["00:30:44:00:00:01"]]      # radios of one router, chained, are one device
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "ws7.db")
     _unit = [("marks", _ws_press(1, _R, "Cradlepoint GW", "", "PRF_LO")),
              ("alerts", _ws_alert(1, _R, label="Cradlepoint GW", ssid="", why="PRF_LO").replace(' ssid=""', ""))]
@@ -1811,7 +1812,7 @@ with tempfile.TemporaryDirectory() as d:
     assert [u["mac"] for u in _st.known_units()] == [_R]                # led a police press, then a mile away: a unit
     del os.environ["AIRWATCH_DB"]
 for _how in (" ended=fleet", ' ssid="HENRICOFIRE"'):                    # silenced mid-alert / broadcasts a fleet's name
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         os.environ["AIRWATCH_DB"] = os.path.join(d, "ws8.db")
         _st = _ws_store(d, _unit + [("alerts", _far.replace(" at=", _how + " at="))])
         assert _st.known_units() == [], (_how, _st.known_units())
@@ -1861,7 +1862,7 @@ for _case, _files, _forget, _want in (
         ("an unrelated router is a fleet's", _unit_files([_U5], _engine.replace(_U, _O)), (), [_U5]),
         ("its other radio is on the forget list", _unit_files([_U5]), (_U.lower(),), []),
         ("an unrelated address is forgotten", _unit_files([_U5]), (_O,), [_U5])):
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         os.environ["AIRWATCH_DB"] = os.path.join(d, "ws8b.db")
         _st = _ws_store(d, _files)
         _ku = _st.known_units(forget=_forget)
@@ -1907,7 +1908,7 @@ for _case, _last, _want in (
         ("POLICE, cut after at=", _whole.replace("tier=LOW", "tier=HIGH")[:_whole.index(" mph=30") + 1], []),
         ("a police label, cut after it", _pol[:_pol.index(" mph=30")], []),
         ("the start of a police label", _pol[:_pol.index('label="') + 16], [])):
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         os.environ["AIRWATCH_DB"] = os.path.join(d, "cut.db")
         _st = _ws_store(d, [("alerts", _ws_alert(n, _R)) for n in (1, 2, 3)] + [("alerts", _last)])
         assert [e["mac"] for e in _st.auto_quiet()] == _want, (_case, _st.auto_quiet())
@@ -1919,12 +1920,12 @@ assert _pol[:_pol.index('label="') + 16].endswith('label="State Pol')
 _vp = _ws_press(1, _V, "State Police", "VSP-417", "SSID_LO")
 for _case, _cutp in (("after at=", _vp[:_vp.index(" mph=60 why=")]), ("in the label", _vp[:_vp.index('label="') + 16]),
                      ("before the label", _vp[:_vp.index(" label=")]), ("in the tier", _vp[:_vp.index("tier=") + 6])):
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         os.environ["AIRWATCH_DB"] = os.path.join(d, "cut3.db")
         _st = _ws_store(d, _site + [("marks", _cutp + "\n")])
         assert _st.le_sites() == [], (_case, _st.le_sites())
         del os.environ["AIRWATCH_DB"]
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "cut4.db")
     _vs = _ws_alert(4, _V, label="State Police", ssid="VSP-417")
     # (the site itself is not held back by a cut journal line, nor by a cut line of something else at a press)
@@ -1933,7 +1934,7 @@ with tempfile.TemporaryDirectory() as d:
                                           .split(" mph=60 why=")[0] + "\n")])
     assert [e["mac"] for e in _st.le_sites()] == [_V], _st.le_sites()
     del os.environ["AIRWATCH_DB"]
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "cut5.db")
     _vs = _ws_alert(4, _V, label="State Police", ssid="VSP-417")
     _st = _ws_store(d, _site + [("alerts", _vs[:_vs.index(" why=")] + " why=[PRF_LO|SS\n")])
@@ -1947,12 +1948,12 @@ for _case, _cutp, _want in (("it was the alert, cut after the label", _rp.replac
                             ("it was the alert, cut right after its tier", _rp.replace(_rp[_rp.index(" src="):_rp.index("WIFI ")], "\n"), []),
                             ("a cruiser beside it was, cut the same way", _rp.replace(_R, "00:30:44:99:99:99")
                              .replace("10:00:00:00:00:01", _R).replace(" best=-60 why=[PRF_LO|]", " be"), [_R])):
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         os.environ["AIRWATCH_DB"] = os.path.join(d, "cut6.db")
         _st = _ws_store(d, [("alerts", _ws_alert(n, _R)) for n in range(1, 13)] + [("marks", _cutp)])
         assert [e["mac"] for e in _st.auto_quiet()] == _want, (_case, _st.auto_quiet())
         del os.environ["AIRWATCH_DB"]
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # An index that read such lines the old way (label '"Cradlep'): the rules read the line itself,
     # so it need not be rebuilt, and nothing is taken out of it
     os.environ["AIRWATCH_DB"] = os.path.join(d, "cut2.db")
@@ -1977,7 +1978,7 @@ print("cut alert lines: read as far as they are whole; what they lost neither bl
 # Something in range since the board started (your own phone, earbuds, the car)
 # says nothing about the place: left out of the finder and the police-sighting
 # rankings, tagged in the mark. Something that turned up near the press stays.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "ss.db")
     day = os.path.join(d, "2026-12-15")
     os.makedirs(day)
@@ -2001,7 +2002,7 @@ with tempfile.TemporaryDirectory() as d:
 print("finder: what came with you since the drive began is left out")
 # A MAYBE whose beep was held back while stopped (newer firmware: hushed=stopped)
 # is flagged in the journal; others are not.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "hu.db")
     day = os.path.join(d, "2026-12-21")
     os.makedirs(day)
@@ -2040,7 +2041,7 @@ assert [l["shown"] for l in _pl] == [None, None, None, True, False], _pl     # s
 _pa = logparse.parse_alerts('A drive=1 up=5 tier=LOW src=WIFI mac=00:30:44:70:00:01 best=-70 hushed=stopped why=[PRF_LO|]\n'
                             'A drive=1 up=9 tier=LOW src=WIFI mac=00:30:44:70:00:02 best=-70 sound=off why=[PRF_LO|]\n')
 assert [(a["hushed"], a["sound_off"]) for a in _pa] == [(True, False), (False, True)]
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "r2.db")
     day = os.path.join(d, "2026-12-10")
     os.makedirs(day)
@@ -2156,7 +2157,7 @@ with tempfile.TemporaryDirectory() as d:
 # to quiet, not the device that "led" a police press, not the band a detection is
 # counted under. And drives WITHOUT a full record: the police press's own device in
 # a later 3-minute sample of that drive is not "elsewhere"; on another drive it is.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "r3.db")
     day = os.path.join(d, "2026-12-11")
     os.makedirs(day)
@@ -2353,7 +2354,7 @@ print("review server II: follow-ups, tracked-only lines (also for repeat, fixed,
 # a sync is uploaded during the next one, in a file named after that one, so
 # deletion goes by the drive number in each record, not by file name: drive
 # 264's mark and journal line sit in drive 265's files, next to 265's own.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "dd.db")
     import receiver as _rx
     _rx.DATA, _rx.FIRMWARE = d, os.path.join(d, "firmware")
@@ -2447,7 +2448,7 @@ print("delete a drive or a mark: by the drive number in each record, moved aside
 # lookups by drive / address prefix / name, per-drive counts, the finder's
 # baseline in 30 s windows (not near police presses, not what came with you),
 # and a drive delete takes it too.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "seen.db")
     import receiver as _rx
     import zlib as _z
@@ -2542,7 +2543,7 @@ print("full record: stored blocks, one row per stay, lookups, counts, finder win
 # on arrival (the reply still confirms what the board sent), /drive answers in
 # the car's own numbering, /firmware serves only that car's build, the page gets
 # labels, names / owners are set from the page, and "5" deletes Accord drive 5.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "cars.db")
     import receiver as _rx
     import zlib as _z
@@ -2791,7 +2792,7 @@ print("renumbered drives: every drive a new board counted before it reached the 
 
 # Review fixes: deleting a drive takes its records out of the all-*.log running
 # copies too, and an upload that unpacks past its limit stops there (kept raw).
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "rf.db")
     import receiver as _rx
     import zlib as _z
@@ -2829,7 +2830,7 @@ with tempfile.TemporaryDirectory() as d:
 # press, and no spot near one, is quieted without the second question, also
 # after one drive; an export is every drive asked for or a refusal; an open
 # page never hands out the firmware image without the token.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "rv.db")
     import receiver as _rx
     _rx.DATA, _rx.FIRMWARE = d, os.path.join(d, "firmware")
@@ -2949,7 +2950,7 @@ with tempfile.TemporaryDirectory() as d:
 print("receiver fixes: whole uploads only, _2.log files, police guard after one drive, full export, image needs the token")
 # net=: a network's settings, with its maker, are one more detail the finder counts,
 # in marks and in the full record alike
-with tempfile.TemporaryDirectory() as _d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as _d:
     _files = {
         "120000_drive500_marks.log":
             "#MARK drive=500 mark=1 saw=POLICE type=NO_ALERT uptime=900s heard=3 obs_dropped=0 time=2026-12-01T12:15:00Z lat=40.6 lon=-75.4 mph=5 alerting=NONE\n"
@@ -3009,7 +3010,7 @@ def _logs(files):
     st.ingest_all()
     return st
 
-with tempfile.TemporaryDirectory() as _tmp:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as _tmp:
     # Capture health: "it did on the drives before" is about the same car's drives,
     # and 30 newer drives of one car do not push the other off the page.
     _hl = "saw=NOTHING type=NO_ALERT uptime=500s heard=1 ble=on"
@@ -3105,7 +3106,7 @@ with tempfile.TemporaryDirectory() as _tmp:
 print("full record: police rankings, movers, finder; capture health per car; 5 GHz passes")
 # The performance report: a miss says why; time to alert comes from the full record
 # (after the first frame recorded, not after coming into range).
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "perf.db")
     day = os.path.join(d, "2026-12-20")
     os.makedirs(day)
@@ -3153,7 +3154,7 @@ print("performance: hits, misses and why, false alarms, time to alert; equipment
 # not the Board tab's newest 30; a correction to mark N leaves background
 # sample N of that drive alone; a Bluetooth random address is never a known
 # unit, whatever its second digit; a damaged index is rebuilt, not fatal.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "ix.db")
     day = os.path.join(d, "2026-12-21")
     os.makedirs(day)
@@ -3366,7 +3367,7 @@ for _mac, _addr, _where, _units in (("58:11:22:33:44:55", "random", "mark", 0), 
                                     ("00:25:DF:11:22:33", "public", "seen", 1),
                                     ("00:25:DF:11:22:33", None, None, 1),         # a maker's address, no addr= anywhere: still a unit
                                     ("5A:11:22:33:44:55", None, None, 0)):
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         os.environ["AIRWATCH_DB"] = os.path.join(d, "ku.db")
         day = os.path.join(d, "2026-12-21")
         os.makedirs(day)
@@ -3398,7 +3399,7 @@ print("index fixes: capture health of every drive, samples keep their own answer
 # server's start; a file that still cannot be read is named in the summary; a
 # correction made twice on the board keeps the last answer; and what a board
 # wrote before its drive number changed on arrival is filed under the new one.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "loss.db")
     day = os.path.join(d, "2026-12-24")
     os.makedirs(day)
@@ -3477,7 +3478,7 @@ for _kind, _text in (("marks", MARKS), ("samples", SAMPLES), ("alerts", ALERTS),
                 _halves[_kind].append(_t)
 assert all(len(v) >= 4 for v in _halves.values()), {k: len(v) for k, v in _halves.items()}
 # ... and with all of those in the index (each under a drive of its own), every analysis runs
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "half.db")
     day = os.path.join(d, "2026-12-24")
     os.makedirs(day)
