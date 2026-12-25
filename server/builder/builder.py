@@ -337,8 +337,16 @@ def update_source():
         shutil.rmtree(SRC, ignore_errors=True)
         run("git", "clone", "--filter=blob:none", "--branch", BRANCH, REPO, SRC, timeout=600)
     else:
-        run("git", "fetch", "--filter=blob:none", "origin", BRANCH, cwd=SRC, timeout=600)
-        run("git", "reset", "--hard", "FETCH_HEAD", cwd=SRC)
+        try:
+            run("git", "fetch", "--filter=blob:none", "origin", BRANCH, cwd=SRC, timeout=600)
+            run("git", "reset", "--hard", "FETCH_HEAD", cwd=SRC)
+        except Exception:      # a timeout is not a RuntimeError
+            # A kill or a power cut in the middle of git leaves a lock file (or a
+            # damaged object), and every later check would fail on it. Nothing in
+            # the clone is worth keeping: the next check makes a new one. That
+            # also happens after a network error, at the cost of one more clone.
+            shutil.rmtree(SRC, ignore_errors=True)
+            raise
 
 
 def local_inputs():

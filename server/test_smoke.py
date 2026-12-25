@@ -415,6 +415,45 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             for k, v in _keep.items():
                 setattr(_bld, k, v)
 
+    # The builder's clone after a power cut or a kill in the middle of "git reset": git's
+    # lock file stays behind, and every later check failed on it, so no firmware was built
+    # again until the container was recreated. A clone that cannot be updated is thrown
+    # away, and the next check makes a new one. (Real git, on a repository of its own.)
+    import subprocess as _gsp
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as _w:
+        _keep = {k: getattr(_bld, k) for k in ("SRC", "REPO", "BRANCH")}
+        _bld.REPO, _bld.SRC, _bld.BRANCH = os.path.join(_w, "repo"), os.path.join(_w, "src"), "main"
+        def _git(*a):
+            _gsp.run(("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                      "-c", "commit.gpgsign=false") + a, cwd=_bld.REPO, check=True, capture_output=True)
+        def _push(text):
+            with open(os.path.join(_bld.REPO, "f"), "w") as f:
+                f.write(text)
+            _git("add", "f")
+            _git("commit", "-q", "-m", text)
+        def _have():
+            with open(os.path.join(_bld.SRC, "f")) as f:
+                return f.read()
+        try:
+            os.makedirs(_bld.REPO)
+            _git("init", "-q")
+            _git("symbolic-ref", "HEAD", "refs/heads/main")
+            _push("one")
+            _bld.update_source()
+            assert _have() == "one"
+            _push("two")
+            open(os.path.join(_bld.SRC, ".git", "index.lock"), "w").close()
+            try:
+                _bld.update_source()
+                raise AssertionError("an update past git's lock file")
+            except RuntimeError as e:                   # this check still fails and says why
+                assert "index.lock" in str(e), e
+            _bld.update_source()                        # the next one, 5 minutes later
+            assert _have() == "two"
+        finally:
+            for k, v in _keep.items():
+                setattr(_bld, k, v)
+
     # Updates are signed, HMAC-SHA256 over a line saying what the image is for and then
     # the image: X-Sig with the token, and with AIRWATCH_UPDATE_KEY set also X-Sig-Key with
     # that key (a board built with UPDATE_KEY takes nothing without it; one built without
