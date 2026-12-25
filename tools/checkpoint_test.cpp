@@ -74,6 +74,52 @@ int main() {
     check(worst <= CHECKPOINT_GAP_MAX_MS, true, "never more than 5 minutes out of date");
   }
 
+  // an alert heard again after its line was written, and quiet again ("comeback")
+  check(comebackLineDue(T + 9 * S, T, 0, false, 0), true, "no finished line yet: written");
+  check(comebackLineDue(T + 30 * S, T, T + 9 * S, false, 0), false, "back and gone 20 s after its line: waits");
+  check(comebackLineDue(T + 68 * S, T, T + 9 * S, false, 0), false, "59 s after its line: waits");
+  check(comebackLineDue(T + 69 * S, T, T + 9 * S, false, 0), true, "a minute after its line: written");
+  check(comebackLineDue(T + 30 * S, T, T + 9 * S, true, 0), true, "it rose to POLICE meanwhile: at once");
+  check(comebackLineDue(T + 500 * S, T, T + 200 * S, false, 0), true, "an old alert: after as long as it was old (200 s)");
+  check(comebackLineDue(T + 399 * S, T, T + 200 * S, false, 0), false, "... not before");
+  check(comebackLineDue(T + 1299 * S, T, T + 1000 * S, false, 0), false, "a very old one: not within 5 minutes");
+  check(comebackLineDue(T + 1300 * S, T, T + 1000 * S, false, 0), true, "... and never more than 5 minutes");
+  check(comebackLineDue(W + 30 * S, W, W + 9 * S, false, 0), false, "across the wrap: waits");
+  check(comebackLineDue(W + 70 * S, W, W + 9 * S, false, 0), true, "across the wrap: written");
+  {
+    // a router at the edge of range for an hour: heard every 10 s, so "gone quiet" (8 s)
+    // comes round every 10 s. It was a line each time.
+    uint32_t lastLine = 0;
+    int n = 0;
+    for (uint32_t now = T + 8 * S; now <= T + 3600 * S; now += 10 * S)
+      if (comebackLineDue(now, T, lastLine, false, 0)) { lastLine = now; ++n; }
+    check(n >= 12 && n <= 20, true, "an hour of comebacks: a dozen or so lines, not 360");
+  }
+
+  {
+    // ... and the car stops while a comeback's line waits: the power goes with the ignition,
+    // and nothing wrote that line (it used to be written 8 s after the device went quiet)
+    const uint32_t line = T + 608 * S;                 // followed 10 min, its finished line
+    const uint32_t quiet = T + 740 * S;                // heard 2 more minutes, quiet again
+    check(comebackLineDue(quiet, T, line, false, 0), false, "comeback, moving: waits (till 908 s)");
+    check(comebackLineDue(quiet + 2 * S, T, line, false, quiet), false, "comeback, stopped 2 s: not yet");
+    check(comebackLineDue(quiet + 3 * S, T, line, false, quiet), true, "comeback, stopped 3 s: written");
+    check(comebackLineDue(quiet + 3 * S, T, line, false, T + 600 * S), false,
+          "a stop from before its last line: that stop has had its line");
+    check(comebackLineDue(T + 908 * S, T, line, false, T + 600 * S), true, "... the wait still ends");
+    // young alert: line at 9 s, back and quiet at 30 s, the car stopped at 20 s
+    check(comebackLineDue(T + 28 * S, T, T + 9 * S, false, T + 20 * S), false, "stop-and-go: not within 20 s of its line");
+    check(comebackLineDue(T + 29 * S, T, T + 9 * S, false, T + 20 * S), true, "... then at once, not at 69 s");
+    check(comebackLineDue(W + 12 * S, W - 300 * S, W - 30 * S, false, W + 9 * S), true, "a stop across the wrap");
+    // parked next to the router at the edge of range for an hour: this stop's line, then the wait
+    uint32_t lastLine = T + 9 * S;
+    int n = 0;
+    const uint32_t parked = T + 100 * S;
+    for (uint32_t now = parked + 8 * S; now <= parked + 3600 * S; now += 10 * S)
+      if (comebackLineDue(now, T, lastLine, false, parked)) { lastLine = now; ++n; }
+    check(n >= 12 && n <= 21, true, "an hour of comebacks while parked: still a dozen or so lines");
+  }
+
   // the full record
   check(seenStopDue(T + 4 * S, T, 0), false, "full record: stopped 4 s");
   check(seenStopDue(T + 5 * S, T, 0), true, "full record: stopped 5 s");

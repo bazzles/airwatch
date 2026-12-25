@@ -34,6 +34,19 @@ arduino-cli monitor -p PORT -c baudrate=115200
 Look for lines like `full time heard 3.1x the devices`. Commands: `a` A/B
 test on/off, `c` long range on/off, `v` print each new device, `h` help.
 
+What it shares with the road firmware, and what it does not:
+- the listening times of both halves are the road firmware's (main board 30 of
+  120 ms, 45 with long range; Bluetooth board 100 of 100, 50 per radio mode
+  with long range), copied by hand at the top of the sketch;
+- `build_opt.h` is the Bluetooth board's (24 advert buffers) for both halves.
+  The main board has the library's 8, so where adverts are dense the "like
+  today" half hears a little more here than the main board does;
+- nothing else is on the radio here. On the main board Wi-Fi listens the rest
+  of the time and the channel changes every 250 ms; the "like today" figure is
+  the best the shared radio can do, not a measurement of the main board;
+- it counts adverts and addresses. It does not match signatures, and the road
+  Bluetooth board's repeat filter and link are not in it.
+
 ## 2. 5 GHz board: `c5_5ghz/`
 
 Fit a **dual-band 2.4/5 GHz** antenna first (the one in the box is 2.4 GHz
@@ -60,6 +73,19 @@ What to check:
 
 Commands: `s` summary, `l36` stay on channel 36 (`l0` cycle again), `d` radar
 channels on/off, `w200` 200 ms per channel, `v` new lines on/off, `r` clear.
+
+What it shares with the road firmware, and what it does not:
+- the same channels in the same order, 120 ms each, one radar channel per
+  cycle, country US, and frames with a bad checksum left out;
+- it does not have the road firmware's check for frames the driver announces
+  without their contents (`airwatch_c5/airwatch_rx.h`), so a network that has
+  gone can show a new signal strength here; use `airwatch_c5/` itself to
+  measure that (section 3);
+- `<<` marks four maker codes only, not the main board's signature tables, and
+  no focus channel is ever asked for (on the road the main board asks for one
+  while it follows a 5 GHz lead);
+- `w` and `d` change the plan for the session: a result taken after either is
+  not the road plan's.
 
 ## 3. The road firmware
 

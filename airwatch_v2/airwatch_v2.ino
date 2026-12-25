@@ -31,7 +31,8 @@
  *   tick-tick ...      heartbeat while a HIGH target is in range
  *                      (LOW targets only beep once when they appear, unless
  *                      LOW gear of 2+ roles is in range together - a cruiser
- *                      cluster; HEARTBEAT_MIN_TIER = TIER_LOW ticks for all)
+ *                      cluster, where the radios of one router count as one
+ *                      thing; HEARTBEAT_MIN_TIER = TIER_LOW ticks for all)
  *                      heartbeat rate = proximity: ~2 s apart when weak,
  *                      ~4 per second when strong
  *   (silence)          nothing in range; it only beeps for a target
@@ -50,7 +51,9 @@
  *
  * ALERT JOURNAL
  *   Every alert (anything that beeped or ticked) is saved as one line when
- *   it ends: when, what, strongest signal, how long, where. It also carries
+ *   it ends: when, what, strongest signal, how long, where. (One that is
+ *   heard again and ends again gets its line again, a minute or more after
+ *   the last one; the log server keeps the latest.) It also carries
  *   tl= (its strongest signal in each second, up to 3 min) and from=/to=
  *   (where it was first and last heard), which the log server charts. No button
  *   needed. It is capped at 256 KB (about 1,400 alerts); the oldest half is
@@ -126,11 +129,12 @@
  *   enter home mode at all.
  *   After Exit, an idle timeout or a crash it will not open the page again
  *   by itself until it has not heard your home network for HOME_RELEASE_MS
- *   (1 min), i.e. you drove away and came back. After driving away it also
+ *   (30 s), i.e. you drove away and came back. After driving away it also
  *   re-arms when home is strong (-75 dBm) for 10 s, when the GPS shows you
- *   stopped for 20 s with home in view, or (no GPS fix) home heard for 1 min.
+ *   stopped for 20 s with home in view, or (no GPS fix) home heard for 30 s.
  *   HOME AREA (GPS): once the board knows where home is (learned the first
- *   time it is joined and parked 15 s, or HOME_LAT / HOME_LON in secrets.h)
+ *   time it is parked 8 s next to your Wi-Fi, joined or not, with the GPS
+ *   position holding still; or HOME_LAT / HOME_LON in secrets.h)
  *   and has a GPS fix, position decides instead: it joins only within 75 m
  *   of home, a weak or dropped link there is never "leaving", and it goes
  *   back to listening beyond 150 m - re-armed for the next arrival at once,
@@ -466,11 +470,10 @@ constexpr uint32_t DWELL_EXTEND_MS            = 150;   // once per channel stop,
 // Tracking: while a 2.4 GHz target leads an alert, or waits in its fleet-check
 // grace for a beacon name, every other stop is a TRACK_DWELL_MS visit to its
 // channel (more sightings: the heartbeat, the name, presence), so the sweep
-// keeps about five eighths of the time. At most TRACK_MAX_MS per device: a
-// parked unit must not slow the sweep for long.
+// keeps about five eighths of the time. At most TRACK_MAX_MS per device, and
+// only while it is heard (TRACK_QUIET_MS): both, and why, in airwatch_lead.h.
 constexpr uint32_t TRACK_DWELL_MS             = 150;   // > one beacon interval (102.4 ms), with this board's own
                                                        // Bluetooth scan taking 30-45 ms of every 120
-constexpr uint32_t TRACK_MAX_MS               = 10000;
 
 // Callback-side early RSSI filter (-100 = effectively off)
 constexpr bool    ENABLE_CAPTURE_RSSI_FLOOR   = true;
@@ -513,6 +516,9 @@ constexpr size_t MGMT_IE_QUEUE_SIZE_PSRAM     = 48;
 // them (and their sibling radios) silenced.
 constexpr uint32_t HDR_COALESCE_MS            = 200;
 constexpr uint32_t FLEET_COALESCE_MS          = 1000;
+// Matched Bluetooth adverts: the same address with the same evidence at most
+// once per this, but only while the Bluetooth queue is half full or more.
+constexpr uint32_t BLE_COALESCE_MS            = 200;
 // Watch list: addresses the capture filter lets through although no static
 // signature matches them - the server's known police units (with their
 // sibling radios) and devices alerting right now (on a name or WPS match).
@@ -526,9 +532,7 @@ constexpr size_t RAW_IE_MAX                   = 1024;   // was 512: drives showe
 constexpr size_t RAW_IE_CAPTURE_MAX           = RAW_IE_MAX + 4;
 constexpr size_t DEVICE_CACHE_SIZE            = 64;
 constexpr size_t MAX_EVENTS_PER_LOOP          = 32;
-constexpr size_t AIRWATCH_MAX_SSID_LEN        = 32;
-static_assert(AIRWATCH_MAX_SSID_LEN == AIRWATCH_FLEET_SSID_MAX, "airwatch_match.h copies names this long");
-constexpr size_t MAX_WPS_LEN                  = 32;
+// AIRWATCH_MAX_SSID_LEN and MAX_WPS_LEN (32 each) are in airwatch_ies.h, with the parser that fills them.
 constexpr size_t MAX_BLE_NAME_LEN             = 31;
 
 // --- Mark log ---
@@ -659,7 +663,7 @@ constexpr int8_t   HOME_PARKED_RSSI           = -75;     // a drive-away lock cl
 constexpr uint32_t HOME_PARKED_MS             = 10000;   // ... for this long, not driving (parked after all)
 constexpr uint32_t HOME_STEADY_MS             = 120000;  // home heard this long without a break: parked, whatever
                                                          // the strength (clears a drive-away lock, ends an alert hold)
-constexpr float    HOME_STOPPED_MPH           = 3.0f;
+constexpr float    HOME_STOPPED_MPH           = 3.0f;    // GPS: slower than this = stopped (alerts do not delay home mode)
 constexpr uint32_t HOME_PARKED_REARM_MS       = 20000;   // GPS stopped this long + home heard: parked, re-arm
 constexpr uint32_t HOME_REARM_STEADY_MS       = 30000;   // no GPS fix: home heard this long re-arms a drive-away lock
 constexpr float    HOME_AREA_IN_M             = 75.0f;   // home area (GPS): join the Wi-Fi only within this of home ...
@@ -671,7 +675,7 @@ constexpr int8_t   HOME_JOIN_RSSI             = -78;     // start joining at thi
 constexpr uint32_t HOME_JOIN_ANYWAY_MS        = 30000;   // ... or once stopped, or after hearing it this long
 constexpr uint32_t HOME_NEAR_STOPPED_MS       = 10000;   // 75-150 m from the home spot: join once stopped this long
 constexpr uint32_t MAINT_PARKED_RETRY_MS      = 10000;   // parked with no link: try to reconnect this often
-constexpr uint32_t MAINT_PARKED_GIVEUP_MS     = 60000;   // ... for this long, then back off and retry later    // GPS: slower than this = stopped (alerts do not delay home mode)
+constexpr uint32_t MAINT_PARKED_GIVEUP_MS     = 60000;   // ... for this long, then back off and retry later
 constexpr uint32_t ROAD_WINDOW_MS             = 15000;   // road access: hold the button within this of power-up
 constexpr uint32_t ROAD_HOLD_MS               = 3000;    // ...for this long
 constexpr uint32_t MAINT_IDLE_MS              = 15UL * 60UL * 1000UL; // no page request this long: leave
@@ -748,11 +752,14 @@ enum SourceRadio : uint8_t {
 };
 
 #include "airwatch_sigs.h"   // address / WPS / Bluetooth signatures and their matchers (also tested on a PC)
+#include "airwatch_ies.h"    // the element parser: name, channel, WPS, Wi-Fi Direct, Remote ID (also tested on a PC)
 #include "airwatch_hush.h"   // no repeat MAYBE beeps while stopped (also tested on a PC)
 #include "airwatch_track.h"  // the device tracker's small rules (also tested on a PC)
 #include "airwatch_button.h" // the mark button: what a press means (also tested on a PC)
 #include "airwatch_entry.h"  // going into home / road mode, and restarts on the way (also tested on a PC)
 #include "airwatch_drive.h"  // the drive number: carries on after the receiver's last drive (also tested on a PC)
+#include "airwatch_lead.h"  // following a lead, the cruiser cluster, a deaf Wi-Fi radio (also tested on a PC)
+#include "airwatch_homespot.h"  // learning where home is from the GPS (also tested on a PC)
 
 
 
@@ -835,8 +842,7 @@ constexpr uint16_t BLE_WEARABLE_SERVICE = 0x0AF0;
 // vendor element with OUI FA:0B:BC, type 0x0D. Logged and given one tick
 // (MINOR), never more: hobby drones send it too.
 constexpr uint16_t BLE_REMOTE_ID_SERVICE = 0xFFFA;
-constexpr uint8_t  REMOTE_ID_APP_CODE    = 0x0D;
-constexpr uint32_t WIFI_REMOTE_ID_OUI    = 0xFA0BBC;
+// REMOTE_ID_APP_CODE and WIFI_REMOTE_ID_OUI are in airwatch_ies.h, with the parser that reads them.
 const char* const  DRONE_LABEL           = "Drone (Remote ID)";
 
 // Axon body camera: puts the text BWCDEVICE in its own Bluetooth advert
@@ -982,26 +988,6 @@ struct ObsThrottle {               // all zero at start (no stored image)
   uint32_t  slots;                 // 0 = OBS_THROTTLE_SLOTS
 };
 
-// Declared here before any function implementations so the Arduino preprocessor
-// does not generate forward prototypes referencing an undefined type.
-struct IeParseResult {
-  char             ssid[AIRWATCH_MAX_SSID_LEN + 1];
-  uint8_t          ssidLen;
-  bool             hiddenSsid;      // name present but all zero bytes (a hidden network)
-  uint8_t          dsChannel;       // channel the sender says it is on (DS element), 0 = none
-  bool             ssidIeSeen;
-  bool             wildcardSsid;
-  const WPSTarget* wpsMatch;
-  size_t           wpsMatchIdx;
-  char             wpsText[MAX_WPS_LEN + 1];   // the WPS field that matched, as sent (printable)
-  int16_t          wpsStart;
-  int16_t          wpsEnd;
-  bool             structurallyComplete;
-  size_t           bytesConsumed;
-  uint16_t         ieCount;
-  bool             remoteId;        // drone Remote ID vendor element present
-};
-
 // One observation of a target, from either radio.
 struct Sighting {
   uint8_t     mac[6];
@@ -1059,6 +1045,8 @@ struct TrackedDevice {
   int8_t      bestRssi;        // strongest direct signal this encounter (-127 = none)
   bool        journaled;       // this encounter's alert is already in the journal
   uint32_t    journalCheckAt;  // millis() of its last "still in range" journal line (0 = none): airwatch_checkpoint.h
+  uint32_t    journalAt;       // millis() of its last finished line this encounter (0 = none): comebackLineDue()
+  uint8_t     journalTier;     // its tier in that line (a stronger one is written at once)
   bool        hasPos;          // posLat/posLon valid: where its signal was strongest
   float       posLat;
   float       posLon;
@@ -1770,12 +1758,6 @@ static inline void setSerialBlockingMode(bool blocking) {
 #endif
 }
 
-static void normalizeStringUpper(char* str) {
-  for (; *str; ++str) {
-    *str = static_cast<char>(toupper(static_cast<unsigned char>(*str)));
-  }
-}
-
 static const char* tierName(uint8_t tier) {
   switch (tier) {
     case TIER_HIGH: return "HIGH";
@@ -1877,195 +1859,7 @@ static bool matchQuietSSID(const char* ssid) {
 
 
 
-// ============================================================
-// IE DESERIALIZER (used by both the capture callback and loop())
-// ============================================================
-
-static void initIeParseResult(IeParseResult& out) {
-  memset(&out, 0, sizeof(out));
-  out.wpsMatch = nullptr;
-  out.wpsMatchIdx = 0;
-  out.wpsStart = -1;
-  out.wpsEnd = -1;
-  out.structurallyComplete = true;
-}
-
-static void parseRawIEsSingle(const uint8_t* data, size_t len, IeParseResult& out) {
-  initIeParseResult(out);
-  if (!data || len == 0) return;
-
-  size_t offset = 0;
-  while (offset + 2 <= len) {
-    const uint8_t tagId  = data[offset];
-    const uint8_t tagLen = data[offset + 1];
-
-    if (offset + 2 + tagLen > len) {
-      out.structurallyComplete = false;
-      out.bytesConsumed = offset;
-      return;
-    }
-
-    const uint8_t* tagPayload = data + offset + 2;
-    ++out.ieCount;
-
-    if (tagId == 0 && !out.ssidIeSeen) {
-      out.ssidIeSeen = true;
-      out.wildcardSsid = (tagLen == 0);
-      if (tagLen > 0) {
-        bool allZero = true;
-        for (uint8_t k = 0; k < tagLen && allZero; ++k) allZero = (tagPayload[k] == 0);
-        if (allZero) {
-          out.hiddenSsid = true;          // "hidden": length kept, name blanked - no name to match
-        } else {
-          const size_t copyLen = (tagLen > AIRWATCH_MAX_SSID_LEN) ? AIRWATCH_MAX_SSID_LEN : tagLen;
-          memcpy(out.ssid, tagPayload, copyLen);
-          out.ssid[copyLen] = '\0';
-          out.ssidLen = static_cast<uint8_t>(copyLen);
-        }
-      }
-    } else if (tagId == 3 && tagLen >= 1) {
-      out.dsChannel = tagPayload[0];
-    } else if (tagId == 221 && tagLen >= 4) {
-      const uint32_t vendorOui = (static_cast<uint32_t>(tagPayload[0]) << 16) |
-                                 (static_cast<uint32_t>(tagPayload[1]) << 8)  |
-                                  static_cast<uint32_t>(tagPayload[2]);
-
-      if (vendorOui == WIFI_REMOTE_ID_OUI && tagPayload[3] == REMOTE_ID_APP_CODE) out.remoteId = true;
-
-      // Wi-Fi Alliance WPS: OUI 00:50:F2 Subtype 0x04
-      if (vendorOui == 0x0050F2 && tagPayload[3] == 0x04) {
-        if (out.wpsStart == -1) {
-          out.wpsStart = static_cast<int16_t>(offset);
-          out.wpsEnd   = static_cast<int16_t>(offset + 2 + tagLen);
-        }
-
-        // First the model and device name: a home cable modem's block keeps its
-        // "Motorola" fields from matching (wpsConsumerModem).
-        bool consumerModem = false;
-        {
-          // model name and model number: a SURFboard can put "SBG6700AC" in either
-          char model[MAX_WPS_LEN + 1] = "", number[MAX_WPS_LEN + 1] = "", name[MAX_WPS_LEN + 1] = "";
-          size_t o = 4;
-          while (o + 4 <= tagLen) {
-            const uint16_t t = (static_cast<uint16_t>(tagPayload[o]) << 8) | tagPayload[o + 1];
-            const uint16_t l = (static_cast<uint16_t>(tagPayload[o + 2]) << 8) | tagPayload[o + 3];
-            if (o + 4 + l > tagLen) break;
-            char* dst = (t == 0x1023) ? model : (t == 0x1024) ? number : (t == 0x1011) ? name : nullptr;
-            if (dst) {
-              const size_t c = (l > MAX_WPS_LEN) ? MAX_WPS_LEN : l;
-              memcpy(dst, tagPayload + o + 4, c);
-              dst[c] = '\0';
-              normalizeStringUpper(dst);
-            }
-            o += 4 + l;
-          }
-          consumerModem = wpsConsumerModem(model, name) || wpsConsumerModem(number, nullptr);
-        }
-
-        size_t subOffset = 4;
-        while (subOffset + 4 <= tagLen) {
-          const uint16_t attrType = (static_cast<uint16_t>(tagPayload[subOffset]) << 8) |
-                                     tagPayload[subOffset + 1];
-          const uint16_t attrLen  = (static_cast<uint16_t>(tagPayload[subOffset + 2]) << 8) |
-                                     tagPayload[subOffset + 3];
-
-          if (subOffset + 4 + attrLen > tagLen) break;
-          const uint8_t* attrVal = tagPayload + subOffset + 4;
-
-          const bool isRelevantAttr = (attrType == 0x1011 || // Device Name
-                                       attrType == 0x1021 || // Manufacturer
-                                       attrType == 0x1023 || // Model Name
-                                       attrType == 0x1024);  // Model Number
-
-          if (isRelevantAttr && attrLen > 0) {
-            char tempAttr[MAX_WPS_LEN + 1];
-            const size_t copyLen = (attrLen > MAX_WPS_LEN) ? MAX_WPS_LEN : attrLen;
-            memcpy(tempAttr, attrVal, copyLen);
-            tempAttr[copyLen] = '\0';
-            normalizeStringUpper(tempAttr);
-
-            size_t hitIdx = 0;
-            const WPSTarget* match = matchWPS(tempAttr, &hitIdx);
-            if (match && consumerModem && strcmp(match->label, "Motorola Device HW") == 0) match = nullptr;
-            if (match) {
-              if (!out.wpsMatch ||
-                  (match->category == CAT_HIGH_CONF && out.wpsMatch->category != CAT_HIGH_CONF)) {
-                out.wpsMatch    = match;
-                out.wpsMatchIdx = hitIdx;
-                for (size_t k = 0; k < copyLen; ++k) {       // for the journal: wps="..."
-                  const uint8_t ch = attrVal[k];
-                  out.wpsText[k] = (ch >= 0x20 && ch < 0x7F && ch != '"') ? static_cast<char>(ch) : '.';
-                }
-                out.wpsText[copyLen] = '\0';
-              }
-            }
-          }
-          subOffset += 4 + attrLen;
-        }
-      }
-
-      // Wi-Fi Direct (airwatch_p2p.h): a printer or laptop can name itself here with
-      // no WPS element at all. Its name is matched against the WPS table, the same way.
-      const uint8_t* p2pName = nullptr;
-      size_t p2pLen = 0;
-      if (p2pDeviceName(tagPayload, tagLen, p2pName, p2pLen)) {
-        char tempAttr[MAX_WPS_LEN + 1];
-        const size_t copyLen = (p2pLen > MAX_WPS_LEN) ? MAX_WPS_LEN : p2pLen;
-        memcpy(tempAttr, p2pName, copyLen);
-        tempAttr[copyLen] = '\0';
-        normalizeStringUpper(tempAttr);
-        size_t hitIdx = 0;
-        const WPSTarget* match = matchWPS(tempAttr, &hitIdx);
-        if (match && (!out.wpsMatch ||
-                      (match->category == CAT_HIGH_CONF && out.wpsMatch->category != CAT_HIGH_CONF))) {
-          out.wpsMatch    = match;
-          out.wpsMatchIdx = hitIdx;
-          for (size_t k = 0; k < copyLen; ++k) {
-            const uint8_t ch = p2pName[k];
-            out.wpsText[k] = (ch >= 0x20 && ch < 0x7F && ch != '"') ? static_cast<char>(ch) : '.';
-          }
-          out.wpsText[copyLen] = '\0';
-        }
-      }
-    }
-
-    offset += 2 + tagLen;
-  }
-
-  out.bytesConsumed = offset;
-  out.structurallyComplete = (offset == len);
-}
-
-static void parseRawIEsFlexible(const uint8_t* data, size_t len, bool allowFcsTrim,
-                                IeParseResult& out, bool& usedFcsTrim) {
-  IeParseResult full{};
-  parseRawIEsSingle(data, len, full);
-  usedFcsTrim = false;
-
-  // Trimming the 4-byte FCS can only help a frame that did not parse cleanly.
-  if (full.structurallyComplete || !allowFcsTrim || len < 4) {
-    out = full;
-    return;
-  }
-
-  IeParseResult trimmed{};
-  parseRawIEsSingle(data, len - 4, trimmed);
-
-  bool chooseTrimmed = false;
-  if (trimmed.structurallyComplete && !full.structurallyComplete) {
-    chooseTrimmed = true;
-  } else if (!trimmed.structurallyComplete && !full.structurallyComplete &&
-             trimmed.bytesConsumed > full.bytesConsumed) {
-    chooseTrimmed = true;
-  }
-
-  if (chooseTrimmed) {
-    out = trimmed;
-    usedFcsTrim = true;
-  } else {
-    out = full;
-  }
-}
+// The element parser (parseRawIEsSingle, parseRawIEsFlexible) is in airwatch_ies.h.
 
 // ============================================================
 // BUZZER + NON-BLOCKING NOTE SEQUENCER
@@ -2928,7 +2722,11 @@ static void alertTick(uint32_t now) {
   const TrackedDevice* graceTrack  = nullptr;  // a 2.4 GHz target in its fleet-check grace
   const TrackedDevice* graceTrack5 = nullptr;  // ... a 5 GHz one (the 5 GHz board is asked to focus)
   uint8_t freshCount = 0;
-  uint8_t clusterRoles = 0;     // GEAR_* roles of MAYBE devices in range right now
+  // MAYBE devices in range right now that have a GEAR_* role, for the cruiser
+  // cluster. Static: this runs in loop() only, and 448 bytes stay off its stack.
+  static uint8_t clusterMacs[DEVICE_CACHE_SIZE][6];
+  static uint8_t clusterRoleOf[DEVICE_CACHE_SIZE];
+  size_t clusterN = 0;
   static uint32_t lastHushCheck = 0;
   const bool hushCheck = (now - lastHushCheck) >= HUSH_RECHECK_MS;
   if (hushCheck) lastHushCheck = now;
@@ -2953,7 +2751,9 @@ static void alertTick(uint32_t now) {
 #if ENABLE_MARK_LOG
     if (d.valid && !d.journaled && !d.suppressed && d.announcedTier != TIER_NONE) {
       if ((now - d.lastSeen) >= PRESENCE_TIMEOUT_MS) {
-        if (!toJournal) toJournal = &d;
+        // (heard again since its last line and quiet again: not a line every time, but at a
+        // stop like the ones still in range: airwatch_checkpoint.h)
+        if (!toJournal && comebackLineDue(now, d.firstSeen, d.journalAt, d.tier > d.journalTier, stopSince)) toJournal = &d;
       } else if (!toCheckpoint && checkpointDue(now, d.firstSeen, d.journalCheckAt, stopSince)) {
         toCheckpoint = &d;
       }
@@ -2981,7 +2781,10 @@ static void alertTick(uint32_t now) {
 
     if (freshCount < 255) ++freshCount;
     if (!displayLead || deviceOutranks(d, *displayLead, now)) displayLead = &d;
-    if (d.tier == TIER_LOW && !d.echoOnly) clusterRoles |= d.role;
+    if (d.tier == TIER_LOW && !d.echoOnly && d.role) {
+      memcpy(clusterMacs[clusterN], d.mac, 6);
+      clusterRoleOf[clusterN++] = d.role;
+    }
 
     if (d.tier < HEARTBEAT_MIN_TIER) continue;
     if (!alertSoundAllowed(d, d.tier)) continue;   // ALERT_SOUND: no heartbeat for it either
@@ -2995,7 +2798,9 @@ static void alertTick(uint32_t now) {
 
 #if ENABLE_MARK_LOG
   if (toJournal) {
-    toJournal->journaled = true;
+    toJournal->journaled   = true;
+    toJournal->journalAt   = now ? now : 1;
+    toJournal->journalTier = toJournal->tier;
     journalAlert(*toJournal, now);
   } else if (toCheckpoint) {              // one flash write a pass, and a finished alert first
     toCheckpoint->journalCheckAt = now ? now : 1;
@@ -3004,7 +2809,8 @@ static void alertTick(uint32_t now) {
 #endif
 
   // Cruiser cluster: two or more roles at once bring the MAYBE heartbeat back.
-  if (__builtin_popcount(clusterRoles) >= 2) {
+  // Two roles from two things: the radios of one router count once (clusterOfTwo).
+  if (clusterOfTwo(clusterMacs, clusterRoleOf, clusterN)) {
     for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
       TrackedDevice& d = deviceCache[i];
       if (!d.valid || d.suppressed || d.quietCap || d.echoOnly || d.tier != TIER_LOW || !d.role) continue;
@@ -3026,7 +2832,8 @@ static void alertTick(uint32_t now) {
   }
 
   // Tracking (see TRACK_DWELL_MS): a target waiting for its name first, else
-  // the alert lead; each device for at most TRACK_MAX_MS. 2.4 GHz targets are
+  // the alert lead; each device for at most TRACK_MAX_MS, and not once it has
+  // been silent for TRACK_QUIET_MS (airwatch_lead.h). 2.4 GHz targets are
   // revisited by this board, 5 GHz ones by the 5 GHz board (LINK_CONFIG focus5g).
   // The budget is per device and encounter (trackStart), so two devices taking
   // turns as the lead cannot keep tracking on for ever.
@@ -3040,7 +2847,7 @@ static void alertTick(uint32_t now) {
       const uint8_t ch = td.bestChannel ? td.bestChannel : td.channel;
       if (fiveG ? ch <= 14 : (ch < 1 || ch > 11)) return 0;   // nothing to revisit: the budget does not start
       if (td.trackStart == 0) td.trackStart = now ? now : 1;
-      return ((now - td.trackStart) < TRACK_MAX_MS) ? ch : 0;
+      return trackWanted(now, td.trackStart, td.lastSeen) ? ch : 0;   // within its budget, and still heard
     };
     trackChannel   = trackOf(graceTrack, false);
     focus5gChannel = trackOf(graceTrack5, true);
@@ -3569,19 +3376,15 @@ static bool homeDriving(uint32_t now) {
 // only within HOME_AREA_IN_M (not from down the road), never treat a weak or
 // dropped link there as leaving, and go back to listening beyond
 // HOME_AREA_OUT_M. The spot is learned the first time the board is parked
-// next to your Wi-Fi (HOME_LEARN_MS stopped, signal HOME_LEARN_RSSI or
-// stronger, joined or not), kept on the board (NVS), refined on
-// later arrivals; HOME_LAT / HOME_LON in secrets.h give it a starting point.
+// next to your Wi-Fi (HOME_LEARN_MS stopped with the position holding, signal
+// HOME_LEARN_RSSI or stronger, joined or not), kept on the board (NVS), refined
+// on later arrivals; HOME_LAT / HOME_LON in secrets.h give it a starting point.
 // Without a fix the Wi-Fi rules decide, as before.
 float homeLat = 0, homeLon = 0;
 bool  homePosKnown = false;
 const char* homePosSource = "not learned yet";   // for the console / status
 
-static float metersBetween(float aLat, float aLon, float bLat, float bLon) {
-  const float dy = (aLat - bLat) * 111320.0f;
-  const float dx = (aLon - bLon) * 111320.0f * cosf(aLat * 0.01745329f);
-  return sqrtf(dx * dx + dy * dy);
-}
+// metersBetween() is in airwatch_homespot.h.
 
 static HomeArea homeArea(uint32_t now) {
   if (!homePosKnown || !gpsFixFresh(now)) return AREA_UNKNOWN;
@@ -3629,13 +3432,16 @@ static void homePosSave(float lat, float lon, const char* why) {
 // so a board could go weeks without learning home (and without it, a stop
 // sign within Wi-Fi range counted as being home). Called while listening
 // (homeTick) and in home Wi-Fi mode (maintTick).
+//
+// "Stopped" is not enough: the position has to hold as well (homeVoteHeld in
+// airwatch_homespot.h). One fix hundreds of metres off, at the second the stop
+// was long enough, used to be learned as home, or to move the spot away.
 static void homePosLearn(uint32_t now, int wifiRssi) {
-  static uint32_t stoppedSince = 0;
+  static HomeSpotVote vote;
   static bool refined = false;                 // once per boot
-  if (!gpsFixFresh(now) || gps.speedMph >= HOME_STOPPED_MPH || wifiRssi < HOME_LEARN_RSSI) { stoppedSince = 0; return; }
-  if (stoppedSince == 0) stoppedSince = now;
-  const uint32_t still = now - stoppedSince;
+  if (!gpsFixFresh(now) || gps.speedMph >= HOME_STOPPED_MPH || wifiRssi < HOME_LEARN_RSSI) { homeVoteClear(vote); return; }
   const float lat = static_cast<float>(gps.lat), lon = static_cast<float>(gps.lon);
+  const uint32_t still = homeVoteHeld(vote, now, lat, lon);   // stopped here, within HOME_SPOT_HOLD_M, this long
   if (!homePosKnown) {
     if (still >= HOME_LEARN_MS) homePosSave(lat, lon, "learned (parked next to your Wi-Fi)");
     return;
@@ -3643,9 +3449,11 @@ static void homePosLearn(uint32_t now, int wifiRssi) {
   const float d = metersBetween(lat, lon, homeLat, homeLon);
   if (d > 2 * HOME_AREA_OUT_M) {
     if (still >= HOME_MOVE_MS) homePosSave(lat, lon, "moved (parked next to your Wi-Fi somewhere new)");
-  } else if (!refined && still >= HOME_LEARN_MS && d > 10.0f) {
-    refined = true;                            // average in today's spot a little
-    homePosSave(homeLat + (lat - homeLat) * 0.2f, homeLon + (lon - homeLon) * 0.2f, "refined");
+  } else if (!refined && still >= HOME_LEARN_MS && homeRefineShare(d, HOME_AREA_IN_M) > 0.0f) {
+    refined = true;                            // average in today's spot: a little, or half way when the saved one is plainly off
+    const float share = homeRefineShare(d, HOME_AREA_IN_M);
+    homePosSave(homeLat + (lat - homeLat) * share, homeLon + (lon - homeLon) * share,
+                share > 0.2f ? "refined (it was outside the join distance: half way)" : "refined");
   }
 }
 
@@ -5779,6 +5587,19 @@ static void bleEvaluateRaw(const uint8_t* le, bool isPublic, int8_t rssiIn,
   if (!matched) return;
 
   bump(bleMatches);
+  // The same address saying the same thing again within BLE_COALESCE_MS, while
+  // the queue is half full or more (loop() is held up, by a flash write say):
+  // not queued. A camera advertising every 20 ms put some 50 identical events a
+  // second into these 24 slots, and a device heard for the first time just then
+  // was the one dropped. With room in the queue nothing changes: every repeat
+  // still goes through, for the signal strength and the heartbeat.
+  const uint32_t sameSalt = 0xB1E00000UL ^ (static_cast<uint32_t>(ev.reasons) << 3) ^ ev.category ^
+                            (static_cast<uint32_t>(ev.labelRank) << 20) ^ (ev.soloCompany ? 0x00080000UL : 0UL);
+  const bool repeat = !throttlePass(throttle, ev.mac, millis(), sameSalt, BLE_COALESCE_MS);
+  if (repeat && uxQueueMessagesWaiting(bleQueue) >= BLE_QUEUE_SIZE / 2) {
+    bump(capCoalesced);
+    return;
+  }
   if (xQueueSend(bleQueue, &ev, 0) != pdTRUE) {
     bump(bleDrops);
   }
@@ -6239,6 +6060,7 @@ static void wifiWatchdog(uint32_t now) {
   static uint32_t lastCheck    = 0;
   static uint32_t lastFrames   = 0;
   static uint32_t lastProgress = 0;
+  static uint8_t  failStreak   = 0;       // failed re-arms in a row, no frame in between
   if (!timeReached(now, lastCheck + 5000)) return;
   lastCheck = now;
 
@@ -6246,13 +6068,15 @@ static void wifiWatchdog(uint32_t now) {
   if (frames != lastFrames) {
     lastFrames   = frames;
     lastProgress = now;
+    failStreak   = 0;
     return;
   }
   if ((now - lastProgress) < WIFI_STALL_REARM_MS) return;
 
   // Every step checked: a re-arm only counts as working when the callback,
   // the channel and listening mode all took. A failed one is counted, named
-  // (kept for this drive's record) and tried again at the next stall check.
+  // (kept for this drive's record) and tried again at the next stall check;
+  // WIFI_REARM_FAILS_RESTART of them in a row restart the board (below).
   esp_wifi_set_promiscuous(false);
   const char* failed = nullptr;
   if (esp_wifi_set_promiscuous_rx_cb(&wifi_promiscuous_handler) != ESP_OK) failed = "callback";
@@ -6269,6 +6093,22 @@ static void wifiWatchdog(uint32_t now) {
                    static_cast<unsigned long>(WIFI_STALL_REARM_MS / 1000UL), failed);
   }
   lastProgress = now;
+
+  // It used to be tried again every minute for the rest of the drive, deaf on
+  // Wi-Fi all the while. Now the board restarts, the way a failed start does
+  // (fatalInitError): abort() counts as a crash, so a new build that cannot
+  // listen is undone after three of these (updateGuardBoot).
+  failStreak = rearmStreak(failStreak, failed != nullptr);
+  if (rearmRestartDue(failStreak)) {
+    Console.printf("[WIFI] listening could not be re-armed %u times in a row (%s): restarting\n",
+                   static_cast<unsigned>(failStreak), failed ? failed : "?");
+#if ENABLE_MARK_LOG
+    journalFlushOngoing();                // alerts still in range (Bluetooth) reach the journal first
+#endif
+    Console.flush();
+    delay(200);
+    abort();
+  }
 }
 
 // ============================================================
