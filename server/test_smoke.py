@@ -3259,6 +3259,63 @@ with tempfile.TemporaryDirectory() as d:
     _rxn.DATA, _rxn.STORE = _was
     del os.environ["AIRWATCH_DB"]
 print("newest across cars: How it did, full record, journal, police view and drive list go by time, not drive number")
+# ... a car never given a time: one upload carries every drive not yet sent and is
+# named after the drive the board is on by then, so the earlier ones have no file
+# name of their own and counted as newer than everything. And the lists the page
+# cuts to the last few drives, or to the newest units, go by time too.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "newest2.db")
+    from store import CAR_SPAN as _C3
+    def _file(day, at, drive, kind, text):
+        os.makedirs(os.path.join(d, f"2026-{day}"), exist_ok=True)
+        with open(os.path.join(d, f"2026-{day}", f"{at}_drive{drive}_{kind}.log"), "w") as f:
+            f.write(text)
+    def _al(drive, day, mac="00:0B:A5:00:00:55", lat=40.5):
+        tm = "" if day is None else f" time=2026-{day}T12:00:00Z"
+        return (f'A drive={drive} up=100{tm} tier=LOW src=WIFI mac={mac} best=-70 ch=6 dur=5 seen=2 label="X" '
+                f"at={lat},-75.5 mph=30\n")
+    # the second car: drives 1 and 2 arrive on 1 December in files named after drive 3 ...
+    _file("12-01", "000001", _C3 + 3, "seen", "".join(
+        f"#SEEN drive={_C3 + n} n=1 uptime=900s lines=1 total=1 lost=0\n"
+        f"WIFI 00:0B:A5:00:00:55 frames=B ch=6 rssi=-70 secs=1 start=1s dur=1s best_at=1s\n" for n in (1, 2)))
+    # ... and drive 4, after the last file name of the car, is still of that car
+    _file("12-01", "000002", _C3 + 3, "alerts", _al(_C3 + 4, None))
+    # the first car: 25 December
+    _file("12-25", "120000", 57, "alerts", _al(57, "12-25"))
+    with open(os.path.join(d, "cars.json"), "w") as f:
+        json.dump({"cars": [{"key": "", "index": 0, "name": ""}, {"key": "two", "index": 1, "name": "Two"}]}, f)
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _s.ingest_all()
+    _w = _s.drive_when()
+    assert all(_w(_C3 + n)[1] < _w(57)[0] for n in (1, 2, 3, 4)), [_w(_C3 + n) for n in (1, 2, 3, 4)]
+    assert [r["drive"] for r in _s.seen(limit=2)] == [_C3 + 2, _C3 + 1]
+    assert [a["drive"] for a in _s.journal()["alerts"]] == [57, _C3 + 4]
+    # "Alerted on more than one drive" and the Moves tab list the latest drive last
+    _file("12-26", "120000", 58, "alerts", _al(58, "12-26", lat=40.6))
+    _s.ingest_all()
+    assert [x["drive"] for x in _s.repeat()["alerting"][0]["drives"]] == [_C3 + 4, 57, 58]
+    assert _s.moves(min_places=2)[0]["drives"] == [_C3 + 4, 57, 58]
+    del os.environ["AIRWATCH_DB"]
+# Known units are cut to the newest: one last alerting on a drive with no GPS time
+# is not thereby the oldest.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "newest3.db")
+    os.makedirs(os.path.join(d, "2026-12-10"))
+    for _n, (_drive, _day, _mac) in enumerate(((57, "12-09", "00:0B:A5:00:00:56"), (58, None, "00:0B:A5:00:00:57"))):
+        tm = "" if _day is None else f" time=2026-{_day}T12:00:00Z"
+        with open(os.path.join(d, "2026-12-10", f"00000{_n}_drive{_drive}_marks.log"), "w") as f:
+            f.write(f"#MARK drive={_drive} mark=1 saw=POLICE type=DURING_ALERT uptime=600s heard=1{tm} "
+                    f'lat=40.5 lon=-75.5 mph=30 lead="Cradlepoint GW"\n'
+                    f'ALERT {_mac} tier=LOW src=WIFI ch=6 rssi=-60 ago=500ms seen=9 in_range_for=40s beeped=yes '
+                    f'label="Cradlepoint GW" best=-55 why=[PRF_LO|]\n')
+        with open(os.path.join(d, "2026-12-10", f"00001{_n}_drive{_drive}_alerts.log"), "w") as f:
+            f.write(f'A drive={_drive} up=100{tm} tier=LOW src=WIFI mac={_mac} best=-70 ch=6 dur=5 seen=2 label="Cradlepoint GW" '
+                    f"at=40.6,-75.5 mph=30 from=40.5,-75.5 to=40.6,-75.5\n")
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _s.ingest_all()
+    assert [u["mac"][-2:] for u in _s.known_units()] == ["57", "56"], _s.known_units()
+    assert [u["mac"][-2:] for u in _s.known_units(max_units=1)] == ["57"]
+    del os.environ["AIRWATCH_DB"]
 
 # Review fixes in the index: "How it did" knows every drive's capture health,
 # not the Board tab's newest 30; a correction to mark N leaves background

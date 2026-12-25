@@ -1130,8 +1130,9 @@ class Store:
     @cached
     def _drive_spans(self):
         """({drive: (first, last) clock time}, {drive: upload time}), in seconds
-        since 1970. The second is only for the drives of a car no record of which
-        has a time: the name of the upload file is then the one clock there is."""
+        since 1970. The second is only for the cars no record of which has a time,
+        and only for the drives their upload files are named after (the drive the
+        board was on when it sent them): the one clock there is then."""
         spans, uploaded = {}, {}
 
         def add(drive, a, b):
@@ -1165,9 +1166,18 @@ class Store:
         spans, uploaded = self._drive_spans()
         known = {}
 
+        def carried(drive):
+            """When a drive of a car that never had the time arrived. A file holds
+            every drive not yet sent and is named after the last of them or a later
+            one: the lowest name at or above this drive, else the car's highest."""
+            named = [d for d in uploaded if d // CAR_SPAN == drive // CAR_SPAN]
+            if not named:
+                return float("inf")
+            return uploaded[min((d for d in named if d >= drive), default=max(named))]
+
         def when(drive):
             if drive not in known:
-                t = uploaded.get(drive, float("inf"))
+                t = carried(drive)
                 known[drive] = drive_stand_in(spans, drive) or (t, t)
             return known[drive]
         return when
@@ -2022,6 +2032,7 @@ class Store:
 
     @cached
     def repeat(self):
+        when = self.drive_when()
         with self.db() as c:
             marks = {m["id"]: m for m in self._marks(c)}
             # Devices that beeped on two or more DRIVES (several taps on one drive
@@ -2050,7 +2061,8 @@ class Store:
                 if len(e["drives"]) < 2:
                     continue
                 per = [{"drive": d, "said": "hit" if "hit" in k else "false" if "false" in k else "none"}
-                       for d, k in sorted(e["drives"].items())]
+                       # oldest first, by time: the page shows the last 15
+                       for d, k in sorted(e["drives"].items(), key=lambda kv: (when(kv[0])[1], kv[0]))]
                 e.update(drives=per, n_drives=len(per), confirmed=sum(p["said"] == "hit" for p in per),
                          false=sum(p["said"] == "false" for p in per), tiers=sorted(e["tiers"]),
                          vendor=self.vendor(e["mac"]))
@@ -2490,6 +2502,7 @@ class Store:
         (a fire engine's hidden 5 GHz radio was announced as POLICE while its
         named 2.4 GHz radio was on record as a fleet's)."""
         forget = {f.upper() for f in forget}
+        when = self.drive_when()
         with self.db() as c:
             marks = {m["id"]: m for m in self._marks(c)}
             hit = {i for i, m in marks.items() if m["kind"] == "hit"}
@@ -2568,13 +2581,15 @@ class Store:
                 if is_fleet[r["ssid"]]:
                     fleets.add(r["mac"])
             q = ",".join("?" * len(seen))
-            pts, last, ssid = {}, {}, {}
+            pts, last, latest, ssid = {}, {}, {}, {}
             for r in c.execute(f"SELECT mac, drive, time, tier, ended, ssid, lat, lon, from_lat, from_lon, to_lat, to_lon "
                                f"FROM alerts WHERE mac IN ({q})", list(seen)):
                 for la, lo in ((r["lat"], r["lon"]), (r["from_lat"], r["from_lon"]), (r["to_lat"], r["to_lon"])):
                     if la is not None:
                         pts.setdefault(r["mac"], []).append((la, lo, r["drive"]))
                 last[r["mac"]] = max(filter(None, (last.get(r["mac"]), r["time"])), default=None)
+                # for the order only: an alert with no clock time is not thereby the oldest
+                latest[r["mac"]] = max(latest.get(r["mac"], (0,)), newest_key(when, r["time"], r["drive"], 0))
                 if r["ssid"]:
                     ssid[r["mac"]] = r["ssid"]
             # A Bluetooth random address is marked by addr= in the log, not by the Wi-Fi
@@ -2613,7 +2628,7 @@ class Store:
                         "one_press": n_enc < 2,
                         "against": against[mac],     # "nothing there" sightings it (any radio of it) was alerting at
                         "drives": sorted({x[2] for x in p}), "span_m": round(span), "last": last.get(mac)})
-        out.sort(key=lambda e: e["last"] or "", reverse=True)     # newest first ...
+        out.sort(key=lambda e: latest.get(e["mac"], (0,)), reverse=True)     # newest first ...
         out.sort(key=lambda e: -e["confirmed"])                  # ... within the most confirmed
         return out[:max_units]
 
@@ -2695,6 +2710,7 @@ class Store:
 
     @cached
     def _moves(self, place_m, min_places, with_you_m):
+        when = self.drive_when()
         with self.db() as c:
             pts = {}    # mac -> [(drive, time, lat, lon)]
             for r in c.execute("SELECT drive, time, mac, lat, lon, from_lat, from_lon, to_lat, to_lon FROM alerts"):
@@ -2786,7 +2802,8 @@ class Store:
                 times = sorted(times + [_iso(min(nums), 0), _iso(max(nums), 0)])
             out.append({"mac": mac, "vendor": vendor, "label": i.get("label"), "ssid": i.get("ssid") or i.get("name"),
                         "radio": "BLE" if i.get("kind") == "BLE" else "WIFI", "places": len(places),
-                        "drives": sorted(by_drive), "with_you": sorted(with_you, key=lambda x: -x["km"]),
+                        # oldest first, by time: the page shows the last 6
+                        "drives": sorted(by_drive, key=lambda d: (when(d)[1], d)), "with_you": sorted(with_you, key=lambda x: -x["km"]),
                         "alerted": alerted.get(mac), "hint": hint, "first": times[0] if times else None,
                         "last": times[-1] if times else None,
                         "lat": places[0][0], "lon": places[0][1]})
