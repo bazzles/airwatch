@@ -564,7 +564,10 @@ Each delete has its own folder on the receiver, `deleted/<when>-drive<N>/`.
 Move the files in its date folders (and `notes/`) back into the same folders
 in the data directory and restart the receiver, which reads them in. Their
 names are new, so they never replace another drive's file. Leave its
-`all-*.log` files: they are extra copies. (Folders from before this version
+`all-*.log` files: they are extra copies. A damaged compressed upload's
+`.log.z` copy moves with its text only when the whole of that text is deleted;
+beside a file with other records left it stays in place, and still holds the
+deleted ones too. (Folders from before this version
 have the original names: if a file of that name is there, rename the one you
 move back, keeping the time in front and `_marks`, `_alerts` ... at the end.)
 
@@ -582,7 +585,8 @@ How it works underneath:
   start. A damaged one is rebuilt the same way without being asked, when the
   receiver starts or when an upload runs into the damage (once per run; if the
   new one is damaged too, the log says so and the uploads are still kept).
-- The raw files are listed at `/files`.
+- The raw files are listed at `/files`. A compressed upload that arrived
+  damaged is also kept as it came, as a `.log.z` beside its text.
 - A firmware download from the page always needs a credential, also on an
   open page: the image holds your Wi-Fi passwords and the upload token. With a
   page password it is that one; on an open page the browser asks once, and the

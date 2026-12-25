@@ -690,7 +690,10 @@ def move_records(hit, dest):
     """Moves every record whose first line hit() accepts out of the uploaded
     logs (the date folders, notes/ and the all-*.log running copies) into dest,
     in the same folder there, each under a name of its own (moved_name).
-    A file left empty is removed. Returns (records moved, files emptied)."""
+    A file left empty is removed, and the raw copy kept beside it (<name>.log.z,
+    a damaged compressed upload) goes with it. Beside a file with records left
+    the copy stays: it can't be split, and still holds what was moved out.
+    Returns (records moved, files emptied)."""
     moved, emptied = 0, []
     folders = [d for d in os.listdir(DATA) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) or d == "notes"]
     # "" = the data folder itself: the running copies (all-marks.log ...) hold the same records
@@ -719,6 +722,8 @@ def move_records(hit, dest):
             else:
                 os.remove(path)
                 emptied.append(path)
+                if os.path.isfile(path + ".z"):
+                    os.replace(path + ".z", to + ".z")
             moved += len(gone)
     return moved, emptied
 
@@ -1645,12 +1650,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_image(data, f"download of {target}.bin ({info['build']})")
         if rel == "files":
             return self.reply(200, self.index(), "text/html; charset=utf-8")
-        # the raw uploads (.log files only)
+        # the raw uploads (.log files, and the .log.z copy kept of a damaged compressed one)
         try:
             full = os.path.realpath(os.path.join(DATA, rel))
         except ValueError:      # a NUL in the name (%00): no such file, not an error
             return self.reply(404, "not found")
-        if (not full.startswith(os.path.realpath(DATA) + os.sep) or not full.endswith(".log")
+        if (not full.startswith(os.path.realpath(DATA) + os.sep) or not full.endswith((".log", ".log.z"))
                 or not os.path.isfile(full)):
             return self.reply(404, "not found")
         # streamed in pieces: all-samples.log grows to many MB over months
@@ -1661,9 +1666,10 @@ class Handler(BaseHTTPRequestHandler):
         with f:
             size = os.fstat(f.fileno()).st_size
             self.send_response(200)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            packed = full.endswith(".z")    # bytes, not text: always saved, never shown
+            self.send_header("Content-Type", "application/octet-stream" if packed else "text/plain; charset=utf-8")
             self.send_header("Content-Length", str(size))
-            if "dl" in q:
+            if packed or "dl" in q:
                 self.send_header("Content-Disposition", f'attachment; filename="{os.path.basename(full)}"')
             self.end_headers()
             remaining = size                # exactly what was promised, even if the file grows meanwhile
