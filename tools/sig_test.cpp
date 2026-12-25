@@ -173,6 +173,7 @@ int main(int argc, char** argv) {
       bool     valid, suppressed, rider;
       uint32_t riderTiedAt, lastSeen;
       uint8_t  riderOf[6], mac[6], tier, tiedBy;
+      char     ssid[33];                     // what it broadcast in a beacon or scan answer ("" for nothing)
       int      beeps;
     };
     constexpr uint32_t GAP = 30000, S = 1000;
@@ -208,7 +209,7 @@ int main(int argc, char** argv) {
       d.tier       = 0;
       for (Dev& o : cache)
         if (&o != &d && o.valid && !o.suppressed && o.tier < POLICE && (now - o.lastSeen) < GAP &&
-            macsAreSiblings(o.mac, d.mac)) {
+            macsAreSiblings(o.mac, d.mac) && (!d.rider || fleetRiderTakesAlong(d, o))) {
           o.suppressed = true;
           o.tier       = 0;
         }
@@ -310,6 +311,7 @@ int main(int argc, char** argv) {
     // counted as a fleet router and nothing let the car go.)
     clear();
     sight(router, 0);
+    strcpy(slot(router, 0).ssid, "........");   // heard as an access point (its name hidden): a router, nobody's laptop
     sight(laptop, 0);
     for (uint32_t t = S; t <= 700 * S; t += S) {
       if (t <= 15 * S) {

@@ -502,6 +502,29 @@ static inline int fleetRouterSlot(const D* cache, size_t n, const uint8_t mac[6]
   return -1;
 }
 
+// Is this very address tracked as POLICE right now: an entry of its own, heard
+// within gapMs, not silenced, alerting at policeTier or above? A POLICE alert
+// is never silenced (fleetSilence, airwatch_track.h), so no guess is taken for
+// such an address either (fleetRider and fleetRideTie there, fleetMarkSilenced
+// below). The two rules worked against each other: a patrol car's router with
+// a police name on a derived address, a few serial numbers from a fire
+// engine's, kept its alert, and a guess still called it the fire engine's
+// extra network. Its laptop was silenced for using it by each data frame and
+// let go at its next frame, because the router it used was heard and not
+// silenced (fleetRiderGone): a new encounter each time, a beep whenever a scan
+// of the laptop came in between, a journal line each round.
+template <class D>
+static inline bool fleetTrackedAsPolice(const D* cache, size_t n, const uint8_t mac[6], uint32_t now, uint32_t gapMs,
+                                        uint8_t policeTier) {
+  if (!mac || (mac[0] & 0x01)) return false;            // a group address is nobody's
+  for (size_t i = 0; i < n; ++i) {
+    const D& d = cache[i];
+    if (d.valid && !d.suppressed && d.tier >= policeTier && memcmp(d.mac, mac, 6) == 0 &&
+        (now - d.lastSeen) < gapMs) return true;
+  }
+  return false;
+}
+
 // The entry of the fleet's own router that this address is (the same address,
 // or surely a network of the same router), -1: none. Not one silenced on a
 // guess, and not one a small step away: fleetRouterSlot() above takes those
@@ -565,6 +588,28 @@ static inline FleetFrame fleetFrameRule(D* cache, size_t n, const uint8_t addr2[
   return FLEET_FRAME_ALL;
 }
 
+// A rider goes quiet: does this other entry of the cache go quiet with it?
+// A rider is silenced on its router's word and passes nothing on, so not for
+// a serial number next to its own. Every address a small step away was taken,
+// at the moment the rider went quiet and only then: a patrol car's modem three
+// serial numbers from a fire engine's (one order, shared out) was silenced
+// with it and held for as long as the fire engine's router was heard, beside
+// its own alerting router, if it happened to be heard first. Heard a second
+// later it alerted throughout.
+// Taken along is what is surely the rider's own: its extra network (the same
+// address but for a locally administered first byte). And an address a small
+// step away that has been heard as an access point hiding its name (a beacon
+// or a scan answer with no name in it: the hidden name is kept for it): that
+// is a router whose client radio is the rider, not somebody's laptop, and it
+// has said nothing for itself. One that gave a name of its own is left alone,
+// as it always was (fleetTie).
+// A device needs mac[6] and ssid (what it broadcast, "" for nothing).
+template <class D>
+static inline bool fleetRiderTakesAlong(const D& rider, const D& other) {
+  return macsSurelySameRouter(rider.mac, other.mac) ||
+         (other.ssid[0] != '\0' && !ssidIsAName(other.ssid) && macsAreSiblings(rider.mac, other.mac));
+}
+
 // d is being silenced (or silenced again) on a frame from addr2 to addr1
 // through addr3: is it the fleet's router or a rider, and which router does a
 // rider ride on? ownFleetName: it gave the fleet name, or was joined under it.
@@ -575,6 +620,20 @@ static inline FleetFrame fleetFrameRule(D* cache, size_t n, const uint8_t addr2[
 // routers, so a patrol car's router whose client radio used a school's network
 // was silenced through that radio and then counted as a fleet router itself:
 // it silenced the car's laptop, and nothing let any of them go.
+// The router a rider rides on is the first end of the frame that is a silenced
+// fleet router or a small step from one, but never an end that is itself
+// tracked as POLICE (fleetTrackedAsPolice above): that one is heard and not
+// silenced, so a rider of it would be let go at its next frame
+// (fleetRiderGone) and silenced again by the frame after, when the guess the
+// frame rides on is about another of its addresses.
+// Such an end is still taken when the frame has no other. That is a sure tie
+// only: a police name on the fleet router's own extra network (the same
+// address but for the first byte). No guess is taken for an address tracked as
+// POLICE, so a rider on a guess always has another end to ride on, and a sure
+// rider is not asked whether the address it used is silenced (fleetRiderGone).
+// With that end skipped outright the laptop rode on its own address, which no
+// fleet router stands behind: it was let go half a minute after its last data
+// frame and beeped at its next scan, with the fire engine still in range.
 template <class D>
 static inline void fleetMarkSilenced(D* cache, size_t n, D& d, bool ownFleetName, const uint8_t addr2[6],
                                      const uint8_t addr1[6], const uint8_t addr3[6], uint32_t now, uint32_t gapMs,
@@ -587,17 +646,26 @@ static inline void fleetMarkSilenced(D* cache, size_t n, D& d, bool ownFleetName
     d.riderTiedAt = now;
     memcpy(d.riderOf, d.mac, 6);                         // (its own address: no router found)
     const uint8_t* const ends[3] = {addr2, addr1, addr3};
+    const uint8_t* policeEnd = nullptr;
+    const uint8_t* router    = nullptr;
     for (const uint8_t* e : ends) {
       if (fleetRouterSlot(cache, n, e, now, gapMs) < 0) continue;
-      memcpy(d.riderOf, e, 6);
+      if (fleetTrackedAsPolice(cache, n, e, now, gapMs, policeTier)) {
+        if (!policeEnd) policeEnd = e;                     // (only if the frame has no other: see above)
+        continue;
+      }
+      router = e;
       break;
     }
+    if (!router) router = policeEnd;
+    if (router) memcpy(d.riderOf, router, 6);
   }
   if (!goesQuietNow) return;
   for (size_t i = 0; i < n; ++i) {
     D& o = cache[i];
     if (&o == &d || !o.valid || o.suppressed || o.tier >= policeTier || (now - o.lastSeen) >= gapMs) continue;
     if (!macsAreSiblings(o.mac, d.mac)) continue;
+    if (d.rider && !fleetRiderTakesAlong(d, o)) continue;   // (it stays as it is: not silenced, so not marked)
     o.rider       = d.rider;
     o.riderTiedAt = d.riderTiedAt;
     memcpy(o.riderOf, d.riderOf, 6);

@@ -290,11 +290,16 @@ int main() {
     // name: addr2's own network name in a beacon / probe response, or nullptr.
     // data: a data frame (the default for a frame sent to somebody); false: a
     // management frame that is no join request (a scan answer, an action frame).
-    auto frame = [&](const uint8_t* addr2, const uint8_t* addr1, const char* name, int kind, bool data) {
+    // addr3: the frame's third address when it is neither end (through()
+    // below): the router's gateway address on what a client sends out and on
+    // the router's own broadcasts. nullptr: the receiver's (data) or the sender's.
+    auto frame = [&](const uint8_t* addr2, const uint8_t* addr1, const char* name, int kind, bool data,
+                     const uint8_t* addr3 = nullptr) {
       now += 100;
       const uint8_t BROADCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
       const uint8_t* a1 = addr1 ? addr1 : BROADCAST;
-      const uint8_t* a3 = (addr1 && data) ? addr1 : addr2;
+      const uint8_t* a3 = addr3 ? addr3 : (addr1 && data) ? addr1 : addr2;
+      const bool tracked3 = addr3 && !(addr3[0] & 0x02);         // (prefixMatch3, as tracked1 below)
       // A router's extra network on a derived address (02:...) gets an entry only
       // for a beacon or scan answer of its own: named in somebody else's frame it
       // has no signature (prefixMatch1 looks at the makers' own prefixes only).
@@ -305,7 +310,7 @@ int main() {
       }
       const bool namesItself = name && ssidIsAName(name);
       FleetTie tie = FLEET_TIE_NONE;
-      const int rider = fleetRider(cache, N, addr2, a1, a3, now, GAP, namesItself, &tie);
+      const int rider = fleetRider(cache, N, addr2, a1, a3, now, GAP, namesItself, &tie, POLICE);
       if (rider < 0 && namesItself) {                            // liftNeighbourSilence
         const int i = fleetLiftable(cache, N, addr2, now, GAP);
         if (i >= 0) { fleetLetGo(cache[i]); ++lifted; letGoRiders(addr2); }
@@ -318,13 +323,24 @@ int main() {
           return;
         }
         if (rides == FLEET_FRAME_ALL) {
-          suppress(addr2, false, addr2, a1, a3, name, tie);
-          if (tracked1) suppress(addr1, false, addr2, a1, a3, nullptr, tie);
+          // each address by the frame's tie, or by its own when it has given its name (fleetRideTie)
+          const auto ride = [&](const uint8_t* mac, bool self, const char* said) {
+            const FleetTie t = fleetRideTie(cache, N, mac, tie, self, now, GAP, POLICE);
+            if (t != FLEET_TIE_NONE) suppress(mac, false, addr2, a1, a3, said, t);
+          };
+          ride(addr2, namesItself, name);
+          if (tracked1) ride(addr1, false, nullptr);
+          if (tracked3) ride(addr3, false, nullptr);
           return;
         }
       }
       sight(addr2, kind == POLICE_NAME ? POLICE : MAYBE, name);
       if (tracked1) sight(addr1, MINOR, nullptr);                // named in somebody else's frame
+      if (tracked3) sight(addr3, MINOR, nullptr);
+    };
+    // a data frame from addr2 to addr1 (nullptr: to everybody) whose third address is neither of them
+    auto through = [&](const uint8_t* addr2, const uint8_t* addr1, const uint8_t* addr3) {
+      frame(addr2, addr1, nullptr, OWN, true, addr3);
     };
     auto hear = [&](const uint8_t* addr2, const uint8_t* addr1, const char* name, int kind = OWN) {
       frame(addr2, addr1, name, kind, addr1 != nullptr);
@@ -852,6 +868,300 @@ int main() {
     hear(NEXT, nullptr, "County-Mobile");
     answer(LAPTOP, nullptr, nullptr);
     check(alerting(LAPTOP), true, "its router back under its own name: the hold does not keep the laptop silenced");
+
+    // --- a guess does not reach a named router through another of its addresses ---
+    // (NEXT is the patrol car's router again, alerting under its name. GATE is
+    // its gateway, LAN side, address: the serial number before its own, three
+    // from the fire engine's. It is the third address of what the laptop sends
+    // out and of the router's own broadcasts, and it never beacons.)
+    const uint8_t GATE[6] = {0x00, 0x30, 0x44, 0x12, 0x34, 0x59};
+    check(macsAreSiblings(GATE, FIRE) && macsAreSiblings(GATE, NEXT), true,
+          "the gateway address: a neighbour of both routers");
+    for (int layout = 0; layout < 2; ++layout) {     // 7a / 7b: a serial number next to it, or its derived twin
+      const uint8_t* gate = layout ? NEXT_2 : GATE;
+      for (int own = 0; own < 2; ++own) {            // what the laptop sends out, or the router's own broadcast
+        reset();
+        hear(FIRE, nullptr, "ENGINE-7", FLEET);
+        hear(NEXT, nullptr, "County-Mobile");
+        hear(LAPTOP, NEXT, nullptr);
+        check(alerting(NEXT) && alerting(LAPTOP), true, "a named patrol router and its laptop beside the fleet router alert");
+        if (own) through(NEXT, nullptr, gate); else through(LAPTOP, NEXT, gate);
+        check(alerting(NEXT), true, own ? "... its own broadcast through its gateway address does not silence it"
+                                        : "... a frame sent out through its gateway address does not silence it");
+        check(alerting(LAPTOP), true, "... nor its laptop");
+        check(silencedAs(gate), -1, "... nor that address, which is the named router's");
+        bool stayed = true;
+        for (int s = 0; s < 300; ++s) {              // ten minutes beside the engine
+          now += 1700;
+          hear(FIRE, nullptr, "ENGINE-7", FLEET);
+          if (own) through(NEXT, nullptr, gate); else through(LAPTOP, NEXT, gate);
+          stayed = stayed && alerting(NEXT) && alerting(LAPTOP);
+          hear(NEXT, nullptr, "County-Mobile");
+          through(NEXT, LAPTOP, gate);               // (and what comes back in)
+          stayed = stayed && alerting(NEXT) && alerting(LAPTOP);
+        }
+        check(stayed, true, "... at no frame in ten minutes (it was: at every one, or for all of them)");
+        check(lifted, 0, "... so its name never has to let it go (it did, 300 times, with a journal line each)");
+        check(ridersLetGo + restarts, 0, "... and the laptop is not sent round");
+        check(silencedAs(FIRE), NONE_, "... the fire engine's router still silenced");
+      }
+    }
+    reset();                                 // 7c: nameless, the same frames silence it as before
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    through(LAPTOP, NEXT, GATE);
+    check(silencedAs(NEXT), NB, "a nameless neighbour, traffic through its gateway address: silenced as a neighbour");
+    check(silencedAs(LAPTOP), NB, "... with its laptop");
+    check(silencedAs(GATE), NB, "... and the gateway address");
+    hear(NEXT, nullptr, "County-Mobile");
+    check(lifted, 1, "its name lets it go");
+    through(LAPTOP, NEXT, GATE);
+    check(alerting(NEXT) && alerting(LAPTOP), true, "... and the next frame through the gateway address silences nobody");
+    // 7f: the same two layouts with a frame through the gateway address heard
+    // before the router's first beacon, an ordinary order with traffic running
+    // and the board hopping channels. Nameless, the router is silenced by the
+    // frame's guess, and where that guess was "derived" (the 02: twin) no name
+    // let it go: a silenced device's sightings are ignored before its name is
+    // kept (sight() above, as noteSighting), so it never had one to be asked for.
+    for (int layout = 0; layout < 2; ++layout) {
+      const uint8_t* gate = layout ? NEXT_2 : GATE;
+      for (int own = 0; own < 2; ++own) {
+        reset();
+        hear(FIRE, nullptr, "ENGINE-7", FLEET);
+        if (own) through(NEXT, nullptr, gate); else through(LAPTOP, NEXT, gate);
+        check(silencedAs(NEXT), layout ? DV : NB,
+              layout ? "a frame through its derived twin before its first beacon: the router is silenced as derived"
+                     : "a frame through its gateway address before its first beacon: silenced as a neighbour");
+        if (!own) check(silencedAs(LAPTOP), layout ? DV : NB, "... and its laptop with it");
+        hear(NEXT, nullptr, "County-Mobile");
+        check(lifted, 1, "its first named beacon lets it go, whichever guess silenced it (not the derived one, before)");
+        check(alerting(NEXT), true, "... it alerts");
+        check(strcmp(find(NEXT)->ssid, "County-Mobile"), 0, "... and its name is kept from here on");
+        if (!own) check(ridersLetGo, 1, "... its laptop let go with it");
+        hear(LAPTOP, NEXT, nullptr);
+        bool stayed = alerting(NEXT) && alerting(LAPTOP);
+        int silentSteps = 0;
+        for (int s = 0; s < 300; ++s) {              // ten minutes beside the engine
+          now += 1700;
+          hear(FIRE, nullptr, "ENGINE-7", FLEET);
+          if (own) through(NEXT, nullptr, gate); else through(LAPTOP, NEXT, gate);
+          stayed = stayed && alerting(NEXT) && alerting(LAPTOP);
+          hear(NEXT, nullptr, "County-Mobile");
+          through(NEXT, LAPTOP, gate);
+          stayed = stayed && alerting(NEXT) && alerting(LAPTOP);
+          if (!alerting(NEXT)) ++silentSteps;
+        }
+        check(stayed, true, "... both alert at every frame of the next ten minutes");
+        check(silentSteps, 0, "... (the router was silent for all 300 steps with the derived twin heard first)");
+        check(lifted, 1, "... let go that once only");
+        check(silencedAs(FIRE), NONE_, "... the fire engine's router still silenced");
+      }
+    }
+    // What a name lifts: a guess on a universal address. A derived address
+    // (02:...) is an extra network of the router next to it, whatever its name.
+    reset();
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    through(LAPTOP, NEXT, NEXT_2);
+    check(fleetLiftable(cache, N, NEXT, now, GAP) >= 0, true, "liftable: a universal address silenced as derived");
+    check(fleetLiftable(cache, N, LAPTOP, now, GAP) >= 0, true, "... its rider likewise, should it ever give a name");
+    check(fleetLiftable(cache, N, FIRE, now, GAP), -1, "... not the fleet router, silenced surely");
+    hear(DERIV1, nullptr, "Crew-Guest");
+    check(silencedAs(DERIV1), DV, "the fleet router's extra network on a derived address: silenced as derived");
+    check(fleetLiftable(cache, N, DERIV1, now, GAP), -1, "... and its name does not lift that");
+    now += GAP;
+    check(fleetLiftable(cache, N, NEXT, now, GAP), -1, "an entry not heard for the gap is not lifted");
+    reset();                                 // 7d: the fire engine's own second radio keeps its silence
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    through(LAPTOP, PLUS1, FIRE);
+    check(silencedAs(LAPTOP), NONE_, "traffic through the fleet router's own address: surely, whatever is next to it");
+    check(silencedAs(PLUS1), NONE_, "... its second radio too");
+    reset();                                 // 7e: a guess from an unrelated third address
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(OTHER, nullptr, "County-Mobile");   // a named router elsewhere in the numbers
+    through(LAPTOP, OTHER, PLUS1);           // ... forwards something from the fleet router's nameless second radio
+    check(alerting(OTHER), true, "a named router is not silenced by a guess about another address of the frame");
+    check(silencedAs(PLUS1), NB, "... the address the guess is about is, as a neighbour");
+    check(silencedAs(LAPTOP), NB, "... and the nameless sender with it");
+    check(fleetRideTie(cache, N, OTHER, FLEET_TIE_NEIGHBOUR, false, now, GAP, POLICE), FLEET_TIE_NONE,
+          "how a named, untied address rides on a guess: not at all");
+    check(fleetRideTie(cache, N, OTHER, FLEET_TIE_DERIVED, false, now, GAP, POLICE), FLEET_TIE_NONE, "... a derived one neither");
+    check(fleetRideTie(cache, N, OTHER, FLEET_TIE_SURE, false, now, GAP, POLICE), FLEET_TIE_SURE,
+          "... on a sure tie it does: traffic through the fleet's own router");
+    check(fleetRideTie(cache, N, AFTER, FLEET_TIE_NEIGHBOUR, false, now, GAP, POLICE), FLEET_TIE_NEIGHBOUR,
+          "a nameless address rides on the frame's guess");
+    check(fleetRideTie(cache, N, AFTER, FLEET_TIE_NEIGHBOUR, true, now, GAP, POLICE), FLEET_TIE_NONE,
+          "... not when it gives its name in this frame");
+    check(fleetRideTie(cache, N, DERIV1, FLEET_TIE_NEIGHBOUR, true, now, GAP, POLICE), FLEET_TIE_DERIVED,
+          "a named extra network next to the fleet router: by its own tie, derived");
+    check(fleetGaveName(cache, N, OTHER, now, GAP), true, "has given its name: a tracked router with one");
+    check(fleetGaveName(cache, N, FIRE, now, GAP), false, "... not the fleet router, silenced surely");
+    check(fleetGaveName(cache, N, LAPTOP, now, GAP), false, "... not a device with none");
+    check(fleetGaveName(cache, N, nullptr, now, GAP), false, "... not no address");
+
+    // --- a rider takes nothing along that is only next to it by serial number ---
+    // (two modems from one order: the fire engine's uses the fleet router, the
+    // patrol car's, three serial numbers on, uses the car's own named router)
+    const uint8_t MODEM[6]    = {0x00, 0x30, 0x44, 0x90, 0x00, 0x04};   // the patrol car's: three from LAPTOP
+    const uint8_t LAPTOP_2[6] = {0x02, 0x30, 0x44, 0x90, 0x00, 0x01};   // the fire engine's laptop's own hotspot
+    check(macsAreSiblings(MODEM, LAPTOP) && !macsAreSiblings(MODEM, FIRE) && !macsAreSiblings(OTHER, FIRE), true,
+          "the modems are neighbours of each other, of no router");
+    for (int order = 0; order < 2; ++order) {  // 8a / 8b: either one heard first
+      reset();
+      hear(FIRE, nullptr, "ENGINE-7", FLEET);
+      hear(OTHER, nullptr, "County-Mobile");
+      if (order == 0) hear(MODEM, OTHER, nullptr);
+      hear(LAPTOP, FIRE, nullptr);
+      check(silencedAs(LAPTOP), NONE_, "the fire engine's modem uses the fleet router: silenced surely, a rider");
+      if (order == 1) hear(MODEM, OTHER, nullptr);
+      check(alerting(MODEM), true, order ? "the patrol car's modem, heard after it: alerts"
+                                         : "the patrol car's modem, heard before it: alerts all the same (it was silenced)");
+      check(find(MODEM)->rider, false, "... and is not marked a rider of the fleet router");
+      bool stayed = true;
+      for (int s = 0; s < 300; ++s) {
+        now += 1700;
+        hear(FIRE, nullptr, "ENGINE-7", FLEET);
+        hear(OTHER, nullptr, "County-Mobile");
+        hear(MODEM, OTHER, nullptr);
+        hear(LAPTOP, FIRE, nullptr);
+        stayed = stayed && alerting(MODEM) && silencedAs(LAPTOP) == NONE_;
+      }
+      check(stayed, true, "... for ten minutes beside the engine (it was silenced for all of them, in one order only)");
+      check(alerting(OTHER), true, "... beside its router");
+    }
+    reset();                                 // 8c: what is surely the rider's own still goes quiet with it
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(LAPTOP_2, nullptr, "Crew-Hotspot");
+    check(alerting(LAPTOP_2), true, "a device's own hotspot on its derived address alerts");
+    hear(LAPTOP, FIRE, nullptr);
+    check(silencedAs(LAPTOP_2), NONE_, "the device uses the fleet router: its derived twin goes quiet with it, surely");
+    check(find(LAPTOP_2)->rider, true, "... as a rider too");
+    reset();                                 // 8d: ... and on a guess
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(LAPTOP_2, nullptr, "........");
+    hear(LAPTOP, NEXT, nullptr);             // through a nameless neighbour of the fleet router
+    check(silencedAs(LAPTOP), NB, "a rider on a guess");
+    check(silencedAs(LAPTOP_2), NB, "... takes its nameless derived twin along");
+    reset();                                 // 8e: a router whose client radio rides: its other radio goes with it
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(MODEM, nullptr, "........");        // heard as an access point, its name hidden
+    hear(LAPTOP, FIRE, nullptr);
+    check(silencedAs(MODEM), NB, "a neighbour of the rider that has beaconed without a name: a router's other radio, silenced");
+    check(find(MODEM)->rider, true, "... as a rider");
+    reset();                                 // 8f: ... one that gave a name of its own does not, as before
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(MODEM, nullptr, "County-Mobile");
+    hear(LAPTOP, FIRE, nullptr);
+    check(alerting(MODEM), true, "a named neighbour of a rider is left alone");
+    check(find(MODEM)->rider, false, "... and not marked a rider");
+
+    // --- no guess about an address that is tracked as POLICE ---
+    // (a patrol car's router whose extra network on a derived address has a
+    // police name, four serial numbers from a fire engine's router: one order,
+    // shared out. A POLICE alert is never silenced, so its entry stays heard
+    // and not silenced, and what was silenced for using it was let go at its
+    // next frame and silenced again by the next data frame, round and round.)
+    {
+      FleetTie tie = FLEET_TIE_NONE;
+      reset();                               // 9a: the laptop on the police network is tracked once
+      hear(FIRE, nullptr, "ENGINE-7", FLEET);
+      hear(NEXT_2, nullptr, "PD-Mobile", POLICE_NAME);
+      check(find(NEXT_2) && !find(NEXT_2)->suppressed && find(NEXT_2)->tier == POLICE, true,
+            "a police name on a derived address next to a fleet router: tracked as POLICE, not silenced");
+      check(fleetTrackedAsPolice(cache, N, NEXT_2, now, GAP, POLICE), true, "... and found as such");
+      check(fleetRider(cache, N, LAPTOP, NEXT_2, NEXT_2, now, GAP, false, &tie, POLICE), -1,
+            "a data frame to it: no fleet device stands behind it");
+      check(tie, FLEET_TIE_NONE, "... no tie, though the address is a derived one next to the fleet router");
+      check(fleetRideTie(cache, N, NEXT_2, FLEET_TIE_DERIVED, false, now, GAP, POLICE), FLEET_TIE_NONE,
+            "... and it rides on no guess about another address of a frame");
+      check(fleetRideTie(cache, N, NEXT_2, FLEET_TIE_SURE, false, now, GAP, POLICE), FLEET_TIE_SURE,
+            "... a sure tie is everybody's, as before (the POLICE entry itself is never silenced: fleetSilence)");
+      bool stayed = true;
+      int silencings = 0;
+      for (int s = 0; s < 100; ++s) {        // five minutes: data on two visits of three, a scan on the third
+        now += 900;
+        hear(FIRE, nullptr, "ENGINE-7", FLEET);
+        hear(NEXT_2, nullptr, "PD-Mobile", POLICE_NAME);
+        hear(LAPTOP, NEXT_2, nullptr);
+        if (!alerting(LAPTOP)) ++silencings;
+        now += 900;
+        hear(LAPTOP, NEXT_2, nullptr);
+        if (!alerting(LAPTOP)) ++silencings;
+        now += 900;
+        hear(LAPTOP, nullptr, nullptr);      // its scan: a probe request to everybody
+        stayed = stayed && alerting(LAPTOP);
+      }
+      check(silencings, 0, "its laptop is never silenced on that guess (it was, by each data frame: 200 times)");
+      check(stayed, true, "... and alerts throughout");
+      check(restarts, 0, "... as one encounter (it started 200 new ones, a beep for each scan heard first)");
+      check(find(NEXT_2)->tier == POLICE && !find(NEXT_2)->suppressed, true, "... beside the POLICE alert, untouched");
+      check(silencedAs(FIRE), NONE_, "... and the fire engine's router still silenced");
+      now += GAP;                            // 9b: the POLICE entry not heard for an encounter gap says nothing
+      hear(FIRE, nullptr, "ENGINE-7", FLEET);
+      check(fleetTrackedAsPolice(cache, N, NEXT_2, now, GAP, POLICE), false, "a POLICE entry not heard for the gap does not count");
+      check(fleetRider(cache, N, LAPTOP, NEXT_2, NEXT_2, now, GAP, false, &tie, POLICE) >= 0 && tie == FLEET_TIE_DERIVED, true,
+            "... the derived address is a guess again");
+      reset();                               // 9c: the same address tracked as MAYBE is a guess, as before
+      hear(FIRE, nullptr, "ENGINE-7", FLEET);
+      hear(NEXT_2, nullptr, "Crew-Guest");
+      check(fleetTrackedAsPolice(cache, N, NEXT_2, now, GAP, POLICE), false, "a MAYBE entry is not tracked as POLICE");
+      check(fleetRider(cache, N, LAPTOP, NEXT_2, NEXT_2, now, GAP, false, &tie, POLICE) >= 0, true,
+            "a data frame to a derived address that is not POLICE: the fleet router stands behind it");
+      check(tie, FLEET_TIE_DERIVED, "... as derived");
+      hear(LAPTOP, NEXT_2, nullptr);
+      check(silencedAs(LAPTOP), DV, "... and its client is silenced on that guess, as before");
+      reset();                               // 9d: a sure tie is kept, whatever else the frame names
+      hear(FIRE, nullptr, "ENGINE-7", FLEET);
+      hear(NEXT_2, nullptr, "PD-Mobile", POLICE_NAME);
+      check(fleetRider(cache, N, LAPTOP, FIRE, NEXT_2, now, GAP, false, &tie, POLICE) >= 0, true,
+            "traffic through the fleet's own router with a POLICE third address: the fleet router stands behind it");
+      check(tie, FLEET_TIE_SURE, "... surely");
+      check(fleetTrackedAsPolice(cache, N, FIRE, now, GAP, POLICE), false, "a silenced entry is not tracked as POLICE");
+      check(fleetTrackedAsPolice(cache, N, nullptr, now, GAP, POLICE), false, "... nor is no address");
+      reset();                               // 9e: a guess about another address of the frame: not a rider of the POLICE router
+      hear(FIRE, nullptr, "ENGINE-7", FLEET);
+      hear(NEXT, nullptr, nullptr, POLICE_NAME);   // a router that hides its name, POLICE by what else it says
+      through(LAPTOP, NEXT, PLUS1);          // ... forwards something from the fleet router's nameless second radio
+      check(find(NEXT)->tier == POLICE && !find(NEXT)->suppressed && !find(NEXT)->rider, true,
+            "the POLICE router is left as it is");
+      check(silencedAs(PLUS1), NB, "the address the guess is about is silenced, as a neighbour");
+      check(silencedAs(LAPTOP), NB, "... and the sender with it");
+      check(memcmp(find(LAPTOP)->riderOf, PLUS1, 6), 0,
+            "... as a rider of that address, not of the POLICE router (heard and not silenced: let go at once)");
+      const int before = restarts;
+      for (int s = 0; s < 100; ++s) {
+        now += 900;
+        hear(FIRE, nullptr, "ENGINE-7", FLEET);
+        hear(NEXT, nullptr, nullptr, POLICE_NAME);
+        through(LAPTOP, NEXT, PLUS1);
+        now += 900;
+        hear(LAPTOP, nullptr, nullptr);
+      }
+      check(restarts - before, 0, "... and it stays silenced, one encounter (it started a new one at every frame)");
+      check(silencedAs(LAPTOP), NB, "... on the same guess");
+      reset();                               // 9f: a police name on the fleet router's own extra network: its laptop stays a rider of it
+      hear(FIRE, nullptr, "ENGINE-7", FLEET);
+      hear(FIRE_2, nullptr, "PD-Mobile", POLICE_NAME);
+      check(find(FIRE_2)->tier == POLICE && !find(FIRE_2)->suppressed, true,
+            "the fleet router's own extra network under a police name alerts as POLICE");
+      hear(LAPTOP, FIRE_2, nullptr);         // a sure tie: the same router
+      check(silencedAs(LAPTOP), NONE_, "a laptop that uses it is silenced, surely");
+      check(find(LAPTOP)->rider, true, "... as a rider");
+      check(memcmp(find(LAPTOP)->riderOf, FIRE_2, 6), 0,
+            "... of the network it used (it rode on its own address: no router behind it, so it was let go after the gap)");
+      bool quiet = true;
+      for (int s = 0; s < 40; ++s) {         // ten minutes of scans only, the fire engine in range
+        now += GAP / 2;
+        hear(FIRE, nullptr, "ENGINE-7", FLEET);
+        hear(FIRE_2, nullptr, "PD-Mobile", POLICE_NAME);
+        hear(LAPTOP, nullptr, nullptr);
+        quiet = quiet && silencedAs(LAPTOP) == NONE_;
+      }
+      check(quiet, true, "idle for ten minutes beside the fire engine: silenced throughout (it alerted after half a minute)");
+      check(restarts, 0, "... as one encounter");
+      check(find(FIRE_2)->tier == POLICE && !find(FIRE_2)->suppressed, true, "... beside the POLICE alert, untouched");
+      now += GAP;                            // the fire engine has gone: the rider is let go, as any rider
+      hear(LAPTOP, nullptr, nullptr);
+      check(alerting(LAPTOP), true, "the router gone for the gap: its rider alerts again");
+    }
 
     reset();                                 // the fleet router out of range for half a minute
     hear(FIRE, nullptr, "ENGINE-7", FLEET);

@@ -136,6 +136,20 @@ static inline uint8_t fleetTieRank(uint8_t tie) {
   return tie == FLEET_TIE_SURE ? 3 : tie == FLEET_TIE_DERIVED ? 2 : tie == FLEET_TIE_NEIGHBOUR ? 1 : 0;
 }
 
+// Has this address given a network name of its own (not a fleet's) earlier in
+// this encounter? While it is tracked, or silenced in a way a name can lift:
+// one silenced surely is a fleet's whatever it is called.
+template <class D>
+static inline bool fleetGaveName(const D* cache, size_t n, const uint8_t mac[6], uint32_t now, uint32_t gapMs) {
+  if (!mac || (mac[0] & 0x01)) return false;
+  for (size_t i = 0; i < n; ++i) {
+    const D& d = cache[i];
+    if (d.valid && memcmp(d.mac, mac, 6) == 0 && (now - d.lastSeen) < gapMs && ssidIsAName(d.ssid) &&
+        (!d.suppressed || !fleetTieIsSure(d.tiedBy))) return true;
+  }
+  return false;
+}
+
 // Which silenced fleet device silences this address too (-1: none)? *tie: how.
 // The surest tie wins, so a serial-number neighbour heard first does not hide
 // that the address is also the silenced router itself.
@@ -153,12 +167,7 @@ static inline int fleetSilencer(const D* cache, size_t n, const uint8_t mac[6], 
                                 bool namesItself, FleetTie* tie, bool sureOnly = false) {
   if (tie) *tie = FLEET_TIE_NONE;
   if (!mac || (mac[0] & 0x01)) return -1;               // a group address is nobody's
-  bool named = namesItself;
-  for (size_t i = 0; i < n && !named; ++i) {
-    const D& d = cache[i];
-    if (d.valid && memcmp(d.mac, mac, 6) == 0 && (now - d.lastSeen) < gapMs && ssidIsAName(d.ssid) &&
-        (!d.suppressed || !fleetTieIsSure(d.tiedBy))) named = true;
-  }
+  const bool named = namesItself || fleetGaveName(cache, n, mac, now, gapMs);
   int best = -1;
   FleetTie bestTie = FLEET_TIE_NONE;
   for (size_t i = 0; i < n; ++i) {
@@ -183,20 +192,83 @@ static inline int fleetSilencer(const D* cache, size_t n, const uint8_t mac[6], 
 // a laptop silenced through a nameless neighbour silenced that neighbour again
 // at its next frame, after the neighbour had given its name and been let go.
 // namesItself is about addr2 (and addr3 when it is the same address).
+// A tie that is a guess (a serial number or a derived address a small step
+// from a fleet router) is not taken for an address that the frame itself puts
+// with a router that has given its own name: another address of the frame, a
+// small step away, named and tied to nothing. A router has more addresses than
+// the one it beacons from. Its gateway (LAN side) address is the third address
+// of everything its clients send out and of its own broadcasts, it is a serial
+// number next to the beaconing one, and it never beacons, so it can never give
+// a name. Only the address a tie came from was asked for a name: beside a fire
+// engine's router, a patrol car's named and alerting router was silenced by
+// each data frame through it and let go by its next beacon, round and round,
+// with a journal line each time. Where the gateway address was the derived
+// twin of its own, it stayed silenced for as long as the fire engine was
+// heard, and its laptop with it.
+// Nor is a guess taken for an address that is itself tracked as POLICE
+// (policeTier; fleetTrackedAsPolice, airwatch_sigs.h). Its alert is never
+// silenced, so the guess could only silence what uses it, and that was let go
+// again at its next frame because the router it used is heard and not
+// silenced. A sure tie is kept: traffic through the fleet's own router.
 template <class D>
 static inline int fleetRider(const D* cache, size_t n, const uint8_t addr2[6], const uint8_t addr1[6],
-                             const uint8_t addr3[6], uint32_t now, uint32_t gapMs, bool namesItself, FleetTie* tie) {
+                             const uint8_t addr3[6], uint32_t now, uint32_t gapMs, bool namesItself, FleetTie* tie,
+                             uint8_t policeTier) {
   const uint8_t* addr[3] = {addr2, addr1, addr3};
+  FleetTie t[3]     = {FLEET_TIE_NONE, FLEET_TIE_NONE, FLEET_TIE_NONE};
+  int      slot[3]  = {-1, -1, -1};
+  bool     named[3] = {false, false, false};
+  bool     anyGuess = false;
+  for (int k = 0; k < 3; ++k) {
+    named[k] = namesItself && addr[k] && addr2 && (k == 0 || (k == 2 && memcmp(addr3, addr2, 6) == 0));
+    slot[k]  = fleetSilencer(cache, n, addr[k], now, gapMs, named[k], &t[k], true);
+    if (t[k] != FLEET_TIE_NONE && !fleetTieIsSure(t[k]) &&
+        fleetTrackedAsPolice(cache, n, addr[k], now, gapMs, policeTier)) {
+      t[k]    = FLEET_TIE_NONE;
+      slot[k] = -1;
+    }
+    if (!fleetTieIsSure(t[k])) anyGuess = true;
+  }
+  for (int k = 0; k < 3 && anyGuess; ++k) {
+    if (fleetTieIsSure(t[k])) continue;                  // (no tie, or a sure one: nothing to drop)
+    for (int j = 0; j < 3; ++j) {
+      if (j == k || !addr[j] || (addr[j][0] & 0x01) || t[j] != FLEET_TIE_NONE) continue;
+      if (!macsAreSiblings(addr[j], addr[k])) continue;
+      if (!named[j] && !fleetGaveName(cache, n, addr[j], now, gapMs)) continue;
+      t[k]    = FLEET_TIE_NONE;
+      slot[k] = -1;
+      break;
+    }
+  }
   int best = -1;
   FleetTie bestTie = FLEET_TIE_NONE;
-  for (int k = 0; k < 3 && bestTie != FLEET_TIE_SURE; ++k) {
-    const bool named = namesItself && addr[k] && addr2 && (k == 0 || (k == 2 && memcmp(addr3, addr2, 6) == 0));
-    FleetTie t = FLEET_TIE_NONE;
-    const int i = fleetSilencer(cache, n, addr[k], now, gapMs, named, &t, true);
-    if (fleetTieRank(t) > fleetTieRank(bestTie)) { best = i; bestTie = t; }
-  }
+  for (int k = 0; k < 3; ++k)
+    if (fleetTieRank(t[k]) > fleetTieRank(bestTie)) { best = slot[k]; bestTie = t[k]; }
   if (tie) *tie = bestTie;
   return best;
+}
+
+// A frame that silences everything in it (FLEET_FRAME_ALL) on the frame's tie:
+// how is this one address of it silenced (FLEET_TIE_NONE: it is left alone)?
+// A sure tie is everybody's: traffic through a fleet's own router. A guess is
+// about the address it came from. An address that has given its own name (in
+// this frame: namesItself, or earlier) is silenced by its own tie only, as its
+// own frames are: a named router that is tied to nothing was silenced as a
+// neighbour, or as a derived address, by a guess about some other address of
+// the frame. Nothing asked the silenced one for its name, and no name lifted
+// "derived" (one does now, on an address that is not derived itself:
+// fleetNameLifts below, for the router heard in such a frame before its name).
+// An address that is itself tracked as POLICE (policeTier) rides on no guess,
+// as fleetRider takes none for it.
+template <class D>
+static inline FleetTie fleetRideTie(const D* cache, size_t n, const uint8_t mac[6], FleetTie frameTie,
+                                    bool namesItself, uint32_t now, uint32_t gapMs, uint8_t policeTier) {
+  if (fleetTieIsSure(frameTie)) return frameTie;
+  if (fleetTrackedAsPolice(cache, n, mac, now, gapMs, policeTier)) return FLEET_TIE_NONE;
+  if (!namesItself && !fleetGaveName(cache, n, mac, now, gapMs)) return frameTie;
+  FleetTie own = FLEET_TIE_NONE;
+  fleetSilencer(cache, n, mac, now, gapMs, true, &own, true);
+  return own;
 }
 
 // What a frame from addr2 to addr1 through addr3 silences (fleetFrameRule,
@@ -225,6 +297,8 @@ static inline FleetFrame fleetFrame(D* cache, size_t n, const uint8_t addr2[6], 
 // its router's 02:30:44:... fleet network is heard, not only when it next
 // transmits. One that is only a neighbour by serial number and has given its
 // own name stays (fleetTie). A POLICE alert (policeTier) is never silenced.
+// d as a rider (fleetMarkSilenced has just said which it is) takes along only
+// what is surely its own (fleetRiderTakesAlong, airwatch_sigs.h).
 // silence(device): the caller's own part (journal, log, label); it must set
 // suppressed.
 template <class D, class F>
@@ -246,6 +320,7 @@ static inline void fleetSilence(D* cache, size_t n, D& d, uint8_t how, uint32_t 
     if (&o == &d || !o.valid || o.suppressed || o.tier >= policeTier || (now - o.lastSeen) >= gapMs) continue;
     const FleetTie t = fleetTie(d.mac, d.tiedBy, o.mac, ssidIsAName(o.ssid));
     if (t == FLEET_TIE_NONE) continue;
+    if (d.rider && !fleetRiderTakesAlong(d, o)) continue;   // a rider passes nothing on to a neighbour (airwatch_sigs.h)
     silence(o);
     o.tiedBy      = fleetTieIsSure(t) ? static_cast<uint8_t>(FLEET_TIE_NONE) : static_cast<uint8_t>(t);
     o.guessTiedAt = now;
@@ -256,7 +331,7 @@ static inline void fleetSilence(D* cache, size_t n, D& d, uint8_t how, uint32_t 
 // router, or as a derived address near one) and the fleet router has gone: is
 // the guess over? Nothing ended it. The router's own name does (fleetLiftable
 // below), but one that hides its name never gives it in a beacon, and a
-// derived address is silenced whatever its name. Its sightings are ignored
+// derived (02:...) address is silenced whatever its name. Its sightings are ignored
 // but still count as heard, so the encounter never ended either: a patrol
 // car's router with a hidden name, first heard beside a fire engine's at the
 // station, stayed silent for as long as it then followed the car, and its
@@ -292,17 +367,31 @@ static inline bool fleetSilenceOver(const D* cache, size_t n, const D& d, uint32
          fleetGuessOver(d.suppressed, d.rider, d.tiedBy, now - d.guessTiedAt, holdMs);
 }
 
-// A router silenced only as a serial-number neighbour of a fleet router has now
-// given its own network name, and nothing ties it to the fleet any more (the
-// caller found no fleetRider for the frame): the entry to let go (-1: none).
-// It used to stay silenced for the whole encounter, whatever it said about
-// itself.
+// A router silenced on a guess has now given its own network name, and nothing
+// ties it to the fleet any more (the caller found no fleetRider for the
+// frame): the entry to let go (-1: none). It used to stay silenced for the
+// whole encounter, whatever it said about itself.
+// Which guesses a name lifts (fleetNameLifts): "a serial-number neighbour",
+// and "derived" on an address that is not a derived one itself. fleetTie
+// (airwatch_sigs.h) says derived only of a locally administered address, the
+// extra network of the router next to it, and that one is silenced whatever
+// it is called. A universal address can have got it only from another address
+// of a frame it was in, heard before it had given a name: a patrol router
+// whose gateway address is the 02: twin of its own, when a data frame through
+// it is heard before its first beacon. Only "neighbour" was lifted, and a
+// silenced device's sightings are ignored before its name is kept
+// (noteSighting), so that router never had a name to be asked for: each data
+// frame silenced it again, and it stayed silent with its laptop for as long as
+// the fire engine was heard, through every beacon that named it.
+static inline bool fleetNameLifts(uint8_t tiedBy, const uint8_t mac[6]) {
+  return tiedBy == FLEET_TIE_NEIGHBOUR || (tiedBy == FLEET_TIE_DERIVED && !(mac[0] & 0x02));
+}
 template <class D>
 static inline int fleetLiftable(const D* cache, size_t n, const uint8_t mac[6], uint32_t now, uint32_t gapMs) {
   for (size_t i = 0; i < n; ++i) {
     const D& d = cache[i];
     if (!d.valid || memcmp(d.mac, mac, 6) != 0) continue;
-    return (d.suppressed && d.tiedBy == FLEET_TIE_NEIGHBOUR && (now - d.lastSeen) < gapMs) ? static_cast<int>(i) : -1;
+    return (d.suppressed && fleetNameLifts(d.tiedBy, d.mac) && (now - d.lastSeen) < gapMs) ? static_cast<int>(i) : -1;
   }
   return -1;
 }

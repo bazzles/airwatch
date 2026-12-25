@@ -2504,10 +2504,11 @@ static void letGoRidersOf(const uint8_t router[6], uint32_t now) {
   });
 }
 
-// A router silenced only as a serial-number neighbour of a fleet router has now
-// given its own network name, and nothing surer ties it to the fleet: it is
-// tracked again like any other (and can alert). It used to stay silenced for
-// the whole encounter, whatever it said about itself.
+// A router silenced on a guess (as a serial-number neighbour of a fleet router,
+// or through a frame's other address before it had given a name: fleetLiftable,
+// airwatch_track.h) has now given its own network name, and nothing surer ties
+// it to the fleet: it is tracked again like any other (and can alert). It used
+// to stay silenced for the whole encounter, whatever it said about itself.
 static void liftNeighbourSilence(const uint8_t mac[6], uint32_t now) {
   const int i = fleetLiftable(deviceCache, DEVICE_CACHE_SIZE, mac, now, ENCOUNTER_GAP_MS);
   if (i < 0) return;
@@ -5289,7 +5290,7 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
   // The surest tie of the frame's three addresses counts (fleetRider, airwatch_track.h).
   FleetTie riderTie = FLEET_TIE_NONE;
   const int riderSlot = fleetRider(deviceCache, DEVICE_CACHE_SIZE, event.addr2, event.addr1, event.addr3, now,
-                                   ENCOUNTER_GAP_MS, namesItself, &riderTie);
+                                   ENCOUNTER_GAP_MS, namesItself, &riderTie, static_cast<uint8_t>(TIER_HIGH));
   const char* riderLabel = nullptr;
   if (riderSlot >= 0) riderLabel = deviceCache[riderSlot].label ? deviceCache[riderSlot].label : FLEET_EMERGENCY;
   if (!riderLabel && namesItself) liftNeighbourSilence(event.addr2, now);
@@ -5336,15 +5337,24 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
       // Rides on a silenced router: not its own fleet name, so no FLEET_SSID.
       const bool ownName = (event.frameType == WIFI_PKT_MGMT &&
                             (event.subtype == 0x08 || event.subtype == 0x05));
-      if (prefixMatch2 || ssidMatch || wpsMatch)
+      // Each address by the frame's tie, but one that has given its own name
+      // by its own tie only, which may be none (fleetRideTie, airwatch_track.h):
+      // a guess about one address of the frame does not silence a named router
+      // at another.
+      const FleetTie tie2 = fleetRideTie(deviceCache, DEVICE_CACHE_SIZE, event.addr2, riderTie, namesItself, now,
+                                         ENCOUNTER_GAP_MS, static_cast<uint8_t>(TIER_HIGH));
+      if ((prefixMatch2 || ssidMatch || wpsMatch) && tie2 != FLEET_TIE_NONE)
         suppressDevice(event.addr2, riderLabel, event, ownName ? ssidText : nullptr,
-                       prefixMatch2 ? REASON_PREFIX_LOW : 0, now, riderTie);
-      if (prefixMatch1) suppressDevice(event.addr1, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now,
-                                       riderTie);
-      if (prefixMatch3) suppressDevice(event.addr3, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now,
-                                       riderTie);
-      if (prefixMatch4) suppressDevice(event.addr4, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now,
-                                       riderTie);
+                       prefixMatch2 ? REASON_PREFIX_LOW : 0, now, tie2);
+      const auto rideAlong = [&](const uint8_t* mac) {
+        const FleetTie t = fleetRideTie(deviceCache, DEVICE_CACHE_SIZE, mac, riderTie, false, now, ENCOUNTER_GAP_MS,
+                                        static_cast<uint8_t>(TIER_HIGH));
+        if (t != FLEET_TIE_NONE)
+          suppressDevice(mac, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now, t);
+      };
+      if (prefixMatch1) rideAlong(event.addr1);
+      if (prefixMatch3) rideAlong(event.addr3);
+      if (prefixMatch4) rideAlong(event.addr4);
       return;
     }
   }
