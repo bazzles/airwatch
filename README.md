@@ -682,6 +682,8 @@ worth reading by default, or everything), `search_alerts`, `get_device` (one
 address across every drive), `scorecard`, `signature_finder`,
 `police_sightings`, `routers_and_sites`, `moving_devices`, `board_health`,
 `home_wifi_log`, `export_drives`.
+A long history is not cut in silence: `get_device` and `search_seen` count every
+stay and drive on record, and say so when they list only the newest ones.
 
 **Claude Desktop** - Settings > Developer > Edit Config, then add (use your
 receiver's address and the path where you cloned this repository; on Windows

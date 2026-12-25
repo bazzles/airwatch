@@ -1582,12 +1582,14 @@ class Handler(BaseHTTPRequestHandler):
         if rel == "api/backtest":        # a proposed signature replayed against everything logged
             return self.json(STORE.backtest(q.get("kind", [""])[0].strip(), q.get("value", [""])[0],
                                             q.get("mode", ["exact"])[0].strip() or "exact"))
-        if rel == "api/seen":            # the full record, filtered (it is big: always a drive, a device or a search)
+        if rel in ("api/seen", "api/seen_totals"):   # the full record, filtered (it is big: always a drive, a device or a search)
             drive = _q_int(q, "drive")
             mac = q.get("mac", [""])[0].strip()
             text = q.get("q", [""])[0].strip()
             if drive is None and not mac and not text:
                 return self.reply(400, "need drive=, mac= or q=")
+            if rel == "api/seen_totals":     # every match counted, past the row limit
+                return self.json(STORE.seen_totals(drive=drive, mac=mac or None, q=text or None))
             return self.json(STORE.seen(drive=drive, mac=mac or None, q=text or None,
                                         limit=_q_int(q, "limit") or 2000))
         if rel == "api/track":
