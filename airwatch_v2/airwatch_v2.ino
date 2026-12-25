@@ -224,6 +224,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <esp_system.h>
+#include <esp_random.h>   // esp_random(): the number made up for each update check
 #include <esp_err.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
@@ -248,6 +249,7 @@
 #include "airwatch_match.h"  // pattern matcher and the fleet rules (also tested on a PC)
 #include "airwatch_room.h"   // room on the log partition (also tested on a PC)
 #include "airwatch_checkpoint.h"  // what is still in range is saved before the power can go (also tested on a PC)
+#include "airwatch_guard.h"  // is a firmware file ours, is it signed, did it start; example passwords (also tested on a PC)
 
 // Home Wi-Fi details live in secrets.h, next to this file, so they are never
 // part of this sketch when it is shared. No secrets.h = no maintenance mode.
@@ -335,6 +337,19 @@
   #include <miniz.h>            // the chip's ROM deflate (tdefl): compresses uploads, no code space
   #ifndef UPLOAD_TOKEN
     #define UPLOAD_TOKEN ""
+  #endif
+  // The receiver signs each update (airwatch_guard.h). UPDATE_KEY in secrets.h
+  // (the receiver's AIRWATCH_UPDATE_KEY): an update without the right
+  // signature under that key (X-Sig-Key) is refused. Without it the key is the
+  // upload token (X-Sig), and an update with no signature at all (an older
+  // receiver) is still taken.
+  #ifdef UPDATE_KEY
+    #define UPDATE_SIG_REQUIRED 1
+    #define UPDATE_SIG_HEADER   "X-Sig-Key"
+  #else
+    #define UPDATE_KEY UPLOAD_TOKEN
+    #define UPDATE_SIG_REQUIRED 0
+    #define UPDATE_SIG_HEADER   "X-Sig"
   #endif
 #else
   #define AUTO_UPLOAD 0
@@ -1241,6 +1256,8 @@ struct LinkPeer {
   bool        up = false;            // loop()'s view: a frame within LINK_DOWN_MS
   bool        covering = false;      // Bluetooth board, loop()'s view: up AND its last STATUS says it is listening
   char        bad[24] = "";          // a build that failed to install on it (skipped until a newer one)
+  char        trial[24] = "";        // a build sent to it and not yet seen to stay (linkTrialSays); loop() only
+  bool        tell = false;          // the trial ended: the receiver is told at home (maintTick)
   // Its capture over this drive (since this board started), loop() only, for
   // every mark and sample header: its own counters restart when it does, so
   // these add up the changes between its STATUS messages.
@@ -3390,6 +3407,7 @@ static void printResetLog();
 // Update probation (see updateGuardBoot): set just before rebooting into a
 // newly installed build; a build that crashed here is never installed again.
 static void markUpdatePending();
+static void unmarkUpdatePending();
 char updateBadBuild[40] = "";
 char updateBadWhy[12]   = "";      // why it was refused: "crashed" or "no_home"
 static void homeGuardArrival();     // a new build must also reach home (see homeGuardBoot)
@@ -5957,10 +5975,18 @@ static void linkHandle(LinkPeer& peer, const LinkParser& p) {
   }
 }
 
-static bool linkPoll(HardwareSerial& port, LinkParser& parser, LinkPeer& peer) {
+static bool linkPoll(HardwareSerial& port, LinkParser& parser, LinkPeer& peer, uint32_t& lastByteAt) {
   static uint8_t chunk[512];                    // link task only
   int avail = port.available();
-  if (avail <= 0) return false;
+  if (avail <= 0) {
+    // A frame cut off on the wire (the helper restarted in the middle of it):
+    // given up after a pause, so what came after it is not held back until
+    // another 1,200 bytes have arrived (LinkParser::idle in airwatch_link.h).
+    if (parser.midFrame() && millis() - lastByteAt >= LINK_IDLE_MS)
+      parser.idle([&peer](const LinkParser& f) { linkHandle(peer, f); });
+    return false;
+  }
+  lastByteAt = millis();
   for (int rounds = 0; avail > 0 && rounds < 16; ++rounds) {
     const size_t got = port.read(chunk, std::min<size_t>(static_cast<size_t>(avail), sizeof(chunk)));
     for (size_t i = 0; i < got; ++i)
@@ -5972,9 +5998,10 @@ static bool linkPoll(HardwareSerial& port, LinkParser& parser, LinkPeer& peer) {
 
 static void linkTask(void*) {
   TickType_t lastRest = xTaskGetTickCount();
+  uint32_t btByteAt = 0, c5ByteAt = 0;          // millis() of each wire's last bytes
   for (;;) {
-    const bool a = linkPoll(Serial0, linkParseBt, linkBt);
-    const bool b = linkPoll(Serial2, linkParseC5, linkC5);
+    const bool a = linkPoll(Serial0, linkParseBt, linkBt, btByteAt);
+    const bool b = linkPoll(Serial2, linkParseC5, linkC5, c5ByteAt);
     // Nothing waiting: rest. Data never stopping: rest anyway every 20 ms, so
     // core 0's idle task (watched by the task watchdog) still runs; the 16 KB
     // receive buffers hold ~80 ms at 2 Mbaud.
@@ -6014,6 +6041,8 @@ static void linkLoadBad() {
   if (!p.begin("link", true)) return;
   p.getString("bt_bad", linkBt.bad, sizeof(linkBt.bad));
   p.getString("c5_bad", linkC5.bad, sizeof(linkC5.bad));
+  p.getString("bt_try", linkBt.trial, sizeof(linkBt.trial));
+  p.getString("c5_try", linkC5.trial, sizeof(linkC5.trial));
   btCodedOn = p.getBool("bt_coded", false);
   p.end();
 }
@@ -6022,6 +6051,16 @@ static void linkLoadBad() {
   Preferences p;
   if (!p.begin("link", false)) return;
   p.putString(peer.role == LINK_ROLE_BT ? "bt_bad" : "c5_bad", peer.bad);
+  p.end();
+}
+
+// The build on trial is kept across this board's own restarts (it restarts
+// when the car leaves home): the helper's crashes and its way back can take
+// minutes, and a trial forgotten half-way left the build unmarked.
+[[maybe_unused]] static void linkSaveTrial(const LinkPeer& peer) {
+  Preferences p;
+  if (!p.begin("link", false)) return;
+  p.putString(peer.role == LINK_ROLE_BT ? "bt_try" : "c5_try", peer.trial);
   p.end();
 }
 
@@ -6137,6 +6176,33 @@ static void linkHealthPrint(Print& f, const LinkPeer& p, const char* tag, uint32
   }
 }
 
+// A build sent to a helper is on trial until its HELLOs show how it went
+// (linkTrialSays in airwatch_link.h): only then is it installed, or bad.
+// Called for each new HELLO (linkTick) and, with the last HELLO heard, before
+// an update check says what the helper has (linkUpdateOne): that check runs
+// in a stretch where linkTick does not. Loop task only.
+static void linkTrialSettleOne(LinkPeer& peer, const LinkHello& h, uint32_t now) {
+  char sent[LINK_BUILD_LEN];
+  strlcpy(sent, peer.trial, sizeof(sent));
+  const LinkTrial trial = linkTrialSettle(peer.trial, peer.bad, h);
+  if (trial == LINK_TRIAL_WAIT) return;
+  linkSaveBad(peer);
+  linkSaveTrial(peer);
+  char note[22];
+  snprintf(note, sizeof(note), "%s board", peer.role == LINK_ROLE_BT ? "BT" : "5G");
+  if (trial == LINK_TRIAL_KEPT) {
+    Console.printf("[LINK] %s board now runs %s (up %lu s with it)\n", peer.name, sent,
+                   static_cast<unsigned long>(h.uptimeMs / 1000UL));
+    showNotice("UPDATED", note, now);
+  } else {
+    Console.printf("[LINK] %s board did not keep build %s (it crashed there, or never heard this board): "
+                   "it is back on %.23s, and %s is skipped until a newer one\n",
+                   peer.name, sent, h.build, sent);
+    showNotice("UPDATE FAIL", note, now);
+  }
+  peer.tell = true;
+}
+
 static void linkTick(uint32_t now) {
   static uint32_t lastTick = 0, lastConfig = 0;
   // Every 5 s; a new 5 GHz focus at once (at most every 100 ms) and every
@@ -6175,6 +6241,7 @@ static void linkTick(uint32_t now) {
                        h.rolledBack ? " - it undid an update that crashed" : "");
       }
       if (h.proto == LINK_PROTO) linkSendConfig();   // a fresh start: settings at once
+      linkTrialSettleOne(*peer, h, now);
     }
     if (up != peer->up) {
       peer->up = up;
@@ -7237,7 +7304,7 @@ async function status(){try{const j=await (await fetch('/status.json')).json();i
   const k=document.createElement('div');k.className='k';k.textContent=h.name+(h.chip?' (XIAO '+h.chip.toUpperCase()+')':'');
   const v=document.createElement('div');v.className='v';v.textContent=h.build||'not heard from yet';
   const m=document.createElement('div');m.className='msg';
-  m.textContent=(h.up?'connected':'not connected right now')+(h.rolledBack?' · it undid an update that crashed':'')+(h.bad?' · build '+h.bad+' failed on it and is skipped':'')+' · updated by this board at home';
+  m.textContent=(h.up?'connected':'not connected right now')+(h.rolledBack?' · it undid an update that crashed':'')+(h.trial?' · build '+h.trial+' was just sent: it counts once it has run 3 minutes':'')+(h.bad?' · build '+h.bad+' failed on it and is skipped':'')+' · updated by this board at home';
   c.append(k,v,m);hs.append(c)}}
  $('#stmsg').textContent='While this page is open the board stays here. Wi-Fi detection is paused; Bluetooth detection and the mark button keep working. '+
   (j.mode=='road'?'It goes back to listening when you press Exit or after the idle time runs out.':'It goes back to listening a few seconds after you drive out of Wi-Fi range, when you press Exit, or after the idle time runs out.');
@@ -7525,6 +7592,7 @@ static void webStatus() {
     j += ",\"up\":"; j += p->up ? "true" : "false";
     j += ",\"rolledBack\":"; j += h.rolledBack ? "true" : "false";
     j += ",\"bad\":"; jsonStr(j, p->bad);
+    j += ",\"trial\":"; jsonStr(j, p->trial);
     j += "}";
   }
   j += "]";
@@ -7764,10 +7832,20 @@ static void webCmd() {
 }
 
 // Firmware upload: application slot only (the mark log storage is untouched).
+// Only this board's firmware: a helper board's build, or any other sketch for
+// the same chip, used to be installed and started, and without a web page or
+// an update check of its own only USB got the board back. The file is
+// searched for this firmware's own text while it is written (airwatch_guard.h)
+// and dropped before the last step if it has none.
 static bool uploadAuthed = false;
+static bool uploadNotOurs = false;
+static MarkScan uploadMark(FW_MARK), uploadMarkOld(FW_MARK_OLD);
 static void webUpdateChunk() {
   HTTPUpload& up = webServer.upload();
   if (up.status == UPLOAD_FILE_START) {
+    uploadNotOurs = false;
+    uploadMark.reset();
+    uploadMarkOld.reset();
     uploadAuthed = webServer.header("X-AirWatch") == "1" &&
                    webServer.authenticate(WEB_USER, WEB_PASSWORD);     // in road access too
     if (!uploadAuthed) return;
@@ -7783,9 +7861,22 @@ static void webUpdateChunk() {
   } else if (up.status == UPLOAD_FILE_WRITE) {
     maintLastRequestAt = millis();
     if (!Update.isRunning()) return;       // it never started (or already failed): the reply says why
+    uploadMark.feed(up.buf, up.currentSize);
+    uploadMarkOld.feed(up.buf, up.currentSize);
     if (Update.write(up.buf, up.currentSize) != up.currentSize) Update.printError(Console);
   } else if (up.status == UPLOAD_FILE_END) {
-    if (!Update.end(true)) { Update.printError(Console); uploadResume(); }
+    if (Update.isRunning() && !uploadMark.found() && !uploadMarkOld.found()) {
+      uploadNotOurs = true;
+      Update.abort();
+      uploadResume();
+      Console.printf("[WEB] %s is not this board's firmware (a helper board's file, or another sketch?) - "
+                     "not installed\n", up.filename.c_str());
+    } else {
+      // "on trial" is noted before the step that makes the new build the one to
+      // start, and taken back if that step fails (see markUpdatePending)
+      if (Update.isRunning()) markUpdatePending();
+      if (!Update.end(true)) { unmarkUpdatePending(); Update.printError(Console); uploadResume(); }
+    }
   } else if (up.status == UPLOAD_FILE_ABORTED) {
     Update.abort();
     uploadResume();
@@ -7801,13 +7892,18 @@ static void webUpdateDone() {
     else webServer.requestAuthentication(BASIC_AUTH, "AirWatch");
     return;
   }
+  if (uploadNotOurs) {
+    uploadNotOurs = false;
+    webServer.send(400, "text/plain", "Not installed: that file is not the AirWatch main board's firmware "
+                                      "(a helper board's file, or another sketch?). Nothing was changed.");
+    return;
+  }
   if (Update.hasError() || !Update.isFinished()) {
     webServer.send(500, "text/plain", String("Update failed: ") + Update.errorString());
     return;
   }
   webServer.send(200, "text/plain", "OK");
-  markUpdatePending();
-  Console.println(F("[WEB] firmware installed, rebooting"));
+  Console.println(F("[WEB] firmware installed, rebooting"));   // FW_MARK_OLD (airwatch_guard.h): keep the wording
   webActiveMagic = 0;
   delay(500);
 #if ENABLE_MARK_LOG
@@ -7863,9 +7959,17 @@ static void maintStartServices() {
   }
   ArduinoOTA.setHostname(DEVICE_HOSTNAME);
   ArduinoOTA.setPassword(WEB_PASSWORD);
-  ArduinoOTA.onStart([]() { Console.println(F("[OTA] wireless upload starting")); uploadPause(); });
-  ArduinoOTA.onEnd([]() { markUpdatePending(); });
-  ArduinoOTA.onError([](ota_error_t e) { Console.printf("[OTA] error %u\n", static_cast<unsigned>(e)); uploadResume(); });
+  // "On trial" is noted at the start and taken back on any error: the library
+  // makes the new build the one to start, and only then calls onEnd, so a
+  // note written there could be missed by a power cut (see markUpdatePending).
+  // (The library hands the file over only as a whole: what arrives this way
+  // cannot be checked for being this board's firmware, as the web page's is.)
+  ArduinoOTA.onStart([]() { Console.println(F("[OTA] wireless upload starting")); uploadPause(); markUpdatePending(); });
+  ArduinoOTA.onError([](ota_error_t e) {
+    Console.printf("[OTA] error %u\n", static_cast<unsigned>(e));
+    unmarkUpdatePending();
+    uploadResume();
+  });
   ArduinoOTA.begin();                     // also starts mDNS: http://airwatch.local
   MDNS.addService("http", "tcp", 80);
 
@@ -7949,6 +8053,15 @@ static void roadEnter(uint32_t now) {
   if (strlen(ROAD_AP_PASSWORD) < 8) {
     Console.println(F("[WEB] road access needs ROAD_AP_PASSWORD (or WEB_PASSWORD) of 8+ characters"));
     showNotice("NO ROAD WEB", "password < 8 chars", now);
+    return;
+  }
+  // The example file's password, which anyone can read in the repository: the
+  // network is not opened with it (it leads to the page, and the page to
+  // installing firmware).
+  if (secretIsExample(ROAD_AP_PASSWORD)) {
+    Console.println(F("[WEB] road access is OFF: its password is still the one from secrets.example.h - "
+                      "set your own ROAD_AP_PASSWORD (or WEB_PASSWORD) in secrets.h"));
+    showNotice("NO ROAD WEB", "example password", now);
     return;
   }
   loopWatchdog(LOOP_WDT_WEB_MS);
@@ -8214,6 +8327,7 @@ static bool fileCrc(const char* path, size_t& size, uint32_t& crc) {
     if (n == 0) break;
     crc = crc32Update(crc, buf, n);
     size += n;
+    feedLoopWatchdog();                // megabytes of full record: not part of the freeze limit
   }
   f.close();
   return true;
@@ -8302,6 +8416,55 @@ static uint8_t* deflateFile(const char* path, size_t size, size_t& outLen) {
   return out;
 }
 
+// What an upload sends (a file, or a compressed copy in memory), handed to the
+// HTTP client piece by piece. The freeze watchdog was fed only before and
+// after a file, so one that took longer than its 5 minutes to send (the full
+// record is megabytes, the driveway link can be slow) restarted the board as
+// "frozen" in the middle, on every arrival, and that file never got through.
+// Now each piece that goes out feeds it: an upload that is moving is not a
+// freeze. One that stops moving still ends by the HTTP timeout (10 s), a
+// loop() that really hangs is still restarted, and no file gets more than
+// UPLOAD_FILE_MAX_MS: after that it hands out nothing more, so the send ends
+// as failed and the file is kept for the next arrival.
+constexpr uint32_t UPLOAD_FILE_MAX_MS = 15UL * 60UL * 1000UL;
+class UploadSource : public Stream {
+ public:
+  UploadSource(File* f, const uint8_t* mem, size_t len) : f_(f), mem_(mem), left_(len), t0_(millis()) {}
+  int available() override {
+    if (millis() - t0_ > UPLOAD_FILE_MAX_MS) return 0;
+    feedLoopWatchdog();
+    if (f_) return f_->available();
+    return left_ > 0x7FFFFFFFUL ? 0x7FFFFFFF : static_cast<int>(left_);
+  }
+  int read() override {
+    uint8_t b = 0;
+    return take(&b, 1) == 1 ? b : -1;
+  }
+  int peek() override {
+    if (f_) return f_->peek();
+    return left_ ? *mem_ : -1;
+  }
+  // not marked "override": whether the base class lets these be replaced has changed between core versions
+  size_t readBytes(char* buf, size_t n) { return take(reinterpret_cast<uint8_t*>(buf), n); }
+  size_t readBytes(uint8_t* buf, size_t n) { return take(buf, n); }
+  size_t write(uint8_t) override { return 0; }
+  void flush() {}
+
+ private:
+  size_t take(uint8_t* buf, size_t n) {
+    if (f_) return f_->read(buf, n);
+    if (n > left_) n = left_;
+    memcpy(buf, mem_, n);
+    mem_ += n;
+    left_ -= n;
+    return n;
+  }
+  File*          f_;
+  const uint8_t* mem_;
+  size_t         left_;
+  uint32_t       t0_;
+};
+
 // Sends one file; true only when the receiver confirmed an identical copy.
 // zblocks: a stored compressed log, sent as it is; the receiver confirms
 // those exact bytes, then unpacks them.
@@ -8340,7 +8503,8 @@ static bool uploadFile(const char* path, const char* kind, bool zblocks = false)
   http.addHeader("X-AirWatch-Token", UPLOAD_TOKEN);
   if (z)       http.addHeader("X-AirWatch-Encoding", "zlib");
   if (zblocks) http.addHeader("X-AirWatch-Encoding", "zblocks");
-  const int code = z ? http.sendRequest("POST", z, zLen) : http.sendRequest("POST", &f, size);
+  UploadSource src(z ? nullptr : &f, z, z ? zLen : size);
+  const int code = http.sendRequest("POST", &src, z ? zLen : size);
   const String reply = (code > 0) ? http.getString() : String();
   http.end();
   receiverAnswer(code);
@@ -8609,6 +8773,45 @@ static void sendArrivalReport(uint32_t uploadMs) {
 }
 
 #if AUTO_UPDATE
+// The receiver's signature covers what the build is for as well as its bytes
+// (airwatch_guard.h): the board, its chip, the car, a number made up for this
+// one request (sent as n=) and the build's name. It was over the bytes alone,
+// so a helper board's build, an older build or another car's, recorded once,
+// could be handed back in answer to any later check. updateSigNonce() makes
+// the number; updateSigBegin() starts the sum with that line, before the image.
+static void updateSigNonce(char out[17]) {
+  fwNonceText(out, esp_random(), esp_random());
+}
+static void updateSigBegin(FwMac& mac, const char* board, const char* chip, const char* car, const char* nonce,
+                           const char* build) {
+  char what[FW_SIG_WHAT_MAX];
+  if (!fwSigWhat(what, sizeof(what), board, chip, car, nonce, build)) return;   // too long: no sum, so not "good"
+  mac.begin(UPDATE_KEY);
+  mac.add(reinterpret_cast<const uint8_t*>(what), strlen(what));
+}
+
+// The receiver's signature on a build (airwatch_guard.h): true = install it.
+// mac has been given the line from updateSigBegin and every byte of the image.
+static bool updateSigOk(FwMac& mac, const String& sent, const char* build) {
+  uint8_t sum[32];
+  const bool have = mac.end(sum);
+  const FwSig s = fwSigCheck(have ? sum : nullptr, sent.c_str());
+  if (s == FW_SIG_WRONG) {
+    Console.printf("[UPDATE] build %s: the signature that came with it is wrong - not installed (%s on the receiver "
+                   "is not what this board was built with, or the file is not the receiver's answer to this "
+                   "request)\n", build,
+                   UPDATE_SIG_REQUIRED ? "AIRWATCH_UPDATE_KEY" : "AIRWATCH_TOKEN");
+  } else if (s == FW_SIG_NOT_SENT) {
+    if (UPDATE_SIG_REQUIRED)
+      Console.printf("[UPDATE] build %s: it came without a signature and UPDATE_KEY is set - not installed "
+                     "(update the receiver and give it AIRWATCH_UPDATE_KEY)\n", build);
+    else
+      Console.printf("[UPDATE] build %s: it came without a signature (a receiver from before they were added): "
+                     "taken on its checksum alone\n", build);
+  }
+  return fwSigAccept(s, UPDATE_SIG_REQUIRED != 0);
+}
+
 // Asks <server>/firmware for the newest build. 204 = this one is current.
 // 200 = a different build: it streams straight into the spare app slot,
 // is checked against the MD5 the server sent, and the board reboots into
@@ -8618,6 +8821,9 @@ static void checkForUpdate(uint32_t now) {
   String url = serverUrl("/firmware?have=");
   url += AIRWATCH_BUILD;
   url += "&car="; url += CAR_NAME;   // this car's build only
+  char nonce[17];
+  updateSigNonce(nonce);
+  url += "&n="; url += nonce;        // signed into the answer: an older answer does not fit
   if (updateBadBuild[0]) {           // shown on the review page, with why
     url += "&bad="; url += updateBadBuild;
     url += "&bad_why="; url += updateBadWhy[0] ? updateBadWhy : "crashed";
@@ -8626,8 +8832,8 @@ static void checkForUpdate(uint32_t now) {
   http.setTimeout(20000);
   if (!http.begin(url)) return;
   http.addHeader("X-AirWatch-Token", UPLOAD_TOKEN);
-  const char* keys[] = {"X-Build", "X-MD5"};
-  http.collectHeaders(keys, 2);
+  const char* keys[] = {"X-Build", "X-MD5", UPDATE_SIG_HEADER};
+  http.collectHeaders(keys, 3);
   const int code = http.GET();
   receiverAnswer(code);
   if (code == 200 || code == 204 || code == 404) homeContactOk();   // the receiver answered this build
@@ -8644,6 +8850,7 @@ static void checkForUpdate(uint32_t now) {
   const int len = http.getSize();
   const String build = http.header("X-Build");
   const String md5 = http.header("X-MD5");
+  const String sig = http.header(UPDATE_SIG_HEADER);
   if (updateBadBuild[0] && build == updateBadBuild) {
     Console.printf("[UPDATE] skipping build %s: it crashed here before (waiting for a newer one)\n", build.c_str());
     http.end();
@@ -8661,20 +8868,71 @@ static void checkForUpdate(uint32_t now) {
   Update.onProgress([](size_t, size_t) { feedLoopWatchdog(); });
   const uint32_t dlStart = millis();
   bool ok = Update.begin(static_cast<size_t>(len), U_FLASH);
+  bool sigRefused = false, notOurs = false;
   if (ok) {
     Update.setMD5(md5.c_str());
-    const size_t wrote = Update.writeStream(*http.getStreamPtr());
-    ok = (wrote == static_cast<size_t>(len)) && Update.end();
+    // Read here piece by piece (it was Update.writeStream()), so the receiver's
+    // signature is worked out over the bytes as they are written.
+    FwMac mac;
+    updateSigBegin(mac, "main", "s3", CAR_NAME, nonce, build.c_str());
+    // ... and the file is searched for this firmware's own text, as the web
+    // page's upload is: only that one was, and a helper board's build that
+    // came this way (the same chip) would have been installed and started.
+    MarkScan ours(FW_MARK), oursOld(FW_MARK_OLD);
+    static uint8_t piece[2048];
+    WiFiClient* st = http.getStreamPtr();
+    const size_t want = static_cast<size_t>(len);
+    size_t got = 0;
+    uint32_t lastData = millis();
+    while (st && got < want && millis() - lastData < 15000) {
+      const size_t a = st->available();
+      if (a) {
+        const int r = st->read(piece, std::min(std::min(a, sizeof(piece)), want - got));
+        if (r > 0) {
+          const size_t n = static_cast<size_t>(r);
+          mac.add(piece, n);
+          ours.feed(piece, n);
+          oursOld.feed(piece, n);
+          if (Update.write(piece, n) != n) break;
+          got += n;
+          lastData = millis();
+        }
+      } else {
+        if (!http.connected()) break;
+        delay(2);
+      }
+      feedLoopWatchdog();
+    }
+    ok = (got == want);
+    if (!ok) {
+      mac.drop();
+    } else if (!ours.found() && !oursOld.found()) {
+      mac.drop();
+      ok = false;
+      notOurs = true;
+      Console.printf("[UPDATE] build %s is not this board's firmware (a helper board's file, or another sketch?) - "
+                     "not installed\n", build.c_str());
+    } else if (!updateSigOk(mac, sig, build.c_str())) {
+      ok = false;
+      sigRefused = true;
+    }
+    // "on trial" is noted before the step that makes it the build to start,
+    // and taken back if that step fails (see markUpdatePending)
+    if (ok) {
+      markUpdatePending();
+      ok = Update.end();
+      if (!ok) unmarkUpdatePending();
+    }
   }
   http.end();
   if (!ok) {
-    Update.printError(Console);
+    if (!sigRefused && !notOurs) Update.printError(Console);
     Update.abort();
     uploadResume();
-    showNotice("UPDATE FAIL", "kept old firmware", millis());
+    showNotice("UPDATE FAIL", sigRefused ? "signature wrong" : notOurs ? "not this board's" : "kept old firmware",
+               millis());
     return;
   }
-  markUpdatePending();
   lastUpdateMs    = millis() - dlStart;
   lastUpdateBytes = static_cast<uint32_t>(len);
   lastUpdateMagic = LAST_UPDATE_MAGIC;
@@ -8691,23 +8949,45 @@ static void checkForUpdate(uint32_t now) {
 
 #if ENABLE_LINK
 // ---- updates for the helper boards, passed on over the link ----
+// loop() does not run while a helper is updated (minutes, with the download
+// and the restart), so nothing sent the settings: the OTHER helper, and the
+// one just updated once it had restarted, went without. A helper that has
+// just been updated keeps its new build only once it has heard them, and
+// goes back to the old one after 3 minutes without: with the second helper's
+// update right behind the first, that could undo the first. Sent from the
+// waits of the update instead, every 5 s as loop() does.
+static void linkConfigKeepUp() {
+  static uint32_t lastAt = 0;
+  const uint32_t now = millis();
+  if (lastAt && now - lastAt < 5000) return;
+  lastAt = now ? now : 1;
+  linkSendConfig();
+}
+
 // The helper replies to every update frame with how far it has got, so a
 // lost or broken frame is simply sent again from there.
-static bool linkWaitReply(uint8_t role, uint32_t seqBefore, uint32_t ms, LinkUpdReply& out) {
+// seq: the answers counted when the frame went out; on return, when this one came
+// (so the caller can wait for the next, if this was a late answer to something earlier).
+static bool linkWaitReply(uint8_t role, uint32_t& seq, uint32_t ms, LinkUpdReply& out) {
   const uint32_t t0 = millis();
   while (millis() - t0 < ms) {
     bool got = false;
     portENTER_CRITICAL(&linkMux);             // sequence, sender and reply read together
-    if (linkReplySeq != seqBefore && linkReplyFrom == role) { out = linkReply; got = true; }
+    if (linkReplySeq != seq) {
+      seq = linkReplySeq;
+      if (linkReplyFrom == role) { out = linkReply; got = true; }
+    }
     portEXIT_CRITICAL(&linkMux);
     if (got) return true;
     feedLoopWatchdog();
+    linkConfigKeepUp();
     delay(1);
   }
   return false;
 }
 
-// 0 = installed and running; 1 = not sent / not taken (try again next time);
+// 0 = installed and it restarted into it (on trial from here: linkTrialSays);
+// 1 = not sent / not taken (try again next time);
 // 2 = installed but it did not come back with it (skip this build).
 static int linkPushImage(LinkPeer& peer, const uint8_t* img, size_t len, const char* md5, const char* build) {
   LinkUpdBegin b{};
@@ -8717,7 +8997,12 @@ static int linkPushImage(LinkPeer& peer, const uint8_t* img, size_t len, const c
   LinkUpdReply r{};
   uint32_t seq = linkReplySeq;
   linkSend(peer.role, LINK_UPD_BEGIN, &b, sizeof(b));
-  if (!linkWaitReply(peer.role, seq, 10000, r) || r.code != LINK_UPD_OK) {
+  // "ready", not a late answer to a piece of an earlier try (linkBeginSays)
+  LinkSays began = LINK_SAYS_WAIT;
+  for (const uint32_t tb = millis(); began == LINK_SAYS_WAIT && millis() - tb < 10000;) {
+    if (linkWaitReply(peer.role, seq, 250, r)) began = linkBeginSays(r);
+  }
+  if (began != LINK_SAYS_GO) {
     Console.printf("[LINK] %s board did not start the update\n", peer.name);
     linkSend(peer.role, LINK_UPD_ABORT, nullptr, 0);
     return 1;
@@ -8743,7 +9028,12 @@ static int linkPushImage(LinkPeer& peer, const uint8_t* img, size_t len, const c
     }
     answered = true;
     last = r;
-    if (r.code != LINK_UPD_OK || r.offset > len) break;
+    const LinkSays says = linkDataSays(r, static_cast<uint32_t>(off), static_cast<uint32_t>(n));
+    if (says == LINK_SAYS_STOP) break;
+    if (says == LINK_SAYS_WAIT) {              // more than it was ever sent: not believed, the piece goes again
+      if (++fails > 8) break;
+      continue;
+    }
     if (r.offset == off) ++stalls;
     // A helper asks for an earlier piece again by answering with its offset:
     // allowed, but a helper that keeps going back (or never gets anywhere)
@@ -8776,63 +9066,112 @@ static int linkPushImage(LinkPeer& peer, const uint8_t* img, size_t len, const c
     linkSend(peer.role, LINK_UPD_ABORT, nullptr, 0);
     return 1;
   }
+  // END: the helper checks what it has, installs it and restarts. Three things
+  // can come back: its answer, nothing, or (the answer lost) only its HELLO
+  // after the restart. END went out once and anything but "installed" within
+  // 20 s was "not accepted": a lost END left the helper waiting until it gave
+  // up, a late answer to the last piece read as a refusal, and a lost
+  // "installed" as a failure although the helper had restarted into the build.
+  // Now a late answer is passed over, END is sent once more when nothing came
+  // back, and the HELLO after the restart counts whether "installed" arrived
+  // or not: a new one (helloSeq), with an uptime shorter than the time since
+  // the END (an older HELLO still on the wire, or one the old firmware sent
+  // just before restarting, is skipped).
   seq = linkReplySeq;
-  uint32_t helloSeen = peer.helloSeq;           // from here on, only a HELLO sent after the restart counts
+  uint32_t helloSeen = peer.helloSeq;
   const uint32_t tEnd = millis();
   linkSend(peer.role, LINK_UPD_END, nullptr, 0);
-  if (!linkWaitReply(peer.role, seq, 20000, r) || r.code != LINK_UPD_DONE) {
-    Console.printf("[LINK] %s board did not accept the update (%s)\n", peer.name,
-                   r.code == LINK_UPD_BADMD5 ? "checksum wrong" : "no answer");
-    return 1;
-  }
-  Console.printf("[LINK] %s board: %u bytes sent in %.1f s, it is restarting into %s\n", peer.name,
-                 static_cast<unsigned>(len), (millis() - t0) / 1000.0f, build);
-  // Proof: it comes back saying the new build, and did not undo it. Only a
-  // HELLO from after the restart counts: a new one (helloSeq), with an uptime
-  // shorter than the time since the END (an older HELLO still on the wire, or
-  // one the old firmware sent just before restarting, is skipped).
+  bool installed = false, again = false, restarted = false, undone = false, running = false;
   while (millis() - tEnd < 45000) {
-    feedLoopWatchdog();
-    delay(20);
-    if (peer.helloSeq == helloSeen) continue;
-    helloSeen = peer.helloSeq;
-    LinkHello h;
-    portENTER_CRITICAL(&linkMux);
-    h = peer.hello;
-    portEXIT_CRITICAL(&linkMux);
-    if (h.uptimeMs > millis() - tEnd + 500) continue;          // not from after the restart
-    if (strcmp(h.build, build) == 0) {
-      if (!h.rolledBack) return 0;
-      break;
+    if (peer.helloSeq != helloSeen) {           // first: a restarted helper says HELLO before it answers anything
+      helloSeen = peer.helloSeq;
+      LinkHello h;
+      portENTER_CRITICAL(&linkMux);
+      h = peer.hello;
+      portEXIT_CRITICAL(&linkMux);
+      if (h.uptimeMs <= millis() - tEnd + 500) {              // from after the restart
+        restarted = true;
+        if (strcmp(h.build, build) == 0) {
+          running = !h.rolledBack;
+          undone  = h.rolledBack;
+          break;
+        }
+        if (h.rolledBack) { undone = true; break; }           // installed, crashed, put back
+        if (h.uptimeMs > 10000UL) break;                      // still the old build 10 s on
+      }
     }
-    if (h.rolledBack || h.uptimeMs > 10000UL) break;           // undone, or still the old build 10 s on
+    if (!installed && !restarted) {
+      if (linkWaitReply(peer.role, seq, 20, r)) {
+        const LinkSays says = linkEndSays(r, static_cast<uint32_t>(len));
+        if (says == LINK_SAYS_STOP) {
+          Console.printf("[LINK] %s board did not accept the update (%s)\n", peer.name,
+                         r.code == LINK_UPD_BADMD5 ? "checksum wrong" : "it had stopped or is incomplete");
+          return 1;
+        }
+        if (says == LINK_SAYS_GO) {
+          installed = true;
+          Console.printf("[LINK] %s board: %u bytes sent in %.1f s, it is restarting into %s\n", peer.name,
+                         static_cast<unsigned>(len), (millis() - t0) / 1000.0f, build);
+        }
+      } else if (!again && millis() - tEnd >= LINK_END_AGAIN_MS) {
+        again = true;
+        linkSend(peer.role, LINK_UPD_END, nullptr, 0);
+      } else if (millis() - tEnd >= 20000) {
+        break;                                  // neither an answer nor a restart
+      }
+    } else {
+      feedLoopWatchdog();
+      linkConfigKeepUp();
+      delay(20);
+    }
   }
-  return 2;
+  if (running) {
+    if (!installed) Console.printf("[LINK] %s board restarted into %s (its \"installed\" was not heard)\n", peer.name, build);
+    return 0;
+  }
+  if (installed || undone) return 2;            // it took the build and does not run it
+  if (restarted) {
+    Console.printf("[LINK] %s board restarted without installing the update\n", peer.name);
+  } else {
+    Console.printf("[LINK] %s board did not answer the end of the update\n", peer.name);
+    linkSend(peer.role, LINK_UPD_ABORT, nullptr, 0);
+  }
+  return 1;
 }
 
 static void linkUpdateOne(LinkPeer& peer, const char* board) {
   if (!receiverReachable()) return;
   if (!peer.lastAt || static_cast<int32_t>(millis() - peer.lastAt) > static_cast<int32_t>(LINK_DOWN_MS)) return;
   char have[24];
+  LinkHello said;
   portENTER_CRITICAL(&linkMux);
-  strlcpy(have, peer.hello.build, sizeof(have));
-  const uint8_t proto = peer.hello.proto;
-  const uint8_t chip = peer.hello.chip;
+  said = peer.hello;
   portEXIT_CRITICAL(&linkMux);
+  strlcpy(have, said.build, sizeof(have));
+  const uint8_t proto = said.proto;
+  const uint8_t chip = said.chip;
   if (!have[0]) return;                         // no hello yet
+  // A trial this HELLO already settles is settled before the receiver is
+  // asked: the loop has not run since the join, and a helper back on its old
+  // build would be sent the build it just dropped (linkTrialSettle).
+  linkTrialSettleOne(peer, said, millis());
   (void)proto;                                  // an older link version is exactly what an update fixes
+  peer.tell = false;                            // this check says what it runs and what it would not keep
   String url = serverUrl("/firmware?board=");
   url += board;
   url += "&have=";
   url += have;
   if (linkChipName(chip)[0]) { url += "&chip="; url += linkChipName(chip); }   // which Bluetooth board build
   if (peer.bad[0]) { url += "&bad="; url += peer.bad; }
+  char nonce[17];
+  updateSigNonce(nonce);
+  url += "&n="; url += nonce;                   // signed into the answer (see updateSigBegin)
   HTTPClient http;
   http.setTimeout(20000);
   if (!http.begin(url)) return;
   http.addHeader("X-AirWatch-Token", UPLOAD_TOKEN);
-  const char* keys[] = {"X-Build", "X-MD5"};
-  http.collectHeaders(keys, 2);
+  const char* keys[] = {"X-Build", "X-MD5", UPDATE_SIG_HEADER};
+  http.collectHeaders(keys, 3);
   const int code = http.GET();
   receiverAnswer(code);
   if (code != 200) {
@@ -8844,6 +9183,7 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
   const int len = http.getSize();
   const String build = http.header("X-Build");
   const String md5 = http.header("X-MD5");
+  const String sig = http.header(UPDATE_SIG_HEADER);
   if (peer.bad[0] && build == peer.bad) {
     Console.printf("[LINK] skipping build %s for the %s board: it failed there before\n", build.c_str(), peer.name);
     http.end();
@@ -8877,6 +9217,7 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
       delay(2);
     }
     feedLoopWatchdog();
+    linkConfigKeepUp();
   }
   http.end();
   MD5Builder m;
@@ -8887,6 +9228,19 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
     Console.printf("[LINK] %s board update: download incomplete or damaged - skipped\n", peer.name);
     free(img);
     return;
+  }
+  {
+    // The receiver's signature, as for this board's own builds: for this board
+    // and chip. A helper that did not say its chip gets the build the receiver
+    // gives when none is named (the S3's for the Bluetooth board).
+    const char* sigChip = linkChipName(chip)[0] ? linkChipName(chip) : (peer.role == LINK_ROLE_BT ? "s3" : "c5");
+    FwMac mac;
+    updateSigBegin(mac, board, sigChip, "", nonce, build.c_str());
+    mac.add(img, got);
+    if (!updateSigOk(mac, sig, build.c_str())) {
+      free(img);
+      return;
+    }
   }
   char note[22];
   snprintf(note, sizeof(note), "%s board", peer.role == LINK_ROLE_BT ? "BT" : "5G");
@@ -8900,24 +9254,18 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
     Console.printf("[LINK] %s board update did not go through: trying again next time home\n", peer.name);
     showNotice("UPDATE FAIL", note, millis());
   } else if (result == 0) {
-    Console.printf("[LINK] %s board now runs %s\n", peer.name, build.c_str());
-    if (peer.bad[0]) { peer.bad[0] = '\0'; linkSaveBad(peer); }
-    // Tell the receiver now (it came back saying this build): otherwise the review
-    // page shows the old one until the next arrival's check. The reply is 204.
-    HTTPClient told;
-    told.setTimeout(5000);
-    String turl = serverUrl("/firmware?board=");
-    turl += board; turl += "&have="; turl += build;
-    if (linkChipName(chip)[0]) { turl += "&chip="; turl += linkChipName(chip); }
-    if (told.begin(turl)) {
-      told.addHeader("X-AirWatch-Token", UPLOAD_TOKEN);
-      told.GET();
-      told.end();
-    }
-    showNotice("UPDATED", note, millis());
+    // It came back saying this build, which it does before any of its radio
+    // code has run: not yet "installed". loop() decides from the HELLOs that
+    // follow (linkTick), and tells the receiver then or on the next arrival.
+    strlcpy(peer.trial, build.c_str(), sizeof(peer.trial));
+    linkSaveTrial(peer);
+    Console.printf("[LINK] %s board restarted into %s: it counts as installed once it has run %lu s with it\n",
+                   peer.name, build.c_str(), static_cast<unsigned long>(LINK_TRIAL_KEPT_MS / 1000UL));
+    showNotice("UPDATE SENT", note, millis());
   } else {
     strlcpy(peer.bad, build.c_str(), sizeof(peer.bad));
     linkSaveBad(peer);
+    if (peer.trial[0]) { peer.trial[0] = '\0'; linkSaveTrial(peer); }
     Console.printf("[LINK] %s board kept its old firmware; build %s is skipped until a newer one\n",
                    peer.name, build.c_str());
     showNotice("UPDATE FAIL", note, millis());
@@ -8947,6 +9295,19 @@ static void linkUpdateHelpers() {
   }
   linkUpdateOne(linkBt, "bt");
   linkUpdateOne(linkC5, "c5");
+}
+
+// A helper's trial ended (linkTick) while this board is still at home: the
+// receiver is asked again, which tells it what the helper runs now and which
+// build it would not keep, so the review page does not show a build as
+// running that was put back. Away from home this waits for the next arrival,
+// whose own check says the same.
+static void linkTellTrials() {
+  if (!linkBt.tell && !linkC5.tell) return;
+  if (!receiverReachable()) return;
+  if (linkBt.tell) linkUpdateOne(linkBt, "bt");
+  if (linkC5.tell) linkUpdateOne(linkC5, "c5");
+  linkBt.tell = linkC5.tell = false;     // a helper not talking just now is asked about on the next arrival
 }
 #endif  // ENABLE_LINK
 #endif  // AUTO_UPDATE
@@ -9090,6 +9451,9 @@ static void maintTick(uint32_t now) {
       if (lostMs != 0 && (now - goodSince) >= MAINT_RECOVER_MS) lostMs = 0;
     }
   }
+#endif
+#if AUTO_UPLOAD && AUTO_UPDATE && ENABLE_LINK
+  if (!maintRoad && maintConnected) linkTellTrials();
 #endif
   if (maintRoad) dnsServer.processNextRequest();   // captive portal answers
   webServer.handleClient();
@@ -9274,11 +9638,105 @@ constexpr uint8_t  UPDATE_MAX_CRASHES = 3;
 constexpr uint32_t UPDATE_PROVEN_MS   = 5UL * 60UL * 1000UL;
 static bool updateProbation = false;
 
+// Called BEFORE the step that makes the new build the one to start
+// (Update.end()), and unmarkUpdatePending() if that step fails. It was called
+// after: power going between the two left the new build running with no crash
+// guard and no "must reach home" check, and a build that crashed at every
+// start then stayed. The note says who wrote it ("from", airwatch_guard.h),
+// so if the power goes before the new build is in place, this build does not
+// put itself on trial at its next start (updateGuardBoot drops the note).
+// "img" is the note of which image the trial notes belong to, where a build
+// keeps one: it is put back with the rest, or a failed install would leave a
+// trial with no owner for the next image started (one flashed over USB) to inherit.
+// "was": this build's own trial notes as they were, kept in the notes too when
+// it is on trial itself, for the start after a power cut (updateGuardBoot):
+// what is kept in memory here is gone by then.
+static struct { bool pending, unproven, hadImg; uint8_t crashes, arrivals; uint16_t boots; char img[24]; } updWas;
+static bool updMarked = false;
+
+// The chip's two counters of "which slot starts" (the first four bytes of each
+// half of its otadata, 4 KB apart): one goes up whenever another slot is made
+// the one to start, by any build. Only read here. known = false when they
+// cannot be read: the note then never counts as "nothing was switched".
+static UpdateSwitches updateSwitchesNow() {
+  UpdateSwitches sw;
+  const esp_partition_t* od =
+      esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, nullptr);
+  sw.known = od && od->size >= 0x1004 &&
+             esp_partition_read(od, 0, &sw.a, sizeof(sw.a)) == ESP_OK &&
+             esp_partition_read(od, 0x1000, &sw.b, sizeof(sw.b)) == ESP_OK;
+  return sw;
+}
+
+// The text for an image in a slot, as the notes hold it ("" when it cannot be
+// read). out: ENTRY_IMAGE_TEXT characters.
+static void updateImageOf(const esp_partition_t* part, char* out) {
+  out[0] = '\0';
+  esp_app_desc_t desc;
+  if (part && esp_ota_get_partition_description(part, &desc) == ESP_OK)
+    entryImageText(out, desc.app_elf_sha256, sizeof(desc.app_elf_sha256));
+}
+
+// Going back, when what lies in the other slot is not the previous firmware
+// but an update whose install was cut off before it ever started ("untried",
+// airwatch_guard.h). It was started like the previous firmware, with nothing
+// on trial, and a build that had never run was then never undone. It gets the
+// notes an update starts with instead, so this build stays its way back.
+// Called with this build's own trial notes already cleared and "img" removed.
+// true: it is such a build, and the notes are written. The switch failing
+// after that needs updateGoBackStayed().
+static bool updateGoBackToUntried(Preferences& p, const esp_partition_t* other) {
+  char target[ENTRY_IMAGE_TEXT] = "";
+  updateImageOf(other, target);
+  const String noted = p.isKey("untried") ? p.getString("untried", "") : String();
+  const UpdateTrialWas t = updateGoBackStartsWith(updateOtherIsUntried(noted.c_str(), target), AUTO_UPLOAD != 0);
+  if (!t.pending) return false;
+  p.putBool("pending", true);
+  p.putUChar("crashes", t.crashes);
+  p.putBool("unproven", t.unproven);
+  p.putUChar("arrivals", t.arrivals);
+  p.putUShort("boots", t.boots);
+  return true;
+}
+// The switch to it failed (an image that is not whole): this build stays, and
+// the notes written for the other one must not put this one on trial again.
+static void updateGoBackStayed() {
+  Preferences p;
+  if (!p.begin("upd", false)) return;
+  p.putBool("pending", false);
+  p.putBool("unproven", false);
+  p.end();
+}
+
 [[maybe_unused]] static void markUpdatePending() {
   Preferences p;
   if (!p.begin("upd", false)) return;
+  if (!updMarked) {                      // as it was, for unmarkUpdatePending()
+    updWas.pending  = p.getBool("pending", false);
+    updWas.crashes  = p.getUChar("crashes", 0);
+    updWas.unproven = p.getBool("unproven", false);
+    updWas.arrivals = p.getUChar("arrivals", 0);
+    updWas.boots    = p.getUShort("boots", 0);
+    updWas.hadImg   = p.isKey("img");
+    updWas.img[0]   = '\0';
+    if (updWas.hadImg) p.getString("img", updWas.img, sizeof(updWas.img));
+    UpdateTrialWas was;
+    was.pending  = updWas.pending;
+    was.crashes  = updWas.crashes;
+    was.unproven = updWas.unproven;
+    was.arrivals = updWas.arrivals;
+    was.boots    = updWas.boots;
+    char wasText[UPDATE_WAS_TEXT];
+    if (updateWasText(wasText, sizeof(wasText), updWas.img, was)) p.putString("was", wasText);
+    else if (p.isKey("was")) p.remove("was");
+    updMarked = true;
+  }
   p.putBool("pending", true);
   p.putUChar("crashes", 0);
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  char from[96];
+  updateFromTag(from, sizeof(from), AIRWATCH_BUILD, running ? running->address : 0, updateSwitchesNow());
+  p.putString("from", from);
 #if AUTO_UPLOAD
   // ... and it must reach the receiver at home (see homeGuardBoot)
   p.putBool("unproven", true);
@@ -9286,6 +9744,25 @@ static bool updateProbation = false;
   p.putUShort("boots", 0);
 #endif
   p.remove("img");                    // whose notes these are: the build that starts next says (updateGuardOwner)
+  p.end();
+}
+
+// The install failed after all: this build's own state is put back.
+[[maybe_unused]] static void unmarkUpdatePending() {
+  if (!updMarked) return;                // nothing was noted (an error before the upload began)
+  updMarked = false;
+  Preferences p;
+  if (!p.begin("upd", false)) return;
+  p.putBool("pending", updWas.pending);
+  p.putUChar("crashes", updWas.crashes);
+  p.remove("from");
+  if (p.isKey("was")) p.remove("was");
+  if (updWas.hadImg && updWas.img[0]) p.putString("img", updWas.img);
+#if AUTO_UPLOAD
+  p.putBool("unproven", updWas.unproven);
+  p.putUChar("arrivals", updWas.arrivals);
+  p.putUShort("boots", updWas.boots);
+#endif
   p.end();
 }
 
@@ -9325,16 +9802,24 @@ static bool homeUnproven = false;
     Console.printf("[UPDATE] build %s %s, but there is no previous firmware to go back to\n", AIRWATCH_BUILD, why);
     return;
   }
-  if (blame) {
+  // An update that was cut off and never ran lies there: it starts on trial,
+  // and is no "previous build" whose first arrival could say this one was at fault.
+  const bool untried = updateGoBackToUntried(p, other);
+  if (blame && !untried) {
     p.putString("rb_from", AIRWATCH_BUILD);   // the previous build confirms (or not) on its first arrival
     p.putUChar("rb_arr", 0);
   }
   p.end();
-  Console.printf("[UPDATE] build %s %s: going back to the previous firmware (%s)\n", AIRWATCH_BUILD, why, desc.version);
+  if (untried)
+    Console.printf("[UPDATE] build %s %s: starting the update that was cut off before (%s), on trial\n",
+                   AIRWATCH_BUILD, why, desc.version);
+  else
+    Console.printf("[UPDATE] build %s %s: going back to the previous firmware (%s)\n", AIRWATCH_BUILD, why, desc.version);
   if (esp_ota_set_boot_partition(other) == ESP_OK) {
     delay(300);
     esp_restart();
   }
+  if (untried) updateGoBackStayed();
   Console.println(F("[UPDATE] could not switch back - staying on this build"));
 }
 
@@ -9465,13 +9950,16 @@ static bool resetWasCrash(esp_reset_reason_t r) {
 // tried anything, or after a single crash. The first start of a new build now
 // writes down which image it is (the checksum in its header, different for
 // every compile); a start that finds another image's notes drops them.
+// The running image's text for that note ("" when it cannot be read).
+// out: ENTRY_IMAGE_TEXT characters.
+static void updateImageMine(char* out) {
+  updateImageOf(esp_ota_get_running_partition(), out);
+}
+
 // Called first thing in setup(), before the two guards read the notes.
 static void updateGuardOwner() {
   char mine[ENTRY_IMAGE_TEXT] = "";
-  const esp_partition_t* running = esp_ota_get_running_partition();
-  esp_app_desc_t desc;
-  if (running && esp_ota_get_partition_description(running, &desc) == ESP_OK)
-    entryImageText(mine, desc.app_elf_sha256, sizeof(desc.app_elf_sha256));
+  updateImageMine(mine);
   Preferences p;
   if (!p.begin("upd", false)) return;
   const bool onTrial = p.getBool("pending", false) || p.getBool("unproven", false);
@@ -9505,6 +9993,50 @@ static void updateGuardBoot() {
   if (!p.begin("upd", false)) return;
   strncpy(updateBadBuild, p.getString("bad", "").c_str(), sizeof(updateBadBuild) - 1);
   strncpy(updateBadWhy, p.getString("bad_why", "crashed").c_str(), sizeof(updateBadWhy) - 1);
+  {
+    // A note this very build wrote while installing an update that never became
+    // the build to start (power went just before the last step): this is not a
+    // new build, so nothing is on trial. Any note is read once and removed.
+    // "Never became" is read from the chip's own counters of slot changes, not
+    // only from the build's name and slot: the same build installed again into
+    // the same slot, by a build from before this that left an old note lying,
+    // took itself off trial (airwatch_guard.h).
+    // "Nothing on trial" was written whatever this build had been: one that was
+    // on trial itself when it began the install (inside its crash check, or not
+    // yet through to the receiver) lost both checks for good. Its notes as they
+    // were are kept in "was" for this start, and go back if they are this
+    // image's (updateCutOffPutsBack). Read once and removed, like the note.
+    // The other slot then holds the update that was cut off, not the firmware
+    // from before this build: which image that is goes into "untried", so going
+    // back to it later starts it on trial (updateGoBackToUntried). An image that
+    // finds its own text there is running now, so it is untried no longer.
+    char mine[ENTRY_IMAGE_TEXT] = "";
+    updateImageMine(mine);
+    if (p.isKey("untried") && p.getString("untried", "") == mine) p.remove("untried");
+    const String from = p.getString("from", "");
+    const String wasText = p.isKey("was") ? p.getString("was", "") : String();
+    if (from.length()) {
+      const esp_partition_t* running = esp_ota_get_running_partition();
+      if (p.getBool("pending", false) &&
+          updateNeverSwitched(from.c_str(), AIRWATCH_BUILD, running ? running->address : 0, updateSwitchesNow())) {
+        const UpdateTrialWas was = updateCutOffPutsBack(wasText.c_str(), mine);
+        p.putBool("pending", was.pending);
+        p.putUChar("crashes", was.crashes);
+        p.putBool("unproven", was.unproven);
+        if (was.pending || was.unproven) {
+          p.putUChar("arrivals", was.arrivals);
+          p.putUShort("boots", was.boots);
+        }
+        char cutOff[ENTRY_IMAGE_TEXT] = "";
+        updateImageOf(esp_ota_get_next_update_partition(nullptr), cutOff);
+        if (cutOff[0]) p.putString("untried", cutOff);
+        Console.printf("[UPDATE] an update was cut off just before it was in place (power?): still build %s, %s\n",
+                       AIRWATCH_BUILD, (was.pending || was.unproven) ? "on trial as it was before" : "nothing on trial");
+      }
+      p.remove("from");
+    }
+    if (p.isKey("was")) p.remove("was");
+  }
   if (p.getBool("pending", false)) {
     uint8_t crashes = p.getUChar("crashes", 0);
     if (resetWasCrash(esp_reset_reason())) p.putUChar("crashes", ++crashes);
@@ -9517,19 +10049,26 @@ static void updateGuardBoot() {
       saveSkipMagic = 0;
     }
     if (crashes >= UPDATE_MAX_CRASHES && canGoBack) {
-      Console.printf("[UPDATE] build %s crashed %u times since it was installed: going back to the "
-                     "previous firmware (%s)\n", AIRWATCH_BUILD, static_cast<unsigned>(crashes), desc.version);
       p.putString("bad", AIRWATCH_BUILD);
       p.putString("bad_why", "crashed");
       p.putBool("pending", false);
       p.putUChar("crashes", 0);
       p.putBool("unproven", false);       // the crash guard decided: nothing left to prove
       p.remove("img");                    // this build's trial is over (updateGuardOwner)
+      // an update that was cut off and never ran lies there: it starts on trial
+      const bool untried = updateGoBackToUntried(p, other);
       p.end();
+      if (untried)
+        Console.printf("[UPDATE] build %s crashed %u times since it was installed: starting the update that "
+                       "was cut off before (%s), on trial\n", AIRWATCH_BUILD, static_cast<unsigned>(crashes), desc.version);
+      else
+        Console.printf("[UPDATE] build %s crashed %u times since it was installed: going back to the "
+                       "previous firmware (%s)\n", AIRWATCH_BUILD, static_cast<unsigned>(crashes), desc.version);
       if (esp_ota_set_boot_partition(other) == ESP_OK) {
         delay(300);
         esp_restart();
       }
+      if (untried) updateGoBackStayed();
       Console.println(F("[UPDATE] could not switch back - staying on this build"));
       return;
     }
@@ -9701,8 +10240,16 @@ void setup() {
 
   // Give a computer up to 1.2 s to open the port so the [INIT] lines are
   // visible when one is attached. On a car charger this simply times out.
+  // Only after power-up or a reset from outside (USB, the button): the wait
+  // was also made after the board's own restarts and after a crash, freeze or
+  // power dip, 1.2 s of not listening each time, on the road, for nobody.
+  // (With the board's usual USB mode, an attached computer keeps its port
+  // open over those restarts, so it still sees these lines.)
+  const esp_reset_reason_t startedBy = esp_reset_reason();
+  const bool noSerialWait = startedBy == ESP_RST_SW || startedBy == ESP_RST_BROWNOUT || startedBy == ESP_RST_PANIC ||
+                          startedBy == ESP_RST_INT_WDT || startedBy == ESP_RST_TASK_WDT || startedBy == ESP_RST_WDT;
   const uint32_t serialWaitStart = millis();
-  while (!Serial && (millis() - serialWaitStart) < 1200) {
+  while (!noSerialWait && !Serial && (millis() - serialWaitStart) < 1200) {
     delay(10);
   }
 
@@ -9952,8 +10499,23 @@ void setup() {
 #endif
   loopWatchdog(LOOP_WDT_LISTEN_MS);
   dimTick(millis(), true);             // dim now if it's already dark (clock + last known position)
+  Console.printf("[INIT] %s\n", FW_MARK);   // the web page's upload looks for this text (airwatch_guard.h)
   Console.printf("[INIT] Firmware build %s (compiled %s %s)%s\n", AIRWATCH_BUILD, __DATE__, __TIME__,
                 AUTO_UPDATE ? ", updates itself from the log server" : "");
+#if WEB_UI
+  if (secretIsExample(WEB_PASSWORD) || secretIsExample(ROAD_AP_PASSWORD))
+    Console.printf("[INIT] WARNING: secrets.h still has an example password from the repository (%s%s%s): anyone can "
+                   "read it there. Set your own%s.\n",
+                   secretIsExample(WEB_PASSWORD) ? "WEB_PASSWORD" : "",
+                   secretIsExample(WEB_PASSWORD) && secretIsExample(ROAD_AP_PASSWORD) ? ", " : "",
+                   secretIsExample(ROAD_AP_PASSWORD) ? "ROAD_AP_PASSWORD" : "",
+                   secretIsExample(ROAD_AP_PASSWORD) ? "; road access stays off until then" : "");
+#endif
+#if AUTO_UPLOAD
+  if (secretIsExample(UPLOAD_TOKEN) || (UPDATE_SIG_REQUIRED && secretIsExample(UPDATE_KEY)))
+    Console.println(F("[INIT] WARNING: secrets.h still has the example's UPLOAD_TOKEN or UPDATE_KEY: anyone can read "
+                      "it in the repository. Make your own (openssl rand -hex 24), here and on the receiver."));
+#endif
   if (CAR_NAME[0]) Console.printf("[INIT] Car: %s (its own builds and drive numbers on the receiver)\n", CAR_NAME);
   Console.println(F("\n[INIT] Passive monitor operational"));
   Console.printf("[INIT] Signatures: %u prefixes, %u SSIDs (%u ignored), %u WPS, %u BLE\n",

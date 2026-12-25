@@ -927,7 +927,13 @@ the perfboard.
 builder also builds `airwatch_bt/` and `airwatch_c5/` (`bt.bin`, `c5.bin`).
 The Bluetooth board's build is for the chip the main board last reported
 (the review page's Board tab shows it); `AIRWATCH_BT_CHIP` in the builder's
-settings fixes it instead. A build for another chip is never sent.
+settings fixes it instead. A build for another chip is never sent, and each
+chip's build has its own files (`bt.bin` for the S3, `bt-c3.bin`, `bt-c6.bin`),
+so two cars with different Bluetooth boards do not replace each other's.
+Every chip's build that is on offer is rebuilt with each firmware change, not
+only the last reported one's, so a board of an earlier chip fitted again is
+never handed an old build (if that chip's build fails, none is offered until
+such a board reports).
 At home, after its own update check, the main board asks the receiver for
 each helper's newest build, downloads it into its PSRAM, checks the MD5 and
 sends it over the wires in 1 KB pieces, each one confirmed. The helper checks
@@ -935,8 +941,12 @@ the MD5 again before switching to it. It keeps the new build only once it has
 run a minute without crashing **and** heard the main board. Three crashes,
 or 3 minutes without hearing the main board, put the previous build back
 (still in the other slot), so an update can't leave a helper reachable only
-by USB. A build that failed is skipped until a newer one. The screen shows
-`UPDATING BT board` / `5G board`.
+by USB. The main board counts a helper's build as installed only once the
+helper has been seen running it for a little over 3 minutes (`UPDATE SENT`
+on the screen, then `UPDATED`). If the helper is back on another build
+before that, the build failed: it is skipped until a newer one (`UPDATE FAIL`),
+and the receiver is told, so it is not sent again on every arrival. The
+screen shows `UPDATING BT board` / `5G board` while a build goes over.
 
 ## Tuning the signatures
 
@@ -1035,6 +1045,16 @@ Add the `airwatch-builder` service (it is already in
    the newest build. If it differs from its own, it downloads it, checks the
    MD5, installs it into the spare firmware slot and reboots (`UPDATING`,
    then `UPDATED` on the screen). Any failure keeps the old firmware running.
+   The receiver also signs each build (HMAC-SHA256), and the board installs
+   nothing whose signature is wrong. The signature says what the build is for
+   (which board, chip and car) and which request it answers, so a build
+   recorded once cannot be handed to the board again later, or to another
+   board. By default the signature's key is the
+   upload token, which only catches a wrong or damaged file. For more, set
+   `UPDATE_KEY` in `secrets.h` and the same value as `AIRWATCH_UPDATE_KEY` in
+   the receiver's `.env` (receiver first): that key is never sent anywhere,
+   and the board then takes no update without it. (To change the key later,
+   install the build with the new key once through the board's web page.)
 4. **If a new build crashes,** it goes back by itself. For its first 5 minutes
    a new build is on probation. If it crashes 3 times in that time, the board
    switches back to the previous firmware, which is still in the other slot.
@@ -1054,6 +1074,10 @@ Add the `airwatch-builder` service (it is already in
    build. If the previous build can't get through either, the network was the
    problem and nothing counts against the new build. The Board tab says why a
    build was skipped ("crashed" or "never reached home").
+   (One case differs: if the power went while a build on probation was
+   installing the next one, the other slot holds that next build, which has
+   never run. Going back then starts it on probation like any update, with
+   the build that leaves as its way back.)
 
 The build name is the commit of the last firmware change plus 4 characters
 from `secrets.h`, e.g. `2ae04f6.9c1d`. The Status tab on the board, the boot

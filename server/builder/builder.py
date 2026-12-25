@@ -13,7 +13,12 @@ never holds up the others): airwatch_bt/ -> bt.bin + bt.json (Bluetooth board:
 a XIAO ESP32-S3, -C3 or -C6) and airwatch_c5/ -> c5.bin + c5.json (5 GHz board,
 XIAO ESP32-C5). The Bluetooth board is built for the chip the main board last
 reported (the receiver keeps it in board_bt.json): swap boards and the next
-build is for the new one, within a minute of the main board saying so. They have no network and no secrets: the main board fetches them
+build is for the new one, within a minute of the main board saying so. Each
+chip's build has its own files (bt for the S3, bt-c3, bt-c6) and stays when
+another chip is built, so two cars with different Bluetooth boards do not
+replace each other's build. A chip's build that is on offer is rebuilt at
+every check like the reported one, so it is never older than the source (and
+removed if that build fails: none is offered rather than an old one). They have no network and no secrets: the main board fetches them
 at home (/firmware?board=bt|c5) and passes them on over the wires between the
 boards. Their build name: <short commit of the last change in that folder>.<4 hex of the
 toolchain>.
@@ -101,13 +106,44 @@ def bt_chip():
     return chip if chip in BT_CHIPS else "s3"
 
 
-def resolve(t):
-    """The target with its chip, board name and slot filled in."""
+def resolve(t, chip=None):
+    """The target with its chip, board name and slot filled in (chip: the
+    Bluetooth board's, when not the reported one)."""
     if t["chip"] is not None:
         return t
-    chip = bt_chip()
+    chip = chip or bt_chip()
     fqbn, slot = BT_CHIPS[chip]
-    return {**t, "chip": chip, "fqbn": fqbn, "slot": slot, "name": f"{t['name']} ({chip.upper()})"}
+    # its own files per chip (the receiver's bt_target() names them the same); one status for the page
+    out = t["out"] if chip == "s3" else f"{t['out']}-{chip}"
+    return {**t, "chip": chip, "fqbn": fqbn, "slot": slot, "name": f"{t['name']} ({chip.upper()})",
+            "out": out, "status": t["out"]}
+
+
+def builds_of(t):
+    """What to build for one target. One build, except for the Bluetooth
+    board: every other chip whose build is on offer, then the reported chip.
+
+    Only the reported chip was built, so a build kept for another chip stayed
+    at the commit it was made from for as long as that chip was not the one
+    reported, and the receiver handed it out as the newest: a C3 board fitted
+    again after an S3 (flashed with today's source) was sent the months-old
+    C3 build on its first arrival. The reported chip comes last because all
+    chips share one status file, and the page should show the fitted board's."""
+    if t["chip"] is not None:
+        return [t]
+    last = resolve(t)
+    others = [resolve(t, c) for c in BT_CHIPS if c != last["chip"]]
+    return [{**o, "spare": True} for o in others
+            if os.path.isfile(os.path.join(OUT, f"{o['out']}.bin"))] + [last]
+
+
+def drop_build(out):
+    """Takes a build off offer (the receiver then answers "none built yet")."""
+    for ext in ("bin", "json"):
+        try:
+            os.remove(os.path.join(OUT, f"{out}.{ext}"))
+        except OSError:
+            pass
 
 
 try:
@@ -371,7 +407,18 @@ def check_once():
     for t in TARGETS:
         if not os.path.isdir(os.path.join(SRC, t["sketch"])):
             continue                        # an older repository without that board
-        failed = not build_target(resolve(t), secrets) or failed
+        for b in builds_of(t):
+            ok = build_target(b, secrets)
+            if not ok and b.get("spare"):
+                # A failed build keeps the previous one, which is right for the
+                # board that is fitted (it has nothing better). For a chip that
+                # is not the one reported, the previous one is by now an old
+                # build that would be sent to the next board of that chip as
+                # the newest, so it goes; that chip is built again once such a
+                # board reports. Still a failed build: it is tried again.
+                drop_build(b["out"])
+                log(f"{b['name']}: its earlier build is taken off offer (it is older than the source)")
+            failed = not ok or failed
     main = TARGETS[0]
     names = set()
     for car, text in cars():                # each extra car: the main board's firmware with its settings
@@ -401,6 +448,7 @@ def forget_cars(names):
 
 def build_target(t, secrets):
     sketch_dir, out = t["sketch"], t["out"]
+    st = t.get("status", out)               # the status file's name (the Bluetooth board: one for all its chips)
     commit = run("git", "log", "-1", "--abbrev=7", "--format=%h", "--", sketch_dir, cwd=SRC)
     subject = run("git", "log", "-1", "--format=%s", "--", sketch_dir, cwd=SRC)
     # the build flags and the toolchain are part of the name: a build made
@@ -409,12 +457,12 @@ def build_target(t, secrets):
     inputs = (secrets if t["secrets"] else b"") + b"|" + salt.encode()
     build = f"{commit}.{hashlib.sha256(inputs).hexdigest()[:4]}"
     if build == current_build(out):
-        status("up to date", out, build=build, chip=t["chip"])
+        status("up to date", st, build=build, chip=t["chip"])
         log(f"{t['name']}: {build} already built")
         return True
 
     log(f"{t['name']}: building {build}: {subject}")
-    status("building", out, build=build, chip=t["chip"])
+    status("building", st, build=build, chip=t["chip"])
     sketch = os.path.join(BUILD, sketch_dir)
     out_dir = os.path.join(BUILD, "out-" + out)
     shutil.rmtree(sketch, ignore_errors=True)
@@ -434,7 +482,7 @@ def build_target(t, secrets):
             raise RuntimeError(f"firmware is {len(image)} bytes; a slot holds {t['slot']}")
     except Exception as e:
         why = scrub(str(e), secrets if t["secrets"] else b"")[-1500:]
-        status("failed", out, build=build, chip=t["chip"], error=why)
+        status("failed", st, build=build, chip=t["chip"], error=why)
         log(f"{t['name']}: build {build} FAILED - it keeps the previous one\n{why}")
         return False
     finally:
@@ -451,7 +499,7 @@ def build_target(t, secrets):
     write_json(f"{out}.json", {"build": build, "md5": hashlib.md5(image).hexdigest(), "size": len(image),
                                "built_at": now(), "commit": commit, "message": subject, "chip": t["chip"]})
     shutil.rmtree(out_dir, ignore_errors=True)
-    status("built", out, build=build, chip=t["chip"])
+    status("built", st, build=build, chip=t["chip"])
     where = "the board installs it" if t["secrets"] else "the main board passes it on"
     log(f"{t['name']}: built {build} ({len(image):,} bytes): {where} when it next gets home")
     return True

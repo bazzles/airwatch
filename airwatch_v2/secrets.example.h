@@ -35,6 +35,15 @@
 // token as its AIRWATCH_TOKEN. Delete these lines to turn it off.
 // #define UPLOAD_URL       "http://192.168.1.50:8077/upload"
 // #define UPLOAD_TOKEN     "a long random string"
+// Optional, for the automatic updates: a key of their own. The receiver signs
+// every build it hands out; with this line (and the same value as
+// AIRWATCH_UPDATE_KEY in the receiver's .env) the board installs nothing that
+// is not signed with it. Unlike the token it is never sent anywhere, so it
+// also keeps out someone on your network who answers in the receiver's place.
+// Set it on the receiver first, then here. Make it with: openssl rand -hex 24
+// (Changing it later: the board refuses builds signed with a key it does not
+// have, so install the build with the new key once through the board's web page.)
+// #define UPDATE_KEY       "another long random string"
 // Optional: a fixed address on the home network, so joining skips asking the
 // router for one (often the slowest part: several seconds). Reserve this
 // address for the board in your router first (UniFi: Client Devices > the
