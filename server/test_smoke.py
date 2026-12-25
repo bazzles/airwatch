@@ -1496,6 +1496,56 @@ for _case, _marks, _led in (("no press", "", set()), ("both radios at the press"
             assert _st._led_police(c) == _led, (_case, _st._led_police(c))
         assert [e["mac"] for e in _st.le_sites()] == ([] if _led else [_V, _V5]), (_case, _st.le_sites())
         del os.environ["AIRWATCH_DB"]
+# The board applies a quiet entry, an LE site and a known unit to the listed address AND its
+# other radios, so each rule has to be asked of the router. Asked of the one address, the radio
+# beside it carried the entry: a router one radio of which came along for 5 km, was on the keep
+# list, or was what alerted at a police press 11 km from its usual spot (journaled on that one
+# drive, so not in fixed() at all) was still silenced at its spot, both radios.
+_R5, _came = "00:30:44:11:22:34", " from=37.50000,-77.50000 to=37.54500,-77.50000 moved=5000"
+assert _st2.mac_siblings(_R, _R5) and _st2._or_radio(_R, {_R5}) and _st2._or_radio(_R, {_R})
+assert not _st2._or_radio(_R, {"00:30:44:11:22:53"}) and not _st2._or_radio(_R, ())
+_lot = [("alerts", _ws_alert(n, m)) for n in (1, 2, 3) for m in (_R, _R5)]
+def _far_press(n, lines):          # a police press 11 km up the road from the lot
+    return ("marks", f'#MARK drive={n} mark=1 saw=POLICE type=DURING_ALERT uptime=305s heard=1 lat=37.60010 lon=-77.50000 '
+                     f'mph=20 time=2026-12-{n:02d}T15:00:05Z alerting=LOW lead="Cradlepoint"\n' + lines)
+_al5 = (f'ALERT {_R5} tier=LOW src=WIFI rssi=-60 ch=36 ago=500ms seen=9 in_range_for=20s beeped=yes shown=yes '
+        'label="Cradlepoint" ssid="IBR600-abc" best=-60 at=37.60000,-77.50000 mph=20 why=[SSID_LO|]\n')
+_heard5 = f'WIFI {_R5} frames=B ch=36 rssi=-70 secs=5 ago=300ms first=9000ms ssid="IBR600-abc"\n'
+for _case, _files, _keep, _want in (
+        ("neither moved", _lot, (), [_R, _R5]),
+        # (the one that stayed behind in the journal is heard at the lot on that drive as on the others)
+        ("one radio came along", _lot + [("alerts", _ws_alert(4, _R, extra=_came) + _ws_alert(4, _R5))], (), []),
+        ("the other one did", _lot + [("alerts", _ws_alert(4, _R5, extra=_came) + _ws_alert(4, _R))], (), []),
+        ("one radio is kept alerting", _lot, (_R5.lower(),), []),
+        ("only one radio at the lot", _lot[::2], (), [_R]),
+        ("... its other radio kept, never heard", _lot[::2], (_R5,), []),
+        # the 5 GHz radio is the alert at a police press far from the lot, on that drive only
+        ("... its other radio led a far police press", _lot[::2] + [
+            ("alerts", _ws_alert(4, _R5, lat=37.6)), _far_press(4, _al5 + _heard5)], (), []),
+        # ... or was merely heard there while something else alerted: the router was at a police
+        # press, and three passes of its spot are too few to call it background (as for itself)
+        ("... its other radio heard at a far police press", _lot[::2] + [
+            _far_press(4, _al5.replace(_R5, "00:30:44:99:99:99") + _heard5)], (), []),
+        ("... something else heard there", _lot[::2] + [
+            _far_press(4, _al5.replace(_R5, "00:30:44:99:99:99") + _heard5.replace(_R5, "00:30:44:99:99:98"))], (), [_R])):
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["AIRWATCH_DB"] = os.path.join(d, "ws6c.db")
+        _st = _ws_store(d, _files)
+        assert [e["mac"] for e in _st.auto_quiet(keep=_keep)] == _want, (_case, _st.auto_quiet(keep=_keep))
+        del os.environ["AIRWATCH_DB"]
+# The same for an LE site: an agency-named hotspot whose other radio was heard travelling is in a car
+_came5 = _ws_alert(4, _V5, label="State Police", ssid="VSP-417", extra=_came)
+_site4 = _site + [("alerts", _ws_alert(4, _V, label="State Police", ssid="VSP-417"))]
+for _case, _files, _keep, _want in (("four drives, never seen moving", _site4, (), [_V]),
+                                    ("its other radio came along", _site4 + [("alerts", _came5)], (), []),
+                                    ("it came along itself", _site4 + [("alerts", _came5.replace(_V5, _V))], (), []),
+                                    ("its other radio is kept alerting", _site, (_V5,), []),
+                                    ("an unrelated address is kept", _site, ("00:0A:0B:11:22:53",), [_V])):
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["AIRWATCH_DB"] = os.path.join(d, "ws6d.db")
+        _st = _ws_store(d, _files)
+        assert [e["mac"] for e in _st.le_sites(keep=_keep)] == _want, (_case, _st.le_sites(keep=_keep))
+        del os.environ["AIRWATCH_DB"]
 assert [sorted(g) for g in _st2._devices({_V5, "00:30:44:00:00:01", _V, "00:0A:0B:11:22:3A"})] == [
     [_V, _V5, "00:0A:0B:11:22:3A"], ["00:30:44:00:00:01"]]      # radios of one router, chained, are one device
 with tempfile.TemporaryDirectory() as d:
@@ -1512,8 +1562,40 @@ for _how in (" ended=fleet", ' ssid="HENRICOFIRE"'):                    # silenc
         _st = _ws_store(d, _unit + [("alerts", _far.replace(" at=", _how + " at="))])
         assert _st.known_units() == [], (_how, _st.known_units())
         del os.environ["AIRWATCH_DB"]
+# Known units, per router as well. A patrol car's two radios under the lead are one device that
+# led (they were two that "cannot be told apart", so a dual-band hotspot never became a unit from
+# one press); two unrelated routers under it still cannot be told apart. And a router is no unit
+# when another radio of it is on record as Fire/EMS, or on the forget list: the board announces
+# a unit's other radios as POLICE with it. Here the engine's hidden 5 GHz radio led the press and
+# its named 2.4 GHz radio was silenced as a fleet's on another drive.
+_U, _U5, _O = "00:30:44:AA:00:10", "00:30:44:AA:00:11", "00:30:44:BB:77:01"
+def _unit_files(macs, more=""):
+    _m = _ws_press(1, macs[0], "Cradlepoint GW", "", "PRF_LO")
+    _m += "".join(_m.split("\n")[1].replace(macs[0], m) + "\n" for m in macs[1:])
+    return [("marks", _m), ("alerts", "".join(
+        _ws_alert(n, m, lat=lat, label="Cradlepoint GW", ssid="", why="PRF_LO").replace(' ssid=""', "")
+        for m in macs for n, lat in ((1, 37.5), (2, 37.52))) + more)]
+_engine = _ws_alert(3, _U, lat=37.6, ssid="HENRICOFIRE-E12")
+for _case, _files, _forget, _want in (
+        ("one radio under the lead", _unit_files([_U5]), (), [_U5]),
+        ("its two radios under the lead", _unit_files([_U, _U5]), (), [_U, _U5]),
+        ("two unrelated routers under it", _unit_files([_U, _O]), (), []),
+        ("two radios and an unrelated router", _unit_files([_U, _U5, _O]), (), []),
+        ("its other radio silenced mid-alert", _unit_files([_U5], _engine.replace(" at=", " ended=fleet at=")), (), []),
+        ("its other radio broadcasts a fleet's name", _unit_files([_U5], _engine), (), []),
+        ("an unrelated router is a fleet's", _unit_files([_U5], _engine.replace(_U, _O)), (), [_U5]),
+        ("its other radio is on the forget list", _unit_files([_U5]), (_U.lower(),), []),
+        ("an unrelated address is forgotten", _unit_files([_U5]), (_O,), [_U5])):
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["AIRWATCH_DB"] = os.path.join(d, "ws8b.db")
+        _st = _ws_store(d, _files)
+        _ku = _st.known_units(forget=_forget)
+        assert sorted(u["mac"] for u in _ku) == _want, (_case, _ku)
+        assert all(u["one_press"] and u["confirmed"] == 1 for u in _ku), (_case, _ku)
+        del os.environ["AIRWATCH_DB"]
 print("wrongly silenced: unheard passes count, a router that came along, a confirmed patrol car, a Fire/EMS router, "
-      "a patrol car's two radios, movers past the page's 300")
+      "a patrol car's two radios, movers past the page's 300; and each of these asked of the router, not of one address "
+      "(a radio that came along, is kept, led or was heard at a police press, is a fleet's or forgotten)")
 # An alert line that was cut (an upload that ended mid-line) is read as far as it is whole, and
 # what it lost is unknown, not "none". Read plainly it gave the router a label of '"Cradlep' or
 # none, and one label that is not a plain router's kept it off the automatic quiet list (and its
