@@ -3,7 +3,8 @@
 //  1. is an uploaded file this board's firmware at all (MarkScan);
 //  2. does an update from the receiver carry the right signature (fwSig...);
 //  3. did an update that was marked "on trial" ever become the running build
-//     (updateFromTag / updateNeverSwitched);
+//     (updateFromTag / updateNeverSwitched), and what the installing build's
+//     own trial was (updateWasText / updateCutOffPutsBack);
 //  4. are the passwords in secrets.h still the example's (secretIsExample).
 //
 // Functions here, not in the sketch, so tools/guard_test.cpp runs them on a PC.
@@ -214,6 +215,75 @@ inline bool updateNeverSwitched(const char* from, const char* build, uint32_t ru
   char mine[96];
   updateFromTag(mine, sizeof(mine), build, runningAt, sw);
   return strcmp(from, mine) == 0;
+}
+
+// What the installing build was itself, when it wrote that note.
+// The note goes over the installing build's own trial notes (pending, crashes,
+// unproven, arrivals, starts), and what they were was kept in memory only, for
+// an install that fails while the board keeps running. Power going before the
+// new build was in place started the same build again, the note was dropped as
+// above, and with it went that build's own trial: a build still inside its
+// crash check, or one that had not reached the receiver yet, was from then on
+// never undone, however often it crashed or failed to get home. (A build is
+// normally still inside its crash check when it arrives home and finds the
+// next one, so the installing build being on trial is the usual case there.)
+// So the installing build, when it is on trial, also writes down what its own
+// notes were, with the image they belong to, in one piece of text; the start
+// that drops the note puts them back.
+//
+// With the image, because the notes are only this build's while this image is
+// the one running: flashed over USB after the cut, a build of the same name in
+// the same slot would otherwise take over the counts of the one before it
+// (what the image note exists to stop, entryTrialNotes in airwatch_entry.h).
+struct UpdateTrialWas {
+  bool     pending = false, unproven = false;
+  uint8_t  crashes = 0, arrivals = 0;
+  uint16_t boots = 0;
+};
+constexpr size_t UPDATE_WAS_TEXT = 48;       // 16 hex digits of the image, five small numbers
+// The text to keep, or false (out = "") when there is nothing to keep: the
+// build was not on trial, or it is not known which image its notes are for.
+inline bool updateWasText(char* out, size_t outLen, const char* img, const UpdateTrialWas& w) {
+  if (outLen) out[0] = '\0';
+  if (!img || !img[0] || strchr(img, ':') || !(w.pending || w.unproven)) return false;
+  const int n = snprintf(out, outLen, "%s:%u:%u:%u:%u:%u", img, w.pending ? 1u : 0u, static_cast<unsigned>(w.crashes),
+                         w.unproven ? 1u : 0u, static_cast<unsigned>(w.arrivals), static_cast<unsigned>(w.boots));
+  if (n > 0 && static_cast<size_t>(n) < outLen) return true;
+  if (outLen) out[0] = '\0';
+  return false;
+}
+// The start that finds its own note with nothing switched: what its trial
+// notes are to be. saved: the text kept above ("" or nullptr when none was).
+// mine: the running image's text (entryImageText; "" when not known).
+// Kept for this very image: as they were. Anything else (none kept, another
+// image's, text that does not read as written above): nothing on trial, which
+// is right for a build that was not on trial when it began the install.
+// The crash count comes back as it was: a start that is itself a crash is
+// counted by the caller afterwards, as at any start of a build on trial.
+inline UpdateTrialWas updateCutOffPutsBack(const char* saved, const char* mine) {
+  const UpdateTrialWas none;
+  if (!saved || !mine || !mine[0]) return none;
+  const size_t n = strlen(mine);
+  if (strncmp(saved, mine, n) != 0 || saved[n] != ':') return none;
+  unsigned v[5] = {0, 0, 0, 0, 0};
+  const char* p = saved + n;
+  for (int i = 0; i < 5; ++i) {
+    if (*p != ':') return none;
+    ++p;
+    if (*p < '0' || *p > '9') return none;
+    for (; *p >= '0' && *p <= '9'; ++p) {
+      v[i] = v[i] * 10 + static_cast<unsigned>(*p - '0');
+      if (v[i] > 0xFFFFu) return none;
+    }
+  }
+  if (*p || v[0] > 1 || v[1] > 0xFF || v[2] > 1 || v[3] > 0xFF) return none;
+  UpdateTrialWas w;
+  w.pending  = v[0] == 1;
+  w.crashes  = static_cast<uint8_t>(v[1]);
+  w.unproven = v[2] == 1;
+  w.arrivals = static_cast<uint8_t>(v[3]);
+  w.boots    = static_cast<uint16_t>(v[4]);
+  return (w.pending || w.unproven) ? w : none;
 }
 
 // ---- 4. Passwords still the example's? ----

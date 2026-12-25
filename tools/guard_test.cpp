@@ -246,6 +246,77 @@ int main() {
           "the longest build name fits, counters and all");
   }
 
+  // ---- 3b. the installing build was on trial itself, and the power went ----
+  {
+    // Build abc1234 arrived by update and cannot reach the receiver: one arrival counted, one crash, 4 starts.
+    // A fix is uploaded to it through the web page and the car is switched off before the new build is in place.
+    const char* img = "00112233aabbccdd";
+    UpdateTrialWas was;
+    was.pending = true; was.crashes = 1; was.unproven = true; was.arrivals = 1; was.boots = 4;
+    char text[UPDATE_WAS_TEXT];
+    check(updateWasText(text, sizeof(text), img, was) && strcmp(text, "00112233aabbccdd:1:1:1:1:4") == 0,
+          "a build on trial keeps what its notes were, with its image");
+    const UpdateTrialWas back = updateCutOffPutsBack(text, img);
+    check(back.pending && back.unproven && back.crashes == 1 && back.arrivals == 1 && back.boots == 4,
+          "the same image starting again carries on with its own trial and its own counts");
+    // flashed over USB after the cut, same name and slot: another image, so nothing of the old one's is taken over
+    const UpdateTrialWas usb = updateCutOffPutsBack(text, "ffeeddccbbaa9988");
+    check(!usb.pending && !usb.unproven && usb.crashes == 0 && usb.arrivals == 0 && usb.boots == 0,
+          "another image inherits nothing");
+    const UpdateTrialWas unknown = updateCutOffPutsBack(text, "");
+    check(!unknown.pending && !unknown.unproven && !updateCutOffPutsBack(text, nullptr).pending,
+          "the running image not known: nothing is put back");
+    // an image whose text only begins the same
+    check(!updateCutOffPutsBack(text, "00112233aabbccd").pending && !updateCutOffPutsBack(text, "00112233").unproven,
+          "the whole image text has to match");
+
+    // a build that was not on trial keeps nothing, and its cut-off install leaves nothing on trial (as before)
+    UpdateTrialWas kept;
+    kept.crashes = 2; kept.arrivals = 3; kept.boots = 9;      // counts left lying mean nothing without a trial
+    char none[UPDATE_WAS_TEXT] = "x";
+    check(!updateWasText(none, sizeof(none), img, kept) && none[0] == '\0', "not on trial: nothing kept");
+    check(!updateCutOffPutsBack("", img).pending && !updateCutOffPutsBack(nullptr, img).unproven,
+          "nothing kept: nothing on trial");
+    // on trial with no image written down (no checksum in the image): cannot be tied to it, so not kept
+    check(!updateWasText(none, sizeof(none), "", was) && !updateWasText(none, sizeof(none), nullptr, was) &&
+          none[0] == '\0', "no image known: nothing kept");
+
+    // only one of the two trials still running
+    UpdateTrialWas crashOnly;
+    crashOnly.pending = true; crashOnly.crashes = 2;
+    check(updateWasText(text, sizeof(text), img, crashOnly), "crash check only: kept");
+    const UpdateTrialWas c = updateCutOffPutsBack(text, img);
+    check(c.pending && c.crashes == 2 && !c.unproven && c.arrivals == 0 && c.boots == 0, "crash check only: put back");
+    UpdateTrialWas homeOnly;
+    homeOnly.unproven = true; homeOnly.arrivals = 3; homeOnly.boots = 30;
+    check(updateWasText(text, sizeof(text), img, homeOnly), "must-reach-home only: kept");
+    const UpdateTrialWas h = updateCutOffPutsBack(text, img);
+    check(!h.pending && h.crashes == 0 && h.unproven && h.arrivals == 3 && h.boots == 30,
+          "must-reach-home only: put back");
+
+    // the largest numbers fit, and a buffer too small keeps nothing rather than half
+    UpdateTrialWas big;
+    big.pending = big.unproven = true; big.crashes = 255; big.arrivals = 255; big.boots = 65535;
+    check(updateWasText(text, sizeof(text), img, big) && strlen(text) == 16 + 1 + 1 + 4 + 2 + 4 + 6, "largest counts fit");
+    const UpdateTrialWas b = updateCutOffPutsBack(text, img);
+    check(b.pending && b.unproven && b.crashes == 255 && b.arrivals == 255 && b.boots == 65535, "largest counts read back");
+    char small[20] = "x";
+    check(!updateWasText(small, sizeof(small), img, big) && small[0] == '\0', "too small a buffer: nothing kept");
+
+    // text that is not as written reads as nothing kept
+    const char* const broken[] = {
+      "00112233aabbccdd", "00112233aabbccdd:", "00112233aabbccdd:1:1:1:1", "00112233aabbccdd:1:1:1:1:",
+      "00112233aabbccdd:1:1:1:1:4:7", "00112233aabbccdd:1:1:1:1:4 ", "00112233aabbccdd:2:1:1:1:4",
+      "00112233aabbccdd:1:256:1:1:4", "00112233aabbccdd:1:1:1:256:4", "00112233aabbccdd:1:1:1:1:65536",
+      "00112233aabbccdd:1:1:1:1:99999999999999999999", "00112233aabbccdd:1:-1:1:1:4", "00112233aabbccdd:1::1:1:4",
+      "00112233aabbccdd:0:5:0:5:5", ":1:1:1:1:4",
+    };
+    for (const char* t : broken) {
+      const UpdateTrialWas r = updateCutOffPutsBack(t, img);
+      check(!r.pending && !r.unproven && r.crashes == 0 && r.arrivals == 0 && r.boots == 0, t);
+    }
+  }
+
   // ---- 4. the example's passwords ----
   check(secretIsExample(WEB_PASSWORD), "secrets.example.h WEB_PASSWORD is known as an example");
   check(secretIsExample(ROAD_AP_PASSWORD), "secrets.example.h ROAD_AP_PASSWORD is known as an example");
@@ -265,6 +336,8 @@ int main() {
   std::printf("update signature: the board's HMAC code NOT run (no mbedtls here; the CI step has it)\n");
 #endif
   std::printf("update on trial: the installing build is not taken for the new one, nor a build put back for it\n");
+  std::printf("update on trial: a build on trial that began an install the power cut off carries on with its own "
+              "trial; another image inherits nothing\n");
   std::printf("example passwords: every one in secrets.example.h is known\n");
   return 0;
 }

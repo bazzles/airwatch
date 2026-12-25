@@ -9681,6 +9681,9 @@ static bool updateProbation = false;
 // "img" is the note of which image the trial notes belong to, where a build
 // keeps one: it is put back with the rest, or a failed install would leave a
 // trial with no owner for the next image started (one flashed over USB) to inherit.
+// "was": this build's own trial notes as they were, kept in the notes too when
+// it is on trial itself, for the start after a power cut (updateGuardBoot):
+// what is kept in memory here is gone by then.
 static struct { bool pending, unproven, hadImg; uint8_t crashes, arrivals; uint16_t boots; char img[24]; } updWas;
 static bool updMarked = false;
 
@@ -9710,6 +9713,15 @@ static UpdateSwitches updateSwitchesNow() {
     updWas.hadImg   = p.isKey("img");
     updWas.img[0]   = '\0';
     if (updWas.hadImg) p.getString("img", updWas.img, sizeof(updWas.img));
+    UpdateTrialWas was;
+    was.pending  = updWas.pending;
+    was.crashes  = updWas.crashes;
+    was.unproven = updWas.unproven;
+    was.arrivals = updWas.arrivals;
+    was.boots    = updWas.boots;
+    char wasText[UPDATE_WAS_TEXT];
+    if (updateWasText(wasText, sizeof(wasText), updWas.img, was)) p.putString("was", wasText);
+    else if (p.isKey("was")) p.remove("was");
     updMarked = true;
   }
   p.putBool("pending", true);
@@ -9737,6 +9749,7 @@ static UpdateSwitches updateSwitchesNow() {
   p.putBool("pending", updWas.pending);
   p.putUChar("crashes", updWas.crashes);
   p.remove("from");
+  if (p.isKey("was")) p.remove("was");
   if (updWas.hadImg && updWas.img[0]) p.putString("img", updWas.img);
 #if AUTO_UPLOAD
   p.putBool("unproven", updWas.unproven);
@@ -9922,13 +9935,20 @@ static bool resetWasCrash(esp_reset_reason_t r) {
 // tried anything, or after a single crash. The first start of a new build now
 // writes down which image it is (the checksum in its header, different for
 // every compile); a start that finds another image's notes drops them.
-// Called first thing in setup(), before the two guards read the notes.
-static void updateGuardOwner() {
-  char mine[ENTRY_IMAGE_TEXT] = "";
+// The running image's text for that note ("" when it cannot be read).
+// out: ENTRY_IMAGE_TEXT characters.
+static void updateImageMine(char* out) {
+  out[0] = '\0';
   const esp_partition_t* running = esp_ota_get_running_partition();
   esp_app_desc_t desc;
   if (running && esp_ota_get_partition_description(running, &desc) == ESP_OK)
-    entryImageText(mine, desc.app_elf_sha256, sizeof(desc.app_elf_sha256));
+    entryImageText(out, desc.app_elf_sha256, sizeof(desc.app_elf_sha256));
+}
+
+// Called first thing in setup(), before the two guards read the notes.
+static void updateGuardOwner() {
+  char mine[ENTRY_IMAGE_TEXT] = "";
+  updateImageMine(mine);
   Preferences p;
   if (!p.begin("upd", false)) return;
   const bool onTrial = p.getBool("pending", false) || p.getBool("unproven", false);
@@ -9970,19 +9990,33 @@ static void updateGuardBoot() {
     // only from the build's name and slot: the same build installed again into
     // the same slot, by a build from before this that left an old note lying,
     // took itself off trial (airwatch_guard.h).
+    // "Nothing on trial" was written whatever this build had been: one that was
+    // on trial itself when it began the install (inside its crash check, or not
+    // yet through to the receiver) lost both checks for good. Its notes as they
+    // were are kept in "was" for this start, and go back if they are this
+    // image's (updateCutOffPutsBack). Read once and removed, like the note.
     const String from = p.getString("from", "");
+    const String wasText = p.isKey("was") ? p.getString("was", "") : String();
     if (from.length()) {
       const esp_partition_t* running = esp_ota_get_running_partition();
       if (p.getBool("pending", false) &&
           updateNeverSwitched(from.c_str(), AIRWATCH_BUILD, running ? running->address : 0, updateSwitchesNow())) {
-        p.putBool("pending", false);
-        p.putUChar("crashes", 0);
-        p.putBool("unproven", false);
-        Console.printf("[UPDATE] an update was cut off just before it was in place (power?): still build %s, "
-                       "nothing on trial\n", AIRWATCH_BUILD);
+        char mine[ENTRY_IMAGE_TEXT] = "";
+        updateImageMine(mine);
+        const UpdateTrialWas was = updateCutOffPutsBack(wasText.c_str(), mine);
+        p.putBool("pending", was.pending);
+        p.putUChar("crashes", was.crashes);
+        p.putBool("unproven", was.unproven);
+        if (was.pending || was.unproven) {
+          p.putUChar("arrivals", was.arrivals);
+          p.putUShort("boots", was.boots);
+        }
+        Console.printf("[UPDATE] an update was cut off just before it was in place (power?): still build %s, %s\n",
+                       AIRWATCH_BUILD, (was.pending || was.unproven) ? "on trial as it was before" : "nothing on trial");
       }
       p.remove("from");
     }
+    if (p.isKey("was")) p.remove("was");
   }
   if (p.getBool("pending", false)) {
     uint8_t crashes = p.getUChar("crashes", 0);
