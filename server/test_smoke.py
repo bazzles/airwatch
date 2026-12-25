@@ -623,6 +623,79 @@ with tempfile.TemporaryDirectory() as d:
         hc.putheader("X-AirWatch", "1"); hc.putheader("Content-Length", length); hc.endheaders()
         assert hc.getresponse().status == want, length
         hc.close()
+    # A request the page's own script never sends still gets an answer: a body that is
+    # not a JSON object, a field of the wrong kind, a number the index cannot hold and
+    # a NUL in a file name each closed the connection without a status line.
+    import sys as _sys
+    def _raw(method, path, body=None):
+        hc = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=10)
+        try:
+            hc.request(method, path, body=body, headers={"X-AirWatch": "1"} if method == "POST" else {})
+            return hc.getresponse().status
+        finally:
+            hc.close()
+    _big, _huge = "9" * 23, "9" * 5000              # past an SQLite integer; past what int() reads
+    _before = (receiver.quiet_read(), receiver.cars_read(), len(receiver.STORE.marks()), sorted(os.listdir(os.path.join(d, "notes"))))
+    for _path in ("/api/quiet", "/api/note", "/api/cars", "/api/drive/delete", "/api/mark/delete"):
+        for _body in ("5", "null", '"forget"', "[]", "[1,2]", "true", "1.5", "[" * 30000, _huge, b"\xff\xfe", "{"):
+            assert _raw("POST", _path, _body) == 400, (_path, _body[:20])
+    for _path, _bodies in (
+            ("/api/note", ('{"drive":1e400,"mark":1,"saw":"POLICE"}', '{"drive":7,"mark":1e400,"saw":"POLICE"}',
+                           '{"drive":%s,"mark":1,"saw":"POLICE"}' % _big, '{"drive":7,"mark":%s,"saw":"POLICE"}' % _big,
+                           '{"drive":[7],"mark":1,"saw":"POLICE"}', '{"drive":7.5,"mark":1,"saw":"POLICE"}',
+                           '{"drive":-7,"mark":1,"saw":"POLICE"}', '{"drive":true,"mark":1,"saw":"POLICE"}',
+                           '{"drive":7,"mark":1,"saw":["POLICE"]}', '{"drive":7,"mark":1,"text":{"a":1}}')),
+            ("/api/cars", ('{"key":5,"name":"x"}', '{"key":["a"]}', '{"key":{"a":1}}', '{"key":true}',
+                           '{"key":"","name":5}', '{"key":"","owner":["x"]}')),
+            ("/api/drive/delete", ('{"drive":1e400,"confirm":1}', '{"drive":7,"confirm":1e400}',
+                                   '{"drive":%s,"confirm":%s}' % (_big, _big), '{"drive":7.9,"confirm":7.2}',
+                                   '{"drive":[7],"confirm":[7]}', '{"drive":"7x","confirm":"7x"}')),
+            ("/api/mark/delete", ('{"drive":%s,"mark":1}' % _big, '{"drive":7,"mark":%s}' % _big, '{"drive":1e400,"mark":1}',
+                                  '{"drive":7,"mark":1,"uptime":1e400}', '{"drive":7,"mark":1,"uptime":%s}' % _big,
+                                  '{"drive":7,"mark":1,"uptime":[480]}', '{"drive":7,"mark":1,"uptime":"x"}')),
+            ("/api/quiet", ('{"add":5}', '{"add":[1]}', '{"add":{"mac":"00:0B:A5:00:00:01","lat":1e400,"lon":2}}',
+                            '{"add":{"mac":"00:0B:A5:00:00:01","lat":[1],"lon":2}}',
+                            '{"add":{"mac":"00:0B:A5:00:00:01","lat":40.5,"lon":-75.5,"note":{"a":1}}}',
+                            '{"forget":5}', '{"keep":{"a":1}}', '{"unkeep":null}', '{"remove":["x"]}', '{"remove":null}'))):
+        for _body in _bodies:
+            assert _raw("POST", _path, _body) == 400, (_path, _body[:60])
+    # ... and none of them changed anything
+    assert _before == (receiver.quiet_read(), receiver.cars_read(), len(receiver.STORE.marks()),
+                       sorted(os.listdir(os.path.join(d, "notes"))))
+    for _path in ("/api/track?drive=", "/api/mark?id=", "/api/journal?drive=", "/api/seen?drive=", "/api/drops?drive=",
+                  "/api/homelog?drive=", "/api/marks?drive=", "/api/marks?mark=", "/api/seen?drive=7&limit="):
+        for _v in (_big, "-" + _big, _huge, "-5"):
+            assert _raw("GET", _path + _v) == 400, (_path, _v[:25])
+        # not a number: no filter, or 400 where the request is nothing without it
+        _want = 400 if _path in ("/api/track?drive=", "/api/mark?id=", "/api/seen?drive=") else 200
+        for _v in ("7x", "1.5", "%00"):
+            assert _raw("GET", _path + _v) == _want, (_path, _v)
+    assert _raw("GET", "/export?drives=" + _big) == 400            # was cut into drives 9999999999 and 999
+    for _path in ("/x%00.log", "/%00", "/firmware/current-%00.bin", "/notes/%00/x.log"):
+        assert _raw("GET", _path) == 404, _path
+    # what they do answer is unchanged: no number is no filter, a number given as text is a number
+    assert _raw("GET", "/api/marks?drive=") == 200 and len(json.loads(get("/api/marks?drive=7&mark=1")[1])) == 1
+    assert json.loads(get("/api/marks?drive=8")[1]) == [] and _raw("GET", "/api/track?drive=") == 200
+    assert _raw("GET", "/api/mark?id=%d" % mid) == 200 and _raw("GET", "/api/mark?id=999999999999999999") == 404
+    assert receiver.body_int("7") == receiver.body_int(7.0) == receiver.body_int(" 7 ") == 7
+    assert note({"drive": "7", "mark": 1.0, "saw": "POLICE"}) == 200 and receiver.STORE.mark(mid)["saw_effective"] == "POLICE"
+    assert _raw("POST", "/api/mark/delete", '{"drive":999999999999999999,"mark":1,"uptime":999999999999999999}') == 404
+    # Something nobody foresaw is a 500 with the error in the log, not a closed connection
+    _summary, _err = receiver.STORE.summary, srv.handle_error
+    _failed = []
+    receiver.STORE.summary = lambda: 1 // 0
+    srv.handle_error = lambda *a: _failed.append(_sys.exc_info()[0])
+    try:
+        assert _raw("GET", "/api/summary") == 500
+    finally:
+        receiver.STORE.summary = _summary
+    for _ in range(50):                             # the handler thread reports after the reply is out
+        if _failed:
+            break
+        _ti.sleep(0.02)
+    srv.handle_error = _err
+    assert _failed == [ZeroDivisionError] and _raw("GET", "/api/summary") == 200
+    print("review page requests: a wrong body, field or number is answered 400, never a dropped connection")
     # The open page (no password) answers only under a name that can be this machine's:
     # another web site whose name is pointed at this address (DNS rebinding) is refused,
     # for the page, its data and its buttons. The boards' endpoints (token) are not touched.

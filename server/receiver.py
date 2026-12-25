@@ -317,9 +317,82 @@ def auto_quiet_list():
 
 # ---- filters for api/journal and api/marks (the MCP server asks for one
 # drive / device instead of downloading everything; the page asks for all) ----
-def _q_int(q, name):
+class BadRequest(Exception):
+    """A request the page's own script never sends: answered 400 with these words
+    (see answered)."""
+
+
+# 18 digits: every such number fits an SQLite integer. A longer one passed
+# int() and then failed inside the index (or, past 4300 digits, in int()
+# itself), and the request got no answer at all. No drive, mark, id or limit
+# is below zero.
+_WHOLE = re.compile(r"[0-9]{1,18}")
+
+
+def _q_int(q, name, needed=False):
+    """A number from the address (drive=, mark=, id=, limit=). Not given, or not
+    a number at all: None, which is no filter - or 400 where the request is
+    about that one number (needed). A number below zero or too long for the
+    index: always 400."""
     v = q.get(name, [""])[0].strip()
-    return int(v) if re.fullmatch(r"-?\d+", v) else None
+    if _WHOLE.fullmatch(v):
+        return int(v)
+    if re.fullmatch(r"-?[0-9]+", v):
+        raise BadRequest(f"{name} is out of range")
+    if v and needed:
+        raise BadRequest(f"{name} must be a whole number")
+    return None
+
+
+def body_int(v):
+    """A drive, mark or uptime from a page request's JSON body: 7, 7.0 or "7".
+    ValueError for anything else: a list, true, 7.5, a negative number, 1e400
+    (JSON reads it as infinity) or more digits than the index holds."""
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    if isinstance(v, bool) or not isinstance(v, (int, str)):
+        raise ValueError("not a whole number")
+    if isinstance(v, str):
+        if not _WHOLE.fullmatch(v.strip()):
+            raise ValueError("not a whole number")
+        v = int(v.strip())
+    if not 0 <= v < 10 ** 18:
+        raise ValueError("out of range")
+    return v
+
+
+def body_text(v):
+    """A text field of a page request's JSON body: a string, or left out.
+    ValueError for anything else: a list or an object was saved as Python
+    writes it out ("{'a': 1}")."""
+    if v is None:
+        return ""
+    if not isinstance(v, str):
+        raise ValueError("not text")
+    return v
+
+
+def answered(handler):
+    """Every request gets an answer. One the code had not foreseen raised an
+    error and the connection was closed without a status line, so the caller
+    (a script, the MCP server) saw a network failure instead of a message. A
+    bad number in the address is 400; anything else unforeseen is 500, and the
+    error still goes to the log. Once a reply has begun nothing can be added."""
+    def run(self):
+        self.replied = False
+        try:
+            return handler(self)
+        except BadRequest as e:
+            if self.replied:
+                raise
+            return self.reply(400, str(e))
+        except OSError:                 # the client went away: nobody to answer
+            raise
+        except Exception:
+            if not self.replied:
+                self.reply(500, "the receiver failed on this request (its log says why)")
+            raise
+    return run
 
 
 def journal_filtered(q):
@@ -385,7 +458,7 @@ CARS_LOCK = threading.Lock()
 
 
 def car_key(v):
-    return re.sub(r"[^a-z0-9_-]", "", (v or "").strip().lower())[:24]
+    return re.sub(r"[^a-z0-9_-]", "", (v if isinstance(v, str) else "").strip().lower())[:24]
 
 
 def cars_read():
@@ -866,6 +939,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # quieter default logging
         pass
 
+    replied = False
+
+    def send_response(self, code, message=None):
+        self.replied = True             # see answered
+        super().send_response(code, message)
+
     def reply(self, code, body, ctype="text/plain; charset=utf-8"):
         data = body.encode() if isinstance(body, str) else body
         self.send_response(code)
@@ -1019,6 +1098,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_image(data, f"update: sending {info['build']} for the {what}")
 
     # ---- upload from the board ----
+    @answered
     def do_POST(self):
         url = urllib.parse.urlparse(self.path)
         if url.path == "/api/quiet":
@@ -1174,10 +1254,17 @@ class Handler(BaseHTTPRequestHandler):
             if length < 0 or length > 65536:          # -1 would read until the client hangs up
                 self.reply(413 if length > 65536 else 400, "bad length")
                 return None
-            return json.loads(self.rfile.read(length) or b"{}")
-        except (ValueError, json.JSONDecodeError):
+            req = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, RecursionError):          # not JSON, or brackets nested thousands deep
             self.reply(400, "bad request")
             return None
+        # Every handler reads fields from an object. A number, a string or a list
+        # raised an error in them and the connection was dropped; null looked
+        # like "reply already sent" here and got no answer either.
+        if not isinstance(req, dict):
+            self.reply(400, "the body must be a JSON object")
+            return None
+        return req
 
     # ---- correct a mark / add a note (review page) ----
     def note_post(self):
@@ -1185,14 +1272,14 @@ class Handler(BaseHTTPRequestHandler):
         if req is None:
             return
         try:
-            drive, mark = int(req["drive"]), int(req["mark"])
-        except (KeyError, TypeError, ValueError):
-            return self.reply(400, "need drive and mark")
-        saw = str(req.get("saw") or "").upper()
+            drive, mark = body_int(req["drive"]), body_int(req["mark"])
+            saw, text = body_text(req.get("saw")).upper(), body_text(req.get("text"))
+        except (KeyError, ValueError):
+            return self.reply(400, "need drive and mark (whole numbers); saw and text are text")
         # UNSURE: kept, but counted as neither police nor nothing anywhere
         if saw not in ("", "POLICE", "NOTHING", "UNSURE"):
             return self.reply(400, "saw is POLICE, NOTHING or UNSURE")
-        text = re.sub(r'[\r\n"]', " ", str(req.get("text") or ""))[:200].strip()
+        text = re.sub(r'[\r\n"]', " ", text)[:200].strip()
         if not saw and not text:
             return self.reply(400, "nothing to save")
         # Its own small file, like an upload: it survives a database rebuild.
@@ -1221,9 +1308,9 @@ class Handler(BaseHTTPRequestHandler):
         if req is None:
             return
         try:
-            drive, confirm = int(req["drive"]), int(req["confirm"])
-        except (KeyError, TypeError, ValueError):
-            return self.reply(400, "need drive and confirm")
+            drive, confirm = body_int(req["drive"]), body_int(req["confirm"])
+        except (KeyError, ValueError):
+            return self.reply(400, "need drive and confirm (whole numbers)")
         if drive <= 0 or confirm not in (drive, drive % CAR_SPAN):   # "Accord 5": 5 will do
             return self.reply(400, "confirm must be the same drive number")
         stamp = now_local().strftime("%Y%m%d-%H%M%S")
@@ -1246,14 +1333,18 @@ class Handler(BaseHTTPRequestHandler):
         req = self.page_post_body()
         if req is None:
             return
-        key = car_key(req.get("key"))
+        try:        # a key that is not text is no car's: it was about to be read as the first car's
+            key = car_key(body_text(req.get("key")))
+            name, owner = body_text(req.get("name")), body_text(req.get("owner"))
+        except ValueError:
+            return self.reply(400, "key, name and owner are text")
         with CARS_LOCK:
             cars = cars_read()
             car = next((c for c in cars if c["key"] == key), None)
             if car is None:
                 return self.reply(404, "no such car")
-            car["name"] = re.sub(r"[\r\n\"<>]", "", str(req.get("name") or ""))[:40].strip()
-            car["owner"] = re.sub(r"[\r\n\"<>]", "", str(req.get("owner") or ""))[:40].strip()
+            car["name"] = re.sub(r"[\r\n\"<>]", "", name)[:40].strip()
+            car["owner"] = re.sub(r"[\r\n\"<>]", "", owner)[:40].strip()
             cars_write(cars)
         log(f"car {key or '(first)'!r} is now {car['name']!r} ({car['owner']!r})")
         return self.json(cars_list())
@@ -1264,10 +1355,10 @@ class Handler(BaseHTTPRequestHandler):
         if req is None:
             return
         try:
-            drive, mark = int(req["drive"]), int(req["mark"])
-            uptime = None if req.get("uptime") is None else int(req["uptime"])
-        except (KeyError, TypeError, ValueError):
-            return self.reply(400, "need drive and mark")
+            drive, mark = body_int(req["drive"]), body_int(req["mark"])
+            uptime = None if req.get("uptime") is None else body_int(req["uptime"])
+        except (KeyError, ValueError):
+            return self.reply(400, "need drive and mark (whole numbers)")
         stamp = now_local().strftime("%Y%m%d-%H%M%S")
         where = f"deleted/{stamp}-drive{drive}-mark{mark}"
 
@@ -1338,14 +1429,17 @@ class Handler(BaseHTTPRequestHandler):
                 log(f"keep-alerting list changed from {self.client_address[0]}: {len(keep)} entries")
                 return self.json(auto_quiet_read())
             if "remove" in req:
-                mac = str(req["remove"]).upper()
+                if not isinstance(req["remove"], str):
+                    return self.reply(400, "bad address")
+                mac = req["remove"].upper()
                 entries = [e for e in entries if e["mac"] != mac]
             elif "add" in req:
                 a = req["add"] or {}
                 try:
                     mac, lat, lon = str(a["mac"]).upper(), float(a["lat"]), float(a["lon"])
-                except (KeyError, TypeError, ValueError):
-                    return self.reply(400, "need mac, lat, lon")
+                    note = body_text(a.get("note"))
+                except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+                    return self.reply(400, "need mac, lat, lon (and a note that is text)")
                 if not QUIET_ENTRY.match(f"{mac}@{lat:.5f},{lon:.5f}") or not (-90 <= lat <= 90 and -180 <= lon <= 180):
                     return self.reply(400, "bad entry")
                 fx = [f for f in STORE.fixed() if f["mac"] == mac or siblings(f["mac"], mac)]
@@ -1360,7 +1454,7 @@ class Handler(BaseHTTPRequestHandler):
                 entries = [e for e in entries if e["mac"] != mac]
                 if len(entries) >= 64:
                     return self.reply(400, "the list is full (64)")
-                entries.append({"mac": mac, "lat": lat, "lon": lon, "note": str(a.get("note") or "")})
+                entries.append({"mac": mac, "lat": lat, "lon": lon, "note": note})
             else:
                 return self.reply(400, "nothing to do")
             quiet_write(entries)
@@ -1428,6 +1522,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         return False
 
+    @answered
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         if url.path == "/healthz":          # before the password: Docker's health check has none
@@ -1473,26 +1568,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(STORE.seen(drive=drive, mac=mac or None, q=text or None,
                                         limit=_q_int(q, "limit") or 2000))
         if rel == "api/track":
-            try:
-                return self.json(STORE.track(int(q.get("drive", ["0"])[0] or 0)))
-            except ValueError:
-                return self.reply(400, "bad drive")
+            return self.json(STORE.track(_q_int(q, "drive", needed=True) or 0))
         if rel == "api/device":
             mac = q.get("mac", [""])[0].strip().upper()
             if not re.fullmatch(r"[0-9A-F]{2}(?::[0-9A-F]{2}){5}", mac):
                 return self.reply(400, "need mac=AA:BB:CC:DD:EE:FF")
             return self.json(STORE.device(mac))
         if rel == "api/mark":
-            try:
-                mid = int(q.get("id", ["0"])[0] or 0)
-            except ValueError:
-                return self.reply(400, "bad id")
-            m = STORE.mark(mid)
+            m = STORE.mark(_q_int(q, "id", needed=True) or 0)
             return self.json(m) if m else self.reply(404, "not found")
         if rel == "export":
             # Every drive asked for, or a refusal that says so. The list was cut to its
             # first 200 without a word: with more drives than that ("all" ticked, newest
             # first) the oldest were left out of a file taken to be everything.
+            # A number too long to be a drive was cut into several that were never asked for.
+            if re.search(r"\d{11}", q.get("drives", [""])[0]):
+                return self.reply(400, "a drive number has at most 10 digits")
             drives = sorted({int(x) for x in re.findall(r"\d{1,10}", q.get("drives", [""])[0])})
             if not drives:
                 return self.reply(400, "pick at least one drive")
@@ -1537,7 +1628,10 @@ class Handler(BaseHTTPRequestHandler):
         if rel == "files":
             return self.reply(200, self.index(), "text/html; charset=utf-8")
         # the raw uploads (.log files only)
-        full = os.path.realpath(os.path.join(DATA, rel))
+        try:
+            full = os.path.realpath(os.path.join(DATA, rel))
+        except ValueError:      # a NUL in the name (%00): no such file, not an error
+            return self.reply(404, "not found")
         if (not full.startswith(os.path.realpath(DATA) + os.sep) or not full.endswith(".log")
                 or not os.path.isfile(full)):
             return self.reply(404, "not found")
