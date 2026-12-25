@@ -9701,6 +9701,46 @@ static UpdateSwitches updateSwitchesNow() {
   return sw;
 }
 
+// The text for an image in a slot, as the notes hold it ("" when it cannot be
+// read). out: ENTRY_IMAGE_TEXT characters.
+static void updateImageOf(const esp_partition_t* part, char* out) {
+  out[0] = '\0';
+  esp_app_desc_t desc;
+  if (part && esp_ota_get_partition_description(part, &desc) == ESP_OK)
+    entryImageText(out, desc.app_elf_sha256, sizeof(desc.app_elf_sha256));
+}
+
+// Going back, when what lies in the other slot is not the previous firmware
+// but an update whose install was cut off before it ever started ("untried",
+// airwatch_guard.h). It was started like the previous firmware, with nothing
+// on trial, and a build that had never run was then never undone. It gets the
+// notes an update starts with instead, so this build stays its way back.
+// Called with this build's own trial notes already cleared and "img" removed.
+// true: it is such a build, and the notes are written. The switch failing
+// after that needs updateGoBackStayed().
+static bool updateGoBackToUntried(Preferences& p, const esp_partition_t* other) {
+  char target[ENTRY_IMAGE_TEXT] = "";
+  updateImageOf(other, target);
+  const String noted = p.isKey("untried") ? p.getString("untried", "") : String();
+  const UpdateTrialWas t = updateGoBackStartsWith(updateOtherIsUntried(noted.c_str(), target), AUTO_UPLOAD != 0);
+  if (!t.pending) return false;
+  p.putBool("pending", true);
+  p.putUChar("crashes", t.crashes);
+  p.putBool("unproven", t.unproven);
+  p.putUChar("arrivals", t.arrivals);
+  p.putUShort("boots", t.boots);
+  return true;
+}
+// The switch to it failed (an image that is not whole): this build stays, and
+// the notes written for the other one must not put this one on trial again.
+static void updateGoBackStayed() {
+  Preferences p;
+  if (!p.begin("upd", false)) return;
+  p.putBool("pending", false);
+  p.putBool("unproven", false);
+  p.end();
+}
+
 [[maybe_unused]] static void markUpdatePending() {
   Preferences p;
   if (!p.begin("upd", false)) return;
@@ -9795,16 +9835,24 @@ static bool homeUnproven = false;
     Console.printf("[UPDATE] build %s %s, but there is no previous firmware to go back to\n", AIRWATCH_BUILD, why);
     return;
   }
-  if (blame) {
+  // An update that was cut off and never ran lies there: it starts on trial,
+  // and is no "previous build" whose first arrival could say this one was at fault.
+  const bool untried = updateGoBackToUntried(p, other);
+  if (blame && !untried) {
     p.putString("rb_from", AIRWATCH_BUILD);   // the previous build confirms (or not) on its first arrival
     p.putUChar("rb_arr", 0);
   }
   p.end();
-  Console.printf("[UPDATE] build %s %s: going back to the previous firmware (%s)\n", AIRWATCH_BUILD, why, desc.version);
+  if (untried)
+    Console.printf("[UPDATE] build %s %s: starting the update that was cut off before (%s), on trial\n",
+                   AIRWATCH_BUILD, why, desc.version);
+  else
+    Console.printf("[UPDATE] build %s %s: going back to the previous firmware (%s)\n", AIRWATCH_BUILD, why, desc.version);
   if (esp_ota_set_boot_partition(other) == ESP_OK) {
     delay(300);
     esp_restart();
   }
+  if (untried) updateGoBackStayed();
   Console.println(F("[UPDATE] could not switch back - staying on this build"));
 }
 
@@ -9938,11 +9986,7 @@ static bool resetWasCrash(esp_reset_reason_t r) {
 // The running image's text for that note ("" when it cannot be read).
 // out: ENTRY_IMAGE_TEXT characters.
 static void updateImageMine(char* out) {
-  out[0] = '\0';
-  const esp_partition_t* running = esp_ota_get_running_partition();
-  esp_app_desc_t desc;
-  if (running && esp_ota_get_partition_description(running, &desc) == ESP_OK)
-    entryImageText(out, desc.app_elf_sha256, sizeof(desc.app_elf_sha256));
+  updateImageOf(esp_ota_get_running_partition(), out);
 }
 
 // Called first thing in setup(), before the two guards read the notes.
@@ -9995,14 +10039,19 @@ static void updateGuardBoot() {
     // yet through to the receiver) lost both checks for good. Its notes as they
     // were are kept in "was" for this start, and go back if they are this
     // image's (updateCutOffPutsBack). Read once and removed, like the note.
+    // The other slot then holds the update that was cut off, not the firmware
+    // from before this build: which image that is goes into "untried", so going
+    // back to it later starts it on trial (updateGoBackToUntried). An image that
+    // finds its own text there is running now, so it is untried no longer.
+    char mine[ENTRY_IMAGE_TEXT] = "";
+    updateImageMine(mine);
+    if (p.isKey("untried") && p.getString("untried", "") == mine) p.remove("untried");
     const String from = p.getString("from", "");
     const String wasText = p.isKey("was") ? p.getString("was", "") : String();
     if (from.length()) {
       const esp_partition_t* running = esp_ota_get_running_partition();
       if (p.getBool("pending", false) &&
           updateNeverSwitched(from.c_str(), AIRWATCH_BUILD, running ? running->address : 0, updateSwitchesNow())) {
-        char mine[ENTRY_IMAGE_TEXT] = "";
-        updateImageMine(mine);
         const UpdateTrialWas was = updateCutOffPutsBack(wasText.c_str(), mine);
         p.putBool("pending", was.pending);
         p.putUChar("crashes", was.crashes);
@@ -10011,6 +10060,9 @@ static void updateGuardBoot() {
           p.putUChar("arrivals", was.arrivals);
           p.putUShort("boots", was.boots);
         }
+        char cutOff[ENTRY_IMAGE_TEXT] = "";
+        updateImageOf(esp_ota_get_next_update_partition(nullptr), cutOff);
+        if (cutOff[0]) p.putString("untried", cutOff);
         Console.printf("[UPDATE] an update was cut off just before it was in place (power?): still build %s, %s\n",
                        AIRWATCH_BUILD, (was.pending || was.unproven) ? "on trial as it was before" : "nothing on trial");
       }
@@ -10030,19 +10082,26 @@ static void updateGuardBoot() {
       saveSkipMagic = 0;
     }
     if (crashes >= UPDATE_MAX_CRASHES && canGoBack) {
-      Console.printf("[UPDATE] build %s crashed %u times since it was installed: going back to the "
-                     "previous firmware (%s)\n", AIRWATCH_BUILD, static_cast<unsigned>(crashes), desc.version);
       p.putString("bad", AIRWATCH_BUILD);
       p.putString("bad_why", "crashed");
       p.putBool("pending", false);
       p.putUChar("crashes", 0);
       p.putBool("unproven", false);       // the crash guard decided: nothing left to prove
       p.remove("img");                    // this build's trial is over (updateGuardOwner)
+      // an update that was cut off and never ran lies there: it starts on trial
+      const bool untried = updateGoBackToUntried(p, other);
       p.end();
+      if (untried)
+        Console.printf("[UPDATE] build %s crashed %u times since it was installed: starting the update that "
+                       "was cut off before (%s), on trial\n", AIRWATCH_BUILD, static_cast<unsigned>(crashes), desc.version);
+      else
+        Console.printf("[UPDATE] build %s crashed %u times since it was installed: going back to the "
+                       "previous firmware (%s)\n", AIRWATCH_BUILD, static_cast<unsigned>(crashes), desc.version);
       if (esp_ota_set_boot_partition(other) == ESP_OK) {
         delay(300);
         esp_restart();
       }
+      if (untried) updateGoBackStayed();
       Console.println(F("[UPDATE] could not switch back - staying on this build"));
       return;
     }

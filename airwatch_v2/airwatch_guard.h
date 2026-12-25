@@ -4,7 +4,8 @@
 //  2. does an update from the receiver carry the right signature (fwSig...);
 //  3. did an update that was marked "on trial" ever become the running build
 //     (updateFromTag / updateNeverSwitched), and what the installing build's
-//     own trial was (updateWasText / updateCutOffPutsBack);
+//     own trial was (updateWasText / updateCutOffPutsBack), and whether the
+//     build to go back to ever ran (updateOtherIsUntried);
 //  4. are the passwords in secrets.h still the example's (secretIsExample).
 //
 // Functions here, not in the sketch, so tools/guard_test.cpp runs them on a PC.
@@ -284,6 +285,36 @@ inline UpdateTrialWas updateCutOffPutsBack(const char* saved, const char* mine) 
   w.arrivals = static_cast<uint8_t>(v[3]);
   w.boots    = static_cast<uint16_t>(v[4]);
   return (w.pending || w.unproven) ? w : none;
+}
+
+// And what is in the other slot after such a cut.
+// Both ways back (three crashes on trial, or never reaching the receiver) take
+// the other slot to hold "the previous firmware": a build that ran here before
+// this one, so it is started with nothing on trial. After a cut-off install
+// that is no longer so: the update was written there whole and never started.
+// A build whose trial was put back as above, and then failed, "went back" to
+// that update: a build that had never run, started with no crash check and no
+// must-reach-home check, and so never undone, with a build that starts still
+// in the other slot.
+// So the start that finds the cut also writes down which image now lies in the
+// other slot ("untried"), and the ways back ask here. When that image is the
+// one to go back to, it is started as an update is: on trial, with the build
+// that leaves as its way back. The note names the image, so it stops counting
+// by itself once another install has written over that slot, and the image
+// removes it at its own first start (it is no longer untried then).
+// note: the text kept ("" or nullptr when none). target: the text of the
+// image in the other slot ("" when it cannot be read).
+inline bool updateOtherIsUntried(const char* note, const char* target) {
+  return note && note[0] && target && target[0] && strcmp(note, target) == 0;
+}
+// The trial notes the build gone back to starts with. untried: as above.
+// homeCheck: this build has the must-reach-home check at all (AUTO_UPLOAD).
+// Not untried: nothing on trial, the previous firmware as it always was.
+inline UpdateTrialWas updateGoBackStartsWith(bool untried, bool homeCheck) {
+  UpdateTrialWas w;                    // every count from nothing
+  w.pending  = untried;
+  w.unproven = untried && homeCheck;
+  return w;
 }
 
 // ---- 4. Passwords still the example's? ----

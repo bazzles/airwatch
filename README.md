@@ -1007,6 +1007,10 @@ Add the `airwatch-builder` service (it is already in
    build. If the previous build can't get through either, the network was the
    problem and nothing counts against the new build. The Board tab says why a
    build was skipped ("crashed" or "never reached home").
+   (One case differs: if the power went while a build on probation was
+   installing the next one, the other slot holds that next build, which has
+   never run. Going back then starts it on probation like any update, with
+   the build that leaves as its way back.)
 
 The build name is the commit of the last firmware change plus 4 characters
 from `secrets.h`, e.g. `2ae04f6.9c1d`. The Status tab on the board, the boot

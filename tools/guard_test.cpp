@@ -317,6 +317,31 @@ int main() {
     }
   }
 
+  // ---- 3c. the build to go back to is the update that was cut off, and never ran ----
+  {
+    // Build abc1234 is on trial and cannot reach the receiver. A build is uploaded to it and the power goes
+    // before the switch: abc1234 carries on with its trial, and the other slot now holds the upload, whole.
+    const char* cutOff = "8899aabbccddeeff";               // the image written to the other slot
+    check(updateOtherIsUntried(cutOff, cutOff), "the cut-off update in the other slot has never run");
+    const UpdateTrialWas t = updateGoBackStartsWith(updateOtherIsUntried(cutOff, cutOff), true);
+    check(t.pending && t.unproven && t.crashes == 0 && t.arrivals == 0 && t.boots == 0,
+          "going back to it starts it as an update: both checks, every count from nothing");
+    const UpdateTrialWas noHome = updateGoBackStartsWith(true, false);
+    check(noHome.pending && !noHome.unproven, "a build without the must-reach-home check: the crash check alone");
+    // no cut-off install: the other slot is the firmware from before, started with nothing on trial (as always)
+    const UpdateTrialWas prev = updateGoBackStartsWith(updateOtherIsUntried("", "00112233aabbccdd"), true);
+    check(!prev.pending && !prev.unproven && prev.crashes == 0 && prev.arrivals == 0 && prev.boots == 0,
+          "the previous firmware starts with nothing on trial");
+    check(!updateOtherIsUntried(nullptr, cutOff) && !updateOtherIsUntried("", cutOff), "no note: not untried");
+    // a later install wrote another image over that slot: the old note says nothing about it
+    check(!updateOtherIsUntried(cutOff, "00112233aabbccdd"), "another image in the slot: the note is not about it");
+    check(!updateOtherIsUntried(cutOff, "8899aabbccddeef") && !updateOtherIsUntried("8899aabb", cutOff),
+          "the whole image text has to match");
+    // the slot cannot be read: nothing is taken for untried (there is nothing to go back to then anyway)
+    check(!updateOtherIsUntried(cutOff, "") && !updateOtherIsUntried(cutOff, nullptr) && !updateOtherIsUntried("", ""),
+          "the other slot not readable: not untried");
+  }
+
   // ---- 4. the example's passwords ----
   check(secretIsExample(WEB_PASSWORD), "secrets.example.h WEB_PASSWORD is known as an example");
   check(secretIsExample(ROAD_AP_PASSWORD), "secrets.example.h ROAD_AP_PASSWORD is known as an example");
