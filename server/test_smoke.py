@@ -2659,6 +2659,26 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     assert b"junk" not in _cs
     _cs = _bm.car_secrets(b"", "accord", b'#define HOME_STATIC_IP \\\n  "192.0.2.10"\n')   # a continued #define
     assert re.search(rb'#define HOME_STATIC_IP\s+"192\.0\.2\.10"\n', _cs), _cs
+    # comments are not settings: a #define inside /* */ was applied, an #undef with a comment dropped
+    _cs = _bm.car_secrets(b"", "accord",
+                          b"/* not yet:\n#define ALERT_SOUND 2\n*/\n"
+                          b"#undef HOME_STATIC_IP   // DHCP for this one\n"
+                          b"#undef HOME_GATEWAY /* the same */\n"
+                          b"  /* 0.91\" screen */ #define OLED_TALL 0 // don't flip\n"
+                          b"// #define ENABLE_LINK 1 /*\n"
+                          b"#define ENABLE_LINK 0 /* why: no\n   helper boards */\n"
+                          b'#define UPLOAD_URL "http://192.0.2.7/x/*a*/" // "old" one\n'
+                          b"#define SEP '\"' // quote\r\n"
+                          b"// continued \\\n#define OLED_FLIP 1\n")
+    assert _cs.split(b"(cars/accord.h) ----\n")[1] == (
+        b"#undef HOME_STATIC_IP\n#undef HOME_GATEWAY\n#undef OLED_TALL\n#define OLED_TALL 0\n"
+        b"#undef ENABLE_LINK\n#define ENABLE_LINK 0\n"
+        b'#undef UPLOAD_URL\n#define UPLOAD_URL "http://192.0.2.7/x/*a*/"\n'
+        b"#undef SEP\n#define SEP '\"'\n"
+        b'#undef CAR_NAME\n#define CAR_NAME "accord"\n'), _cs
+    # a comment that is never closed stops the build, as it would in secrets.h
+    _cs = _bm.car_secrets(b"", "accord", b"#define OLED_TALL 0\n/* not yet:\n#define ALERT_SOUND 2\n")
+    assert b"ALERT_SOUND" not in _cs and b'#error "cars/accord.h: a /* comment is never closed"' in _cs, _cs
     # a secrets.h that is a folder (Docker made it: the file was missing at the first start) is
     # reported as that, with what to do; a missing file still says "no secrets.h". Neither builds anything.
     _bkeep = (_bm.SECRETS, _bm.OUT)
