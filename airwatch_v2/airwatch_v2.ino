@@ -1047,6 +1047,9 @@ struct TrackedDevice {
   uint32_t    lastDirectSeen;
   uint32_t    lastLogAt;
   uint32_t    holdUntil;       // may not alert before this (fleet-check grace)
+  bool        rider;           // silenced, and not as a fleet's router: it was seen using one (airwatch_sigs.h)
+  uint32_t    riderTiedAt;     // ... last seen using it then
+  uint8_t     riderOf[6];      // ... and this is that router
   uint16_t    sightings;
   uint16_t    reasonMask;
   const char* label;
@@ -2352,6 +2355,8 @@ static void startEncounter(TrackedDevice& d, const uint8_t mac[6], uint32_t now)
   d.bestRssi        = -127;
 }
 
+static bool isIgnoredFleetMac(const uint8_t mac[6], uint32_t now);   // (further down)
+
 // Finds the entry for this MAC, or claims one. newEncounter is set when the
 // device is new or has been silent for ENCOUNTER_GAP_MS.
 static TrackedDevice* resolveDevice(const uint8_t mac[6], uint32_t now, bool& newEncounter) {
@@ -2360,7 +2365,13 @@ static TrackedDevice* resolveDevice(const uint8_t mac[6], uint32_t now, bool& ne
   for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
     TrackedDevice& d = deviceCache[i];
     if (d.valid && macMatches(d.mac, mac)) {
-      if ((now - d.lastSeen) >= ENCOUNTER_GAP_MS) {
+      // Also a new encounter: a device silenced for riding on a fleet router,
+      // when that router has gone (riderLetGo, airwatch_sigs.h). It stayed
+      // silenced for as long as it was heard itself, with the label and the
+      // announced tier from before.
+      const bool letGo = d.suppressed && d.rider &&
+                         riderLetGo(now - d.riderTiedAt, isIgnoredFleetMac(d.riderOf, now), ENCOUNTER_GAP_MS);
+      if ((now - d.lastSeen) >= ENCOUNTER_GAP_MS || letGo) {
         startEncounter(d, mac, now);
         newEncounter = true;
       }
@@ -2468,6 +2479,24 @@ static void suppressDevice(const uint8_t mac[6], const char* reasonLabel, const 
   } else if (!d->hasRssi) {
     d->src     = SRC_WIFI;
     d->channel = event.channel;
+  }
+  // The fleet's router (it gave the fleet name, was joined under it, or is
+  // another radio of such a router), or a rider seen using one? A rider is
+  // silenced on the router's word: it silences nothing itself and is let go
+  // when the router has gone (airwatch_sigs.h). Which one is not for the
+  // caller to say: a router's other radio is silenced without FLEET_SSID too.
+  if ((reasons & REASON_FLEET_SSID) || isIgnoredFleetMac(mac, now)) {
+    d->rider = false;
+  } else {
+    d->rider       = true;
+    d->riderTiedAt = now;
+    memcpy(d->riderOf, mac, 6);                // (its own address: no router found)
+    const uint8_t* const ends[3] = {event.addr2, event.addr1, event.addr3};
+    for (const uint8_t* e : ends) {
+      if (!isIgnoredFleetMac(e, now)) continue;
+      memcpy(d->riderOf, e, 6);
+      break;
+    }
   }
 
   if (!d->suppressed && d->tier < TIER_HIGH) {
@@ -2660,6 +2689,7 @@ static const char* ignoredFleetLabel(const uint8_t mac[6], uint32_t now) {
   for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
     const TrackedDevice& d = deviceCache[i];
     if (!d.valid || !d.suppressed) continue;
+    if (d.rider) continue;      // silenced for riding on a fleet router: not one itself, it passes nothing on
     if ((now - d.lastSeen) >= ENCOUNTER_GAP_MS) continue;
     if (macMatches(d.mac, mac) || macsAreSiblings(d.mac, mac)) return d.label ? d.label : FLEET_EMERGENCY;
   }
@@ -2688,6 +2718,10 @@ static void applyQuietCap(TrackedDevice& d, uint32_t now, bool site) {
   d.quietSite = site;
   if (d.tier == TIER_LOW) {
     d.tier = TIER_ECHO;          // already announced as LOW: the heartbeat just stops
+    // ... and when the cap is lifted (it came along) its return to MAYBE is a
+    // new alert. The announced tier stayed at MAYBE, so one that had beeped
+    // before the GPS had a fix came along without a sound.
+    if (d.announcedTier > d.tier) d.announcedTier = d.tier;
     if (detLogReady()) printDeviceLine("[DET] QUIET", d, now);
   }
 }
@@ -2717,8 +2751,11 @@ static void announceDevice(TrackedDevice& d, uint32_t now) {
   if (d.quietCap) return;          // quiet-list router: logged and journaled, never heard
 
   // At a known police spot a MAYBE gets the POLICE sound (only the sound:
-  // the journal still says what it matched).
-  const uint8_t sound = (tier == TIER_LOW && atPoliceSpot) ? static_cast<uint8_t>(TIER_HIGH) : tier;
+  // the journal still says what it matched). Only with a position behind it:
+  // the spot is left by position, so with the fix lost there (a parking deck,
+  // a tunnel) every MAYBE sounded as POLICE until a fix came back, anywhere.
+  const uint8_t sound = (tier == TIER_LOW && atPoliceSpot && gpsFixFresh(now)) ? static_cast<uint8_t>(TIER_HIGH)
+                                                                                : tier;
   if (!alertSoundAllowed(d, sound)) {   // ALERT_SOUND: shown and logged, not heard
     d.soundOff = true;
     return;
@@ -4988,6 +5025,12 @@ static void wifiCapture(const uint8_t* payload, uint16_t sigLen, wifi_promiscuou
   // Not a static signature, but a known police unit or a device alerting now:
   // its data and other frames are wanted too (presence, signal strength).
   const bool watched = !prefixHit && !isGroupMac(header.addr2) && watchListHas(header.addr2);
+  // A join request to a router's extra network on a derived address, or to a
+  // router that is alerting now: loop() takes a hidden router's name from it.
+  // Nothing here looked at the address it is sent to, so it was dropped.
+  const bool joinToTracked = joinToDerivedAp(type == WIFI_PKT_MGMT, header.subtype, header.addr3) ||
+      (type == WIFI_PKT_MGMT && (header.subtype == 0x00 || header.subtype == 0x02) &&
+       !isGroupMac(header.addr3) && watchListHas(header.addr3));
   const uint32_t nowMs = millis();
 
   if (type == WIFI_PKT_MGMT) {
@@ -5064,7 +5107,8 @@ static void wifiCapture(const uint8_t* payload, uint16_t sigLen, wifi_promiscuou
       // silencing that one silences its sibling radios too.
       const bool fleetOnly = ignoredSsid && !prefixHit && !ssidHit && !watched &&
                              !parsed.remoteId && parsed.wpsMatch == nullptr;
-      if (!prefixHit && !ssidHit && !ignoredSsid && !watched && !parsed.remoteId && parsed.wpsMatch == nullptr) {
+      if (!prefixHit && !ssidHit && !ignoredSsid && !watched && !joinToTracked && !parsed.remoteId &&
+          parsed.wpsMatch == nullptr) {
         bump(mgmtFramesFiltered);
         return;
       }
@@ -5293,13 +5337,20 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
         // a confirmed police unit is never silenced by a fleet router it talks through
         isKnownUnit(event.addr2) || (prefixMatch1 && isKnownUnit(event.addr1)) ||
         (prefixMatch3 && isKnownUnit(event.addr3));
-    if (!anyHigh) {
+    // Only a data frame or a join request shows that its two ends use one
+    // network. Any frame used to count, so one probe response from a school's
+    // access point silenced a patrol car's laptop, and one sent to a scanning
+    // fire engine's router silenced its sender (fleetFrameSilences...,
+    // airwatch_sigs.h). Such a frame is now judged like any other, below.
+    const bool tieFrame = event.frameType == WIFI_PKT_DATA || joinFrame;
+    if (!anyHigh && fleetFrameSilencesSender(tieFrame, isIgnoredFleetMac(event.addr2, now))) {
       // Rides on a silenced router: not its own fleet name, so no FLEET_SSID.
       const bool ownName = (event.frameType == WIFI_PKT_MGMT &&
                             (event.subtype == 0x08 || event.subtype == 0x05));
       if (prefixMatch2 || ssidMatch || wpsMatch)
         suppressDevice(event.addr2, riderLabel, event, ownName ? ssidText : nullptr,
                        prefixMatch2 ? REASON_PREFIX_LOW : 0, now);
+      if (!fleetFrameSilencesOthers(tieFrame)) return;   // from the fleet's router, but not traffic: only itself
       if (prefixMatch1) suppressDevice(event.addr1, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now);
       if (prefixMatch3) suppressDevice(event.addr3, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now);
       if (prefixMatch4) suppressDevice(event.addr4, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now);

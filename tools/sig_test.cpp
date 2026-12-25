@@ -141,6 +141,46 @@ int main(int argc, char** argv) {
         fail(0, std::string("prefix table: ") + t.label, "listed once", "listed twice");
   }
 
+  // What rides on a silenced fleet router (airwatch_sigs.h). A data frame or
+  // a join request ties both ends; any other management frame only a sender
+  // that is the fleet router itself.
+  {
+    // a probe response from a school's access point to a patrol car's laptop:
+    // the access point (the sender) stays silenced, the laptop is left alone
+    if (!fleetFrameSilencesSender(false, true)) fail(0, "fleet router's own management frame", "sender silenced", "not");
+    if (fleetFrameSilencesOthers(false)) fail(0, "probe response to a scanning device", "left alone", "silenced");
+    // a probe response from a patrol car's router to a scanning fire engine's router
+    if (fleetFrameSilencesSender(false, false))
+      fail(0, "management frame sent to a fleet router", "sender left alone", "silenced");
+    // traffic through the fire engine's router, either way, and a join to it: both ends
+    if (!fleetFrameSilencesSender(true, false) || !fleetFrameSilencesSender(true, true) ||
+        !fleetFrameSilencesOthers(true))
+      fail(0, "traffic through a fleet router", "both ends silenced", "not");
+    // a rider is let go half a minute after its last traffic, once the router has gone too
+    constexpr uint32_t GAP = 30000;
+    if (riderLetGo(GAP - 1, false, GAP)) fail(0, "rider tied 29.999 s ago", "still silenced", "let go");
+    if (!riderLetGo(GAP, false, GAP)) fail(0, "rider tied 30 s ago, router gone", "let go", "still silenced");
+    // a fire engine's laptop that is idle while the engine's router is still heard stays silenced
+    if (riderLetGo(20 * GAP, true, GAP)) fail(0, "idle rider, its router still heard", "still silenced", "let go");
+    std::printf("fleet riders: a scan answer ties nobody, traffic ties both ends, a rider is let go with its router\n");
+  }
+
+  // Capture filter: a join request to a router's extra network on a derived
+  // address passes (its hidden name comes from it); other frames and other
+  // addresses are not let through by this rule.
+  {
+    const uint8_t extra[6]  = {0x02, 0x30, 0x44, 0x12, 0x34, 0x50};   // next to a Cradlepoint 00:30:44:...
+    const uint8_t base[6]   = {0x00, 0x30, 0x44, 0x12, 0x34, 0x50};   // (passes by its static prefix, not this rule)
+    const uint8_t phone[6]  = {0x02, 0x11, 0x22, 0x33, 0x44, 0x55};   // some other network on a random address
+    const uint8_t group[6]  = {0x03, 0x30, 0x44, 0x12, 0x34, 0x50};
+    if (!joinToDerivedAp(true, 0x00, extra) || !joinToDerivedAp(true, 0x02, extra))
+      fail(0, "join / rejoin to 02:30:44:12:34:50", "passes", "dropped");
+    if (joinToDerivedAp(true, 0x04, extra) || joinToDerivedAp(true, 0x08, extra) || joinToDerivedAp(false, 0x00, extra))
+      fail(0, "other frames to 02:30:44:12:34:50", "not by this rule", "passes");
+    if (joinToDerivedAp(true, 0x00, base) || joinToDerivedAp(true, 0x00, phone) || joinToDerivedAp(true, 0x00, group))
+      fail(0, "join to an address that is no router's extra network", "not by this rule", "passes");
+  }
+
   // Random locally administered addresses (phones' private addresses, most
   // virtual networks): how often a derived-BSSID match fires. It must stay
   // rare - before match-1's fix the Cradlepoint rule alone matched ~1 in 3,100.

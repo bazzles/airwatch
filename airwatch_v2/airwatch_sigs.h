@@ -367,3 +367,52 @@ static uint8_t matchBleNameMask(const char* upperName) {
       mask |= static_cast<uint8_t>(1U << i);
   return mask;
 }
+
+// ---- What rides on a silenced fleet router ----
+// A device silenced as a Fire / EMS / other fleet is one of two things:
+//  - the fleet's router: it gave a fleet name, a device joined it under one,
+//    or it is another radio of such a router. It stays silenced while it is
+//    heard, and what rides on it is silenced with it.
+//  - a rider: a laptop, camera or radio seen to use that router. It is
+//    silenced on the router's word only, so it silences nothing itself, and
+//    its silence ends when the router has gone (riderLetGo below).
+// Every silenced device used to count as a fleet router, and any frame as
+// riding. So a patrol car's laptop that got one probe response from a school's
+// access point (every access point in earshot answers a scan) was silenced,
+// silenced its own router with its next frame, and both stayed silenced for as
+// long as they were heard: each frame of theirs silenced them again.
+
+// A frame that touches a silenced fleet router (not police by anything in it):
+// is its sender silenced too?
+// tieFrame: a data frame or a join request. Only those show that the two ends
+// use one network. Any other management frame (a probe response, a beacon)
+// says so only about a sender that is the fleet router itself or a radio of
+// it; sent TO a fleet router by something else, it says nothing: a fire
+// engine's router scanning got an answer from the patrol car's router, and
+// that answer silenced the patrol car.
+static inline bool fleetFrameSilencesSender(bool tieFrame, bool senderIsFleetRouter) {
+  return tieFrame || senderIsFleetRouter;
+}
+// ... and the devices it is addressed to or through? Only on a tie frame: an
+// answer to a scan does not show that the scanning device rides on that router.
+static inline bool fleetFrameSilencesOthers(bool tieFrame) { return tieFrame; }
+
+// A rider is let go (tracked afresh, as a new encounter) once it has not been
+// seen using a fleet router for gapMs and the router it was seen with is no
+// longer heard. While that router is in range it stays silenced, however
+// rarely its own traffic is heard: a fire engine's laptop does not start to
+// beep because it was idle for half a minute.
+static inline bool riderLetGo(uint32_t tiedAgoMs, bool routerStillHeard, uint32_t gapMs) {
+  return tiedAgoMs >= gapMs && !routerStillHeard;
+}
+
+// Capture filter: a join request (association 0x00 / reassociation 0x02)
+// addressed to a router's extra network on a derived address (02:30:44:...
+// next to the Cradlepoint 00:30:44:...). The filter looked at static prefixes
+// only, which a derived address does not have, so the frame that gives such a
+// router's hidden name was dropped while the same request to the router's base
+// address passed. addr3 of a join request is the router's address, never a
+// phone's random one.
+static inline bool joinToDerivedAp(bool mgmtFrame, uint8_t subtype, const uint8_t addr3[6]) {
+  return mgmtFrame && (subtype == 0x00 || subtype == 0x02) && matchDerivedApPrefix(addr3) != nullptr;
+}
