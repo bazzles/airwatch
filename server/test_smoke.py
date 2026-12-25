@@ -1897,9 +1897,16 @@ with tempfile.TemporaryDirectory() as d:
     _s.ingest_all()
     assert any("damaged" in x for x in _said) and len(_s.marks()) == 1, _said
     del os.environ["AIRWATCH_DB"]
-for _mac, _addr, _units in (("58:11:22:33:44:55", "random", 0),       # second digit 8: looked like a fixed address
-                            ("5A:11:22:33:44:55", "random", 0),
-                            ("58:11:22:33:44:55", "public", 1)):
+# _where: the mark's own device line says addr=, or only the full record does (the
+# press came after the device line was gone, or it was lost), or nothing does
+for _mac, _addr, _where, _units in (("58:11:22:33:44:55", "random", "mark", 0),   # second digit 8: looked like a fixed address
+                                    ("5A:11:22:33:44:55", "random", "mark", 0),
+                                    ("58:11:22:33:44:55", "public", "mark", 1),
+                                    ("58:11:22:33:44:55", "random", "seen", 0),
+                                    ("5A:11:22:33:44:55", "public", "seen", 1),
+                                    ("00:25:DF:11:22:33", "public", "seen", 1),
+                                    ("00:25:DF:11:22:33", None, None, 1),         # a maker's address, no addr= anywhere: still a unit
+                                    ("5A:11:22:33:44:55", None, None, 0)):
     with tempfile.TemporaryDirectory() as d:
         os.environ["AIRWATCH_DB"] = os.path.join(d, "ku.db")
         day = os.path.join(d, "2026-12-21")
@@ -1907,16 +1914,23 @@ for _mac, _addr, _units in (("58:11:22:33:44:55", "random", 0),       # second d
         with open(os.path.join(day, "1_drive7_marks.log"), "w") as f:
             f.write('#MARK drive=7 mark=1 saw=POLICE type=DURING_ALERT uptime=600s heard=1 obs_dropped=0 '
                     'time=2026-12-21T12:00:00Z lat=40.50000 lon=-75.50000 mph=30 alerting=LOW lead="Motorola Sol BLE"\n'
-                    f'BLE  {_mac} addr={_addr} rssi=-60 secs=30 ago=100ms first=30000ms cid=0008\n'
+                    + (f'BLE  {_mac} addr={_addr} rssi=-60 secs=30 ago=100ms first=30000ms cid=0008\n' if _where == "mark" else "") +
                     f'ALERT {_mac} tier=LOW src=BLE rssi=-60 ago=500ms seen=9 in_range_for=40s beeped=yes '
                     'label="Motorola Sol BLE" best=-60 why=[CID_LO|]\n')
         with open(os.path.join(day, "1_drive7_alerts.log"), "w") as f:
             f.write(f'A drive=7 up=600 time=2026-12-21T12:00:00Z tier=LOW src=BLE mac={_mac} best=-60 dur=120 seen=9 '
                     'label="Motorola Sol BLE" at=40.50000,-75.50000 from=40.50000,-75.50000 to=40.52000,-75.50000 '
                     'mph=30 why=[CID_LO|]\n')
+        if _where == "seen":
+            with open(os.path.join(day, "1_drive7_seen.log"), "w") as f:
+                f.write('#SEEN drive=7 n=1 uptime=700s time=2026-12-21T12:01:00Z lat=40.50000 lon=-75.50000\n'
+                        f'BLE  {_mac} addr={_addr} best=-60 start=560 dur=120 best_at=590\n')
         _s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
         _s.ingest_all()
-        assert [u["mac"] for u in _s.known_units()] == [_mac] * _units, (_mac, _addr, _s.known_units())
+        if _where == "seen":
+            with _s.db() as _c:
+                assert _c.execute("SELECT COUNT(*) FROM seen WHERE mac=? AND addr=?", (_mac, _addr)).fetchone()[0] == 1
+        assert [u["mac"] for u in _s.known_units()] == [_mac] * _units, (_mac, _addr, _where, _s.known_units())
         del os.environ["AIRWATCH_DB"]
 print("index fixes: capture health of every drive, samples keep their own answer, changing Bluetooth addresses, a damaged index")
 

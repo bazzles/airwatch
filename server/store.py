@@ -2048,17 +2048,21 @@ class Store:
                 last[r["mac"]] = max(filter(None, (last.get(r["mac"]), r["time"])), default=None)
                 if r["ssid"]:
                     ssid[r["mac"]] = r["ssid"]
-            public_ble = {r["mac"] for r in c.execute(f"SELECT DISTINCT mac FROM lines WHERE mac IN ({q}) AND kind='BLE' "
-                                                      "AND addr='public'", list(seen))}
             # A Bluetooth random address is marked by addr= in the log, not by the Wi-Fi
             # "locally administered" bit is_random() tests: half of them passed as fixed
             # addresses and one that led a single police press became a known unit, though
-            # it changes and is never heard again. Heard over Bluetooth and never logged
-            # as a public address: a changing one.
+            # it changes and is never heard again. What the log says wins, from a mark's
+            # device line or from the full record; an alert heard over Bluetooth with no
+            # addr= anywhere (pressed after the device line was gone, or it was lost) is
+            # judged by is_random() as before, so a real unit with a maker's address is
+            # not dropped for want of that line.
+            public_ble = {r["mac"] for r in c.execute(
+                f"SELECT DISTINCT mac FROM lines WHERE mac IN ({q}) AND kind='BLE' AND addr='public' "
+                f"UNION SELECT DISTINCT mac FROM seen WHERE mac IN ({q}) AND kind='BLE' AND addr='public'", list(seen) * 2)}
             ble_random = {r["mac"] for r in c.execute(
-                f"SELECT DISTINCT mac FROM lines WHERE mac IN ({q}) AND ((kind='BLE' AND addr IS NOT NULL "
-                "AND addr != 'public') OR (kind IN ('ALERT','EARLIER') AND src='BLE')) "
-                f"UNION SELECT DISTINCT mac FROM alerts WHERE mac IN ({q}) AND src='BLE'", list(seen) * 2)}
+                f"SELECT DISTINCT mac FROM lines WHERE mac IN ({q}) AND kind='BLE' AND addr IS NOT NULL AND addr != 'public' "
+                f"UNION SELECT DISTINCT mac FROM seen WHERE mac IN ({q}) AND kind='BLE' AND addr IS NOT NULL "
+                "AND addr != 'public'", list(seen) * 2)}
         out = []
         for mac, mids in seen.items():
             if mac in bad or mac.upper() in forget or ((is_random(mac) or mac in ble_random) and mac not in public_ble):
