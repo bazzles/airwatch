@@ -1498,8 +1498,40 @@ with tempfile.TemporaryDirectory() as d:
         assert _secret not in _out and "<" in _out and "secrets.h:2:29: " in _out, (_def, _out)
     # ... while a setting that is a number, a switch or another setting's name leaves the text alone
     _txt = "sketch.ino:1500: error: 'true' default 115200 37.12345f LED_BUILTIN OTHER and the car's own name"
-    assert _bm.scrub(_txt, b'#define A true\n#define B 115200\n#define C 37.12345f\n#define D LED_BUILTIN\n#define E OTHER\n'
-                     b'#define OTHER default\n#define F "good-value" // the car\'s own name\n') == _txt
+    assert _bm.scrub(_txt, b'#define A true\n#define AUTO_UPDATE 115200\n#define HOME_LAT 37.12345f\n#define OLED_TALL LED_BUILTIN\n'
+                     b'#define OLED_FLIP OTHER\n#define OTHER default\n#define F "good-value" // the car\'s own name\n') == _txt
+    # which setting it is decides that, not what the value looks like: a password of digits, a
+    # token in capitals or in hex with the quotes forgotten is the commonest mistake of all
+    for _def, _shown, _secrets in (
+            (b'#define HOME_WIFI_PASSWORD  48151623\n', "2 | #define HOME_WIFI_PASSWORD  48151623\nerror: invalid conversion from 'int' (48151623)", ["48151623"]),
+            (b'#define HOME_WIFI_PASSWORD 0048151623   // home\n', "error: invalid digit \"8\" in octal constant 0048151623", ["48151623"]),
+            (b'#define UPLOAD_TOKEN A1B2C3D4E5F6A7B8\n', "error: 'A1B2C3D4E5F6A7B8' was not declared in this scope", ["A1B2C3"]),
+            (b'#define UPLOAD_TOKEN 0x9f8e7d6c5b4a\n', "error: invalid conversion from 'long int' 0x9f8e7d6c5b4a", ["9f8e7d"]),
+            (b'#define HOME_WIFI_PASSWORD SUNFLOWER\n', "error: 'SUNFLOWER' was not declared in this scope", ["SUNFLOWER"]),
+            (b'#define ROAD_AP_PASSWORD default\n', "2 | #define ROAD_AP_PASSWORD default", ["default"]),
+            (b'#define MY_OWN_SETTING 48151623\n', "note: in expansion of 48151623", ["48151623"]),      # a name not known here
+            # without quotes the compiler reads code, and names it piece by piece
+            (b'#define HOME_WIFI_PASSWORD correct-horse-battery\n',
+             "error: 'correct' was not declared\nerror: 'horse' was not declared\nerror: 'battery' was not declared", ["correct", "horse", "battery"]),
+            (b'#define HOME_WIFI_PASSWORD \xe2\x80\x9ccorrect-horse-battery\xe2\x80\x9d\n',
+             "error: extended character \u201c is not valid\nerror: 'correct' was not declared\nerror: 'battery' was not declared", ["correct", "battery"]),
+            (b'#define UPLOAD_URL http://192.0.2.7:8077/upload\n', "2 | #define UPLOAD_URL http://192.0.2.7:8077/upload", ["192.0.2.7", "8077"]),
+            # lines that are no well-formed #define: no space after the name, the value on the next
+            # line, the directive mistyped, the value declared, a line that names no setting at all
+            (b'#define HOME_WIFI_PASSWORD"correct-horse-battery\n', '2 | #define HOME_WIFI_PASSWORD"correct-horse-battery', ["horse"]),
+            (b'#define HOME_WIFI_PASSWORD  \\\n   "correct-horse-battery\n', '3 |    "correct-horse-battery', ["horse"]),
+            (b'#define HOME_WIFI_PASSWORD  \\\r\n   48151623\r\n', "3 |    48151623", ["48151623"]),
+            (b'#defin HOME_WIFI_PASSWORD "correct-horse-battery"\n', '2 | #defin HOME_WIFI_PASSWORD "correct-horse-battery"', ["horse"]),
+            (b'#defin HOME_WIFI_PASSWORD 48151623\n', "2 | #defin HOME_WIFI_PASSWORD 48151623", ["48151623"]),
+            (b'const char* HOME_WIFI_PASSWORD = "correct-horse-battery;\n', '2 | const char* HOME_WIFI_PASSWORD = "correct-horse-battery;', ["horse"]),
+            (b'const char* pw = "correct-horse-battery;\n', 'missing terminating " character: "correct-horse-battery;', ["horse"])):
+        _out = _bm.scrub("secrets.h:2:29: " + _shown, b'#define HOME_WIFI_SSID "a-network"\n' + _def)
+        assert not [x for x in _secrets if x in _out] and "<" in _out and "secrets.h:2:29: " in _out, (_def, _out)
+    # ... and the two lists of settings are secrets.example.h's: a text setting added there
+    # and not here would have its number or capitals let through again
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "airwatch_v2", "secrets.example.h"), encoding="utf-8") as _f:
+        for _n, _v in re.findall(r"^\s*(?://\s*)?#define\s+(\w+)\s+(\S)", _f.read(), re.M):
+            assert (_n in _bm._TEXT) if _v == '"' else (_bm._NUMERIC.fullmatch(_n) and _n not in _bm._TEXT), _n
     # cut to its last 1,500 characters only after that: a token lying across the cut kept its end
     _tok = "0123456789abcdef" * 3
     with open(os.path.join(d, "fails.sh"), "w") as _f:
@@ -1976,6 +2008,67 @@ with tempfile.TemporaryDirectory() as d:
     _s.ingest_all()
     assert sum("rebuilding from" in x for x in _said) == 1 and any("rebuilt from 38 upload" in x for x in _said), _said
     assert {m["drive"] for m in _s.marks()} == {7, 50, 51} and not _s.unread and len(_s.journal()["alerts"]) == 0
+    # the Journal being worked out when an upload meets the damage: it holds one connection and
+    # asks fixed() for a second. Held back for the rebuild, it kept the first open, the rebuild
+    # waited for that, and for 30 s nothing answered; then the file went from under it
+    import threading as _th, time as _tm
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=_said.append)
+    _s.ingest_all()
+    _spoil("files")
+    _said.clear()
+    _in, _fixed, _got = _th.Event(), _s.fixed, {}
+    def _held(*a, **k):                       # timing only: the second connection is asked for once the rebuild has begun
+        _in.set()
+        _t = _tm.monotonic()
+        while not _s._rebuilding and _tm.monotonic() - _t < 5:
+            _tm.sleep(0.01)
+        return _fixed(*a, **k)
+    def _read():
+        try:
+            _got["alerts"] = len(_s.journal()["alerts"])
+        except Exception as e:
+            _got["alerts"] = repr(e)
+    _s.fixed = _held
+    _r = _th.Thread(target=_read)
+    _r.start()
+    assert _in.wait(10)
+    with open(os.path.join(day, "5_drive52_marks.log"), "w") as f:
+        f.write('#MARK drive=52 mark=1 saw=NOTHING type=NO_ALERT uptime=900s heard=0 time=2026-12-22T15:00:00Z\n')
+    _t0 = _tm.monotonic()
+    assert _s.ingest(os.path.join(day, "5_drive52_marks.log")) in (0, 1)
+    _r.join(20)
+    _s.fixed = _fixed
+    assert _tm.monotonic() - _t0 < 10 and not _r.is_alive() and _got == {"alerts": 0}, (_tm.monotonic() - _t0, _got)
+    assert sum("rebuilding from" in x for x in _said) == 1 and not _s.unread, _said
+    assert {m["drive"] for m in _s.marks()} == {7, 50, 51, 52} and _s._open == 0
+    # ... and a reader that does not finish in time keeps its file: the index is left as it is,
+    # said, the upload is named, and the next upload (the reader gone by then) rebuilds it
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=_said.append)
+    _s.ingest_all()
+    _s.REBUILD_WAIT_S = 0.3
+    _spoil("files")
+    _said.clear()
+    _in, _go = _th.Event(), _th.Event()
+    def _slow():
+        with _s.db():
+            _in.set()
+            _go.wait(20)
+    _r = _th.Thread(target=_slow)
+    _r.start()
+    assert _in.wait(10)
+    _ino = os.stat(os.environ["AIRWATCH_DB"]).st_ino
+    with open(os.path.join(day, "6_drive53_marks.log"), "w") as f:
+        f.write('#MARK drive=53 mark=1 saw=NOTHING type=NO_ALERT uptime=900s heard=0 time=2026-12-22T16:00:00Z\n')
+    assert _s.ingest(os.path.join(day, "6_drive53_marks.log")) == 0 and len(_s.unread) == 1
+    assert os.stat(os.environ["AIRWATCH_DB"]).st_ino == _ino and not _s._rebuilding and not _s._rebuilt
+    assert any("still being read" in x for x in _said) and not any("rebuilding from" in x for x in _said), _said
+    _go.set()
+    _r.join(10)
+    with open(os.path.join(day, "7_drive54_marks.log"), "w") as f:
+        f.write('#MARK drive=54 mark=1 saw=NOTHING type=NO_ALERT uptime=900s heard=0 time=2026-12-22T17:00:00Z\n')
+    assert _s.ingest(os.path.join(day, "7_drive54_marks.log")) in (0, 1)
+    assert sum("rebuilding from" in x for x in _said) == 1 and not _s.unread, (_said, _s.unread)
+    assert {m["drive"] for m in _s.marks()} == {7, 50, 51, 52, 53, 54}
     del os.environ["AIRWATCH_DB"]
 # _where: the mark's own device line says addr=, or only the full record does (the
 # press came after the device line was gone, or it was lost), or nothing does

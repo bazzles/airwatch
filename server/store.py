@@ -832,6 +832,7 @@ class Store:
         self._open = 0                    # connections open right now (db)
         self._rebuilding = False          # the index file is being replaced: db() waits
         self._rebuilt = False             # ... which happens once per run (_rebuild)
+        self._mine = threading.local()    # .n: connections this thread has open (db)
         v, damaged = None, ""
         if os.path.exists(self.path):
             c = sqlite3.connect(self.path)
@@ -885,10 +886,19 @@ class Store:
 
     @contextlib.contextmanager
     def db(self):
-        """A connection that commits (or rolls back) and is always closed."""
+        """A connection that commits (or rolls back) and is always closed.
+
+        A thread that has one open already is let in while the index is being
+        replaced: the Journal keeps its connection while it asks fixed() and
+        moves(), each with one of their own, and held back here it never closed
+        the first - the rebuild waited for it, it waited for the rebuild, and
+        every page and upload waited behind both until the rebuild gave up."""
+        depth = getattr(self._mine, "n", 0)
         with self._conn_cv:
-            self._conn_cv.wait_for(lambda: not self._rebuilding)
+            if not depth:
+                self._conn_cv.wait_for(lambda: not self._rebuilding)
             self._open += 1
+        self._mine.n = depth + 1
         try:
             c = sqlite3.connect(self.path, timeout=30)
             c.row_factory = sqlite3.Row
@@ -898,6 +908,7 @@ class Store:
             finally:
                 c.close()
         finally:
+            self._mine.n = depth
             with self._conn_cv:
                 self._open -= 1
                 self._conn_cv.notify_all()
@@ -911,20 +922,31 @@ class Store:
         index may be healthy and is kept."""
         return type(e) is sqlite3.DatabaseError
 
+    REBUILD_WAIT_S = 30                       # how long a rebuild waits for the readers to finish
+
     def _rebuild(self, why):
         """The index turned out damaged while running: a new one from the
         uploads, as at a start. Once per run - a disk that damages the new one
         too is not mended by building a third - and True when it was done now.
         The old file goes only when no connection is left on it: one closing
         afterwards would tidy away the write-ahead file by its name, which by
-        then is the new index's."""
+        then is the new index's. So if one is still open after the wait, the
+        file stays and so does the damage, for the next upload or start to
+        try again (None: not done, and not counted as this run's one go)."""
         with self.lock:                       # nothing is being written
             if self._rebuilt:
                 return False
-            self._rebuilt = True
             with self._conn_cv:
                 self._rebuilding = True       # nobody new comes in; those inside finish
-                self._conn_cv.wait_for(lambda: self._open == 0, 30)
+                # (a connection of this thread's own would never close while it waits here)
+                free = self._conn_cv.wait_for(lambda: self._open <= getattr(self._mine, "n", 0), self.REBUILD_WAIT_S)
+                if not free or self._open:
+                    self._rebuilding = False
+                    self._conn_cv.notify_all()
+                    self.log(f"index: {os.path.basename(self.path)} is damaged ({why}) but still being read: "
+                             "left as it is, to be rebuilt at the next upload or start")
+                    return None
+            self._rebuilt = True
             try:
                 self.log(f"index: {os.path.basename(self.path)} is damaged ({why}), rebuilding from the uploads")
                 self._remove()
@@ -997,7 +1019,7 @@ class Store:
             if not self._is_damage(e):
                 raise
             fixed = 0
-            if not self._rebuild(str(e)):
+            if self._rebuild(str(e)) is False:
                 self.log(f"index: still damaged after rebuilding it ({e}): is the disk it is on failing?")
         if fixed:
             self.log(f"index: {fixed} quiet alert(s) given their own label back (was \"{QUIET_PLACEHOLDER}\")")
