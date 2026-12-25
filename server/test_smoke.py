@@ -1443,6 +1443,37 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     assert s9.known_units() == [], s9.known_units()
     del os.environ["AIRWATCH_DB"]
 print("review server: grid = brute force, one computation per key, nothing-there weighed against confirmations")
+# "Nothing there" is about what was alerting at the press: an alert that had ended
+# before it (EARLIER: a camera passed a mile back) is no false alarm, on the
+# Scorecard or under "Alerted on 2+ drives". It still counts for a police press.
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "ended.db")
+    day = os.path.join(d, "2026-12-01")
+    os.makedirs(day)
+    _C, _A = "00:30:44:68:00:01", "00:25:DF:68:00:02"
+    _lab = {_C: "Cradlepoint R1900", _A: "Axon Fleet/Body"}
+    _marks, _als = [], []
+    for _drv, _saw in ((60, "NOTHING"), (61, "NOTHING"), (62, "POLICE")):
+        _marks.append(f'#MARK drive={_drv} mark=1 saw={_saw} type=DURING_ALERT uptime=600s heard=2 obs_dropped=0 '
+                      f'time=2026-12-0{_drv - 59}T17:30:00Z lat=40.50000 lon=-75.50000 mph=30 alerting=LOW '
+                      f'lead="{_lab[_C]}"\n')
+        for _k, _m, _ago in (("ALERT", _C, 500), ("EARLIER", _A, 80000)):
+            _marks.append(f'{_k} {_m} tier=LOW src=WIFI rssi=-61 ch=6 ago={_ago}ms seen=9 in_range_for=40s '
+                          f'beeped=yes shown=yes label="{_lab[_m]}" best=-61 why=[PRF_LO|]\n')
+            _als.append(f'A drive={_drv} up=500 time=2026-12-0{_drv - 59}T17:28:00Z tier=LOW src=WIFI mac={_m} best=-60 '
+                        f'ch=6 dur=40 seen=9 label="{_lab[_m]}" why=[PRF_LO|]\n')
+    with open(os.path.join(day, "1_drive60_marks.log"), "w") as f:
+        f.write("".join(_marks))
+    with open(os.path.join(day, "2_drive60_alerts.log"), "w") as f:
+        f.write("".join(_als))
+    se = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    se.ingest_all()
+    _sc = {r["label"]: (r["confirmed"], r["false"], r["hit_presses"], r["false_presses"], r["hit_rate"]) for r in se.scorecard()}
+    assert _sc == {_lab[_C]: (1, 2, 1, 2, 33), _lab[_A]: (1, 0, 1, 0, 100)}, _sc
+    _rp = {e["mac"]: ([p["said"] for p in e["drives"]], e["confirmed"], e["false"]) for e in se.repeat()["alerting"]}
+    assert _rp == {_C: (["false", "false", "hit"], 1, 2), _A: (["none", "none", "hit"], 1, 0)}, _rp
+    del os.environ["AIRWATCH_DB"]
+print("review server: an alert that had ended before a nothing-there press is not a false alarm")
 # Quiet rows the old firmware labelled "Cradlepoint E-series": they get the
 # device's own label back (from its alerts that were not quiet, and from mark
 # lines), also when that label arrives in a later upload; a real E-series

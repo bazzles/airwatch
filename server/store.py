@@ -1921,11 +1921,15 @@ class Store:
                 return e
             for a in c.execute(f"SELECT mac, drive, label, ssid, tier FROM alerts WHERE tier IN {BEEP_SQL}"):
                 dev(a["mac"], a["label"], a["ssid"], a["tier"])["drives"].setdefault(a["drive"], set())
-            for l in c.execute(f"SELECT mark_id, mac, label, ssid, tier FROM lines WHERE kind IN ('ALERT','EARLIER') "
+            for l in c.execute(f"SELECT mark_id, kind, mac, label, ssid, tier FROM lines WHERE kind IN ('ALERT','EARLIER') "
                                f"AND tier IN {BEEP_SQL} AND {SHOWN_SQL}"):
                 m = marks.get(l["mark_id"])
                 if m:
-                    dev(l["mac"], l["label"], l["ssid"], l["tier"])["drives"].setdefault(m["drive"], set()).add(m["kind"])
+                    said = dev(l["mac"], l["label"], l["ssid"], l["tier"])["drives"].setdefault(m["drive"], set())
+                    # "nothing there" is about what was alerting at the press, not
+                    # an alert that had ended before it (EARLIER)
+                    if not (m["kind"] == "false" and l["kind"] == "EARLIER"):
+                        said.add(m["kind"])
             alerting = []
             for e in by_mac.values():
                 if len(e["drives"]) < 2:
@@ -3011,10 +3015,12 @@ class Store:
                     e["moved"].append(a["moved"])
             # only lines that actually made a sound: silenced Fire/EMS and quiet routers
             # can't be a false alarm (or a confirmation)
-            for l in c.execute("SELECT mark_id, label, tier, why, src, best, rssi FROM lines WHERE kind IN ('ALERT','EARLIER') "
+            # A confirmation may be an alert that had ended just before the press
+            # (EARLIER, a late press); a false alarm only one still alerting at it
+            for l in c.execute("SELECT mark_id, kind, label, tier, why, src, best, rssi FROM lines WHERE kind IN ('ALERT','EARLIER') "
                                f"AND tier IN ('HIGH','LOW','ECHO') AND {SHOWN_SQL}"):
                 m = marks.get(l["mark_id"])
-                if m and m["kind"] in ("hit", "false"):
+                if m and (m["kind"] == "hit" or (m["kind"] == "false" and l["kind"] == "ALERT")):
                     e = row(l["label"], l["tier"], evidence(l["why"], l["src"], l["best"] if l["best"] is not None else l["rssi"]))
                     if enc[m["id"]] not in e[m["kind"]]:
                         e[m["kind"]].add(enc[m["id"]])      # one encounter, however many presses
