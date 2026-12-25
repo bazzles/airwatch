@@ -2828,6 +2828,17 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # ... and says so after the scrubbing of compiler output: an #error holds no setting to hide
     _out = _bm.scrub('secrets.h:4:2: error: #error "cars/accord.h: a /* comment is never closed"', _cs)
     assert "a /* comment is never closed" in _out and "<secrets.h>" not in _out, _out
+    # a file saved "UTF-8 with BOM": the mark is no part of the first line. A #define there was
+    # dropped, and the car was built with secrets.h's value while the builder said "built"
+    _bom = b"\xef\xbb\xbf"
+    _cs = _bm.car_secrets(b"#define ENABLE_LINK 1\n", "accord", _bom + b"#define ENABLE_LINK 0\n#define OLED_TALL 0\n")
+    assert b"#undef ENABLE_LINK\n#define ENABLE_LINK 0\n" in _cs, _cs
+    # ... and in secrets.h a first line is scrubbed as what it is: a define keeps its value hidden
+    # without quotes, and a comment that names a setting hides none of the compiler's words
+    _out = _bm.scrub("error: 'abcdwxyz' was not declared", _bom + b"#define MY_KEY abcdwxyz\n")
+    assert _out == "error: '<MY_KEY>' was not declared", _out
+    _out = _bm.scrub("error: your network is down", _bom + b"// HOME_WIFI_SSID is your network\n")
+    assert _out == "error: your network is down", _out
     # a secrets.h that is a folder (Docker made it: the file was missing at the first start) is
     # reported as that, with what to do; a missing file still says "no secrets.h". Neither builds anything.
     _bkeep = (_bm.SECRETS, _bm.OUT)

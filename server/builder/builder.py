@@ -181,6 +181,9 @@ _TEXT = frozenset(
 # ... and the ones that are a number or a switch, where a number is no secret.
 _NUMERIC = re.compile(r"HOME_LAT|HOME_LON|AUTO_UPDATE|ALERT_SOUND|ENABLE_LINK|OLED_[A-Z0-9_]+")
 _QUOTED = rb'"((?:[^"\\]|\\.)*)"'
+# What "UTF-8 with BOM" puts before a file's first line. The compiler skips it;
+# the line-by-line reading here has to as well.
+_BOM = b"\xef\xbb\xbf"
 
 
 def _plain(value, name, names):
@@ -212,7 +215,7 @@ def _settings(secrets):
     are #error lines, which set nothing: hiding the builder's own one would
     hide why the build failed."""
     out = []
-    for line in re.sub(rb"\\\r?\n", b" ", secrets or b"").splitlines():
+    for line in re.sub(rb"\\\r?\n", b" ", (secrets or b"").removeprefix(_BOM)).splitlines():
         line = line.strip()
         if not line or line.startswith(b"//") or re.match(rb"#[ \t]*error\b", line):
             continue
@@ -377,6 +380,7 @@ def car_secrets(secrets, car, text):
     file's name: the receiver serves this build to the board that asks for that
     car."""
     lines = [b"", b"// ---- car: " + car.encode() + b" (cars/" + car.encode() + b".h) ----"]
+    text = text.removeprefix(_BOM)                 # or a #define on the first line is not seen
     text = text.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
     text = text.replace(b"\\\n", b" ")             # a "\\"-continued #define is one line
     unclosed = []
