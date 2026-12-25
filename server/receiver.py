@@ -364,12 +364,24 @@ def body_int(v):
 def body_text(v):
     """A text field of a page request's JSON body: a string, or left out.
     ValueError for anything else: a list or an object was saved as Python
-    writes it out ("{'a': 1}")."""
+    writes it out ("{'a': 1}"). Also for text that cannot be written to a file:
+    JSON may hold half of a character pair on its own ("\\ud800"), and the write
+    failed after the notes file had been opened, leaving it empty."""
     if v is None:
         return ""
     if not isinstance(v, str):
         raise ValueError("not text")
+    v.encode("utf-8")                   # UnicodeEncodeError is a ValueError
     return v
+
+
+def request_url(path):
+    """The address of a request, taken apart. One that cannot be (a "[" with no
+    "]" where a host name goes) is a bad request, 400, not an error of ours."""
+    try:
+        return urllib.parse.urlparse(path)
+    except ValueError:
+        raise BadRequest("bad address") from None
 
 
 def answered(handler):
@@ -377,7 +389,10 @@ def answered(handler):
     error and the connection was closed without a status line, so the caller
     (a script, the MCP server) saw a network failure instead of a message. A
     bad number in the address is 400; anything else unforeseen is 500, and the
-    error still goes to the log. Once a reply has begun nothing can be added."""
+    error still goes to the log. Once a reply has begun nothing can be added.
+    Only an error of the connection itself (the client hung up, or stopped
+    reading) is left unanswered: a full disk or a folder that cannot be
+    written is an OSError too, and the client is still there to be told."""
     def run(self):
         self.replied = False
         try:
@@ -386,11 +401,14 @@ def answered(handler):
             if self.replied:
                 raise
             return self.reply(400, str(e))
-        except OSError:                 # the client went away: nobody to answer
+        except (ConnectionError, TimeoutError):   # the client went away: nobody to answer
             raise
         except Exception:
             if not self.replied:
-                self.reply(500, "the receiver failed on this request (its log says why)")
+                try:
+                    self.reply(500, "the receiver failed on this request (its log says why)")
+                except OSError:         # the client is gone as well: the error below is the one to log
+                    pass
             raise
     return run
 
@@ -1004,7 +1022,7 @@ class Handler(BaseHTTPRequestHandler):
     def drive_get(self):
         if not self.token_ok("drive number"):
             return
-        car = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("car", [""])[0]
+        car = urllib.parse.parse_qs(request_url(self.path).query).get("car", [""])[0]
         idx = car_index(car, create=False)            # a car not seen yet has no drives here
         last, at = drive_last(idx) if idx is not None else (0, 0)
         self.reply(200, f"last={last} at={at}\n")     # in the car's own numbering
@@ -1100,7 +1118,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---- upload from the board ----
     @answered
     def do_POST(self):
-        url = urllib.parse.urlparse(self.path)
+        url = request_url(self.path)
         if url.path == "/api/quiet":
             return self.quiet_post()
         if url.path == "/api/note":
@@ -1524,7 +1542,7 @@ class Handler(BaseHTTPRequestHandler):
 
     @answered
     def do_GET(self):
-        url = urllib.parse.urlparse(self.path)
+        url = request_url(self.path)
         if url.path == "/healthz":          # before the password: Docker's health check has none
             return self.reply(200, "ok zlib zblocks seen")  # compressed uploads, stored blocks, the full record
         if url.path == "/firmware":         # the board: token, not the page password

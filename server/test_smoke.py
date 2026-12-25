@@ -644,9 +644,12 @@ with tempfile.TemporaryDirectory() as d:
                            '{"drive":%s,"mark":1,"saw":"POLICE"}' % _big, '{"drive":7,"mark":%s,"saw":"POLICE"}' % _big,
                            '{"drive":[7],"mark":1,"saw":"POLICE"}', '{"drive":7.5,"mark":1,"saw":"POLICE"}',
                            '{"drive":-7,"mark":1,"saw":"POLICE"}', '{"drive":true,"mark":1,"saw":"POLICE"}',
-                           '{"drive":7,"mark":1,"saw":["POLICE"]}', '{"drive":7,"mark":1,"text":{"a":1}}')),
+                           '{"drive":7,"mark":1,"saw":["POLICE"]}', '{"drive":7,"mark":1,"text":{"a":1}}',
+                           # half a character pair: text no file can hold (it left an empty notes file)
+                           '{"drive":7,"mark":1,"text":"\\ud800"}', '{"drive":7,"mark":1,"saw":"\\udfff"}')),
             ("/api/cars", ('{"key":5,"name":"x"}', '{"key":["a"]}', '{"key":{"a":1}}', '{"key":true}',
-                           '{"key":"","name":5}', '{"key":"","owner":["x"]}')),
+                           '{"key":"","name":5}', '{"key":"","owner":["x"]}', '{"key":"","name":"\\ud800"}',
+                           '{"key":"\\ud800"}', '{"key":"","owner":"a\\udc00b"}')),
             ("/api/drive/delete", ('{"drive":1e400,"confirm":1}', '{"drive":7,"confirm":1e400}',
                                    '{"drive":%s,"confirm":%s}' % (_big, _big), '{"drive":7.9,"confirm":7.2}',
                                    '{"drive":[7],"confirm":[7]}', '{"drive":"7x","confirm":"7x"}')),
@@ -656,12 +659,24 @@ with tempfile.TemporaryDirectory() as d:
             ("/api/quiet", ('{"add":5}', '{"add":[1]}', '{"add":{"mac":"00:0B:A5:00:00:01","lat":1e400,"lon":2}}',
                             '{"add":{"mac":"00:0B:A5:00:00:01","lat":[1],"lon":2}}',
                             '{"add":{"mac":"00:0B:A5:00:00:01","lat":40.5,"lon":-75.5,"note":{"a":1}}}',
+                            '{"add":{"mac":"00:0B:A5:00:00:01","lat":1.5,"lon":2.5,"note":"\\ud800"}}',
+                            '{"add":{"mac":"\\ud800","lat":1.5,"lon":2.5}}',
                             '{"forget":5}', '{"keep":{"a":1}}', '{"unkeep":null}', '{"remove":["x"]}', '{"remove":null}'))):
         for _body in _bodies:
             assert _raw("POST", _path, _body) == 400, (_path, _body[:60])
     # ... and none of them changed anything
     assert _before == (receiver.quiet_read(), receiver.cars_read(), len(receiver.STORE.marks()),
                        sorted(os.listdir(os.path.join(d, "notes"))))
+    assert not os.path.exists(receiver.QUIET + ".tmp")             # nor left half a file behind
+    # an address that cannot be taken apart is a bad request, with or without the password
+    import socket as _socket
+    def _line(first):                               # http.client will not send such an address
+        with _socket.create_connection(("127.0.0.1", srv.server_port), timeout=10) as _s:
+            _s.sendall(first.encode() + b"\r\nX-AirWatch: 1\r\nContent-Length: 0\r\n\r\n")
+            return _s.makefile("rb").readline().split()[1:2]
+    for _method in ("GET", "POST"):
+        for _path in ("http://[x/", "http://[::1/api/summary"):
+            assert _line(f"{_method} {_path} HTTP/1.1") == [b"400"], (_method, _path)
     for _path in ("/api/track?drive=", "/api/mark?id=", "/api/journal?drive=", "/api/seen?drive=", "/api/drops?drive=",
                   "/api/homelog?drive=", "/api/marks?drive=", "/api/marks?mark=", "/api/seen?drive=7&limit="):
         for _v in (_big, "-" + _big, _huge, "-5"):
@@ -695,6 +710,36 @@ with tempfile.TemporaryDirectory() as d:
         _ti.sleep(0.02)
     srv.handle_error = _err
     assert _failed == [ZeroDivisionError] and _raw("GET", "/api/summary") == 200
+    # A file error (a full disk, a folder that cannot be written) is one of those: the
+    # client is still there. Only when the connection itself failed is nobody answered.
+    def _fails(e):
+        def f():
+            raise e
+        return f
+    _failed = []
+    srv.handle_error = lambda *a: _failed.append(_sys.exc_info()[0])
+    try:
+        for _e in (OSError(28, "No space left on device"), PermissionError(13, "Permission denied"),
+                   FileExistsError(17, "File exists")):
+            receiver.STORE.summary = _fails(_e)
+            assert _raw("GET", "/api/summary") == 500, _e
+        for _e in (ConnectionResetError(104, "Connection reset by peer"), BrokenPipeError(32, "Broken pipe"),
+                   TimeoutError("timed out")):
+            receiver.STORE.summary = _fails(_e)
+            try:
+                _raw("GET", "/api/summary")
+                raise AssertionError(f"answered after {_e!r}")
+            except (http.client.HTTPException, ConnectionError):
+                pass
+    finally:
+        receiver.STORE.summary = _summary
+    for _ in range(50):
+        if len(_failed) >= 5:
+            break
+        _ti.sleep(0.02)
+    srv.handle_error = _err
+    assert _failed[:3] == [OSError, PermissionError, FileExistsError], _failed
+    assert _raw("GET", "/api/summary") == 200
     print("review page requests: a wrong body, field or number is answered 400, never a dropped connection")
     # The open page (no password) answers only under a name that can be this machine's:
     # another web site whose name is pointed at this address (DNS rebinding) is refused,
