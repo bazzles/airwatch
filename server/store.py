@@ -180,6 +180,7 @@ _BT_BASE = bytes.fromhex("FB349B5F8000008000100000")
 AT_POLICE_MIN_PASSES = 10
 # "The same place" in the finder and backtester: snapshots this near a police press ...
 PLACE_NEAR_M = 800
+MOVES_SHOWN = 300           # rows of the Moves tab; the rules read them all (_all_moves)
 # ... on another drive, or this long before / after it on the same one, are passes
 # without police; and what those passes are weighed against when there are few.
 PLACE_APART_S = 600
@@ -300,6 +301,56 @@ def _iso(t0, start):
             if t0 is not None else None)
 
 
+def _devices(macs):
+    """Addresses grouped into devices: the radios of one router (mac_siblings,
+    directly or through another of them) are one. A list of sets."""
+    groups = []
+    for mac in sorted(macs):
+        mine = [g for g in groups if any(mac_siblings(mac, m) for m in g)]
+        for g in mine:
+            groups.remove(g)
+        groups.append(set().union({mac}, *mine))
+    return groups
+
+
+def _one_router(macs):
+    """macs are one router as the board sees one: at least one address, and
+    every two of them radios of each other (mac_siblings). Stricter than
+    _devices() on purpose, for a rule that promotes: routers bought in one
+    batch have addresses a few apart, so three cars of a fleet chain into one
+    "device" (the first is a sibling of the second, the second of the third,
+    the first not of the third) and were all made known units from one press.
+    A rule that only protects (_led_police) keeps the chain: too many
+    protected costs a beep, too many promoted announces a bus as POLICE."""
+    macs = sorted(macs)
+    return bool(macs) and all(mac_siblings(a, b) for i, a in enumerate(macs) for b in macs[i + 1:])
+
+
+def _radios(mac, macs):
+    """Those of macs that are mac or another radio of its router: what the
+    board treats as the same device as mac (see _or_radio, which only asks
+    whether there is one)."""
+    mid = mac[3:8].upper()
+    return {m for m in macs if m == mac or (m[3:8].upper() == mid and mac_siblings(mac, m))}
+
+
+def _or_radio(mac, macs):
+    """mac is one of macs, or another radio of the same router as one of them.
+    The board applies a quiet entry, an LE site and a known unit to the listed
+    address and its other radios (macsAreSiblings), so every rule that decides
+    what goes on those lists asks about the router, through this, not about one
+    address: asked per address, the radio that was seen travelling, kept
+    alerting by the owner or confirmed as police went quiet through the entry
+    of the radio beside it.
+    (Radios of one router share the second and third byte of their address
+    whichever way they are related, so only those are compared in full: the
+    lists can be every device that ever moved, against every fixed router.)"""
+    if mac in macs:
+        return True
+    mid = mac[3:8].upper()
+    return any(m[3:8].upper() == mid and mac_siblings(mac, m) for m in macs)
+
+
 def mac_siblings(a, b):
     """Same rule as the board's macsAreSiblings(): another radio of the same router."""
     try:
@@ -358,9 +409,6 @@ def _ble_fields(adv_hex):
     return out
 
 
-_BT_BASE = bytes.fromhex("0000100080000080 5F9B34FB".replace(" ", ""))   # ...-0000-1000-8000-00805F9B34FB
-
-
 def ble_services128(adv_hex):
     """Custom 128-bit service IDs in a raw advert (UUID lists and service data),
     as UUID text: the ones NOT on the Bluetooth base UUID (those are 16-bit IDs,
@@ -370,7 +418,10 @@ def ble_services128(adv_hex):
         chunks = [d[k:k + 16] for k in range(0, len(d) - 15, 16)] if t in (0x06, 0x07) else \
                  [d[:16]] if t == 0x21 and len(d) >= 16 else []
         for c in chunks:
-            if c[:12] == _BT_BASE[::-1][:12]:     # little-endian: the base is the first 12 bytes
+            # (_BT_BASE, above: the base's first 12 bytes as an advert carries them. A second
+            # constant of the same name, 16 bytes the other way round, used to be set here; it
+            # replaced the first, and ble_services() then never matched a 16-bit ID sent this way.)
+            if c[:12] == _BT_BASE:
                 continue
             h = c[::-1].hex().upper()
             out.add(f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}")
@@ -1087,6 +1138,7 @@ class Store:
                 self.log(f"index: still damaged after rebuilding it ({e}): is the disk it is on failing?")
         if fixed:
             self.log(f"index: {fixed} quiet alert(s) given their own label back (was \"{QUIET_PLACEHOLDER}\")")
+        if fixed:
             with self._cache_lock:
                 self._gen += 1
 
@@ -1721,7 +1773,7 @@ class Store:
         other until the rebuild gives up, and the upload that found the damage
         is left out of the index."""
         fixed = {f["mac"]: f for f in self.fixed() if f["stationary"]}
-        movers = {m["mac"]: m for m in self.moves(min_places=3)}
+        movers = {m["mac"]: m for m in self._all_moves() if m["places"] >= 3}
         by_drive = {}
         for r in rows:
             ev = evidence(r["why"], r["src"], r["best"])
@@ -1802,7 +1854,7 @@ class Store:
         if alerts:
             self._summarise(alerts)
         fixed = next((f for f in self.fixed() if f["mac"] == mac), None)
-        moving = next((m for m in self.moves(min_places=2) if m["mac"] == mac), None)
+        moving = next((m for m in self._all_moves() if m["mac"] == mac), None)
         return {"mac": mac, "vendor": self.vendor(mac), "alerts": alerts, "heard_in": heard,
                 "fixed": fixed, "moves": moving, "seen": self.seen(mac=mac, limit=1000)}
 
@@ -2072,28 +2124,75 @@ class Store:
         separate places, or on one drive along a kilometre or more of road (it
         came along: a router that leaves its spot with the car it is in used to
         stay quiet until it had been seen at a third place)."""
-        return ({m["mac"] for m in self.moves(min_places=3)}
-                | {m["mac"] for m in self.moves(min_places=2) if m["with_you"]})
+        return {m["mac"] for m in self._all_moves() if m["places"] >= 3 or m["with_you"]}
 
     def _led_police(self, c):
         """Devices that were the only one alerting under the lead label when the
         owner pressed "police" (ALERT lines only: alerting at the press).
         This is a guard (what led is not quieted as a site), so a line that cannot
         be told from a shown alert (MAYBE_SHOWN_SQL) is protected too, as long as
-        no more than one device was certainly shown under the lead."""
+        no more than one device was certainly shown under the lead. The radios of
+        one router (mac_siblings) are one device: a patrol car's hotspot on 2.4 and
+        5 GHz used to be two, so neither led and both were silenced as an LE site.
+        A line that was cut before its tier or the end of its label (logparse.
+        cut_short) may have been under the lead: protected as well, and it is not
+        one of the "certainly shown" that make two."""
         marks = {m["id"]: m for m in self._marks(c)}
         at_hit = {}
-        for r in c.execute(f"SELECT mark_id, mac, label, {SHOWN_SQL} AS was_shown FROM lines "
-                           f"WHERE kind = 'ALERT' AND tier IN ('HIGH','LOW') AND {MAYBE_SHOWN_SQL}"):
+        for r in c.execute(f"SELECT mark_id, mac, label, raw, {SHOWN_SQL} AS was_shown FROM lines "
+                           f"WHERE kind = 'ALERT' AND (tier IN ('HIGH','LOW') OR tier IS NULL) AND {MAYBE_SHOWN_SQL}"):
             if r["mark_id"] in marks and marks[r["mark_id"]]["kind"] == "hit":
                 at_hit.setdefault(r["mark_id"], []).append(r)
         led = set()
         for mid, rows in at_hit.items():
             lead = marks[mid].get("lead")
-            cands = {r["mac"] for r in rows if lead and r["label"] == lead}
-            if len({r["mac"] for r in rows if lead and r["label"] == lead and r["was_shown"]}) <= 1:
+            if not lead:
+                continue
+            sure, cands = set(), set()
+            for r in rows:
+                if r["raw"] and logparse.cut_short(r["raw"]):
+                    said = logparse.cut_said(r["raw"])
+                    if said["label"] == lead:
+                        cands.add(r["mac"])
+                    elif said["label"] is None and lead.startswith(said["label_part"] or ""):
+                        cands.add(r["mac"])            # as far as the line goes, it may be the lead
+                elif r["label"] == lead:
+                    cands.add(r["mac"])
+                    if r["was_shown"]:
+                        sure.add(r["mac"])
+            if len(_devices(sure)) <= 1:
                 led |= cands
         return led
+
+    def _said(self, c):
+        """Every label, why= and network name each device alerted under, and the days
+        it was journaled on: what the rules that silence a fixed router go by
+        (auto_quiet(), le_sites()). A line that was cut (logparse.cut_short) says
+        only what it certainly said: its label if that was whole, and in "part" the
+        start of the label or why= the cut fell in. A missing label or why= on such
+        a line is unknown, not "none": counted as none, one cut line kept a plain
+        router alerting for good. The start of a label can still rule a device out
+        ("State Pol" is no plain router's); it can never rule one in."""
+        labels, whys, ssids, days, part = {}, {}, {}, {}, {}
+        rows = itertools.chain(
+            c.execute("SELECT mac, label, why, ssid, time, raw FROM alerts"),
+            c.execute("SELECT mac, label, why, ssid, NULL AS time, raw FROM lines WHERE kind IN ('ALERT','EARLIER')"))
+        for r in rows:
+            mac = r["mac"]
+            if r["time"]:
+                days.setdefault(mac, set()).add(local_day(r["time"]))
+            if r["raw"] and logparse.cut_short(r["raw"]):
+                said = logparse.cut_said(r["raw"])
+                if said["label"] is not None:
+                    labels.setdefault(mac, set()).add(said["label"])
+                for k in ("label_part", "why_part"):
+                    if said[k]:
+                        part.setdefault(mac, {"label_part": set(), "why_part": set()})[k].add(said[k])
+                continue
+            labels.setdefault(mac, set()).add(r["label"] or "")
+            whys.setdefault(mac, set()).add(r["why"] or "")
+            ssids.setdefault(mac, set()).add(r["ssid"] or "")
+        return labels, whys, ssids, days, part
 
     @cached
     def auto_quiet(self, keep=(), min_days=2, min_ratio=0.8, radius_m=300):
@@ -2105,40 +2204,45 @@ class Store:
         min_days different days; heard on min_ratio of the drives that passed its
         spot and could hear its band (_passes: a car that parks there only
         sometimes fails this); not heard at or within 500 m of a POLICE mark -
-        unless it was heard on AT_POLICE_MIN_PASSES or more passes there and
-        neither it nor its other radios was what alerted at any police press (a
-        cruiser parked in the same place would be); never seen moving; not on
-        the keep list.
+        unless it was heard on AT_POLICE_MIN_PASSES or more passes at its spot;
+        never what alerted at any police press, wherever that was (a cruiser
+        parked in the same place would be); never seen moving; not on the keep
+        list.
+        All of these are asked of the router, not of the one address (_or_radio):
+        the board silences an entry's other radios with it, so a radio that
+        came along, was kept or led a press must keep the one beside it off the
+        list too - also when it was journaled on one drive only, and so is not
+        in fixed() at all.
         Silent only within radius_m of its spot on the board, still logged, and
         it drops off by itself as soon as any of this stops being true."""
         keep = {k.upper() for k in keep}
         fx = self.fixed()
         movers = self._movers()
         with self.db() as c:
-            labels, whys, ssids, days = {}, {}, {}, {}
-            for r in c.execute("SELECT mac, label, why, ssid, time FROM alerts"):
-                labels.setdefault(r["mac"], set()).add(r["label"] or "")
-                whys.setdefault(r["mac"], set()).add(r["why"] or "")
-                ssids.setdefault(r["mac"], set()).add(r["ssid"] or "")
-                if r["time"]:
-                    days.setdefault(r["mac"], set()).add(local_day(r["time"]))
-            for r in c.execute("SELECT mac, label, why, ssid FROM lines WHERE kind IN ('ALERT','EARLIER')"):
-                labels.setdefault(r["mac"], set()).add(r["label"] or "")
-                whys.setdefault(r["mac"], set()).add(r["why"] or "")
-                ssids.setdefault(r["mac"], set()).add(r["ssid"] or "")
+            labels, whys, ssids, days, part = self._said(c)
             # What was alerting when "police" was pressed: never quieted, nor its other radios
             # (not one the board says it was only tracking: that was never shown. A line that
-            # cannot be told from an alert shown without sound counts: MAYBE_SHOWN_SQL)
+            # cannot be told from an alert shown without sound counts: MAYBE_SHOWN_SQL, and so
+            # does one cut before its tier: no whole line is without one)
             police_ids = [m["id"] for m in self._marks(c) if m["saw_effective"] == "POLICE"]
             alerted_at_police = set()
-            for part in _parts(police_ids):
+            for ids in _parts(police_ids):
                 alerted_at_police |= {r[0] for r in c.execute(
-                    f"SELECT DISTINCT mac FROM lines WHERE kind = 'ALERT' AND tier IN ('HIGH','LOW') "
-                    f"AND {MAYBE_SHOWN_SQL} AND mark_id IN ({_qs(part)})", part)}
+                    f"SELECT DISTINCT mac FROM lines WHERE kind = 'ALERT' AND (tier IN ('HIGH','LOW') OR tier IS NULL) "
+                    f"AND {MAYBE_SHOWN_SQL} AND mark_id IN ({_qs(ids)})", ids)}
+            # Everything heard at a police press, alerting or not (what fixed() calls
+            # at_police, here for every address: fixed() knows only those that alerted
+            # on two drives), and everything that ever alerted POLICE
+            heard_at_police = set()
+            for ids in _parts(police_ids):
+                heard_at_police |= {r[0] for r in c.execute(
+                    f"SELECT DISTINCT mac FROM lines WHERE mark_id IN ({_qs(ids)})", ids)}
+            high = {r[0] for r in c.execute("SELECT mac FROM alerts WHERE tier = 'HIGH' UNION SELECT mac FROM lines "
+                                            "WHERE kind IN ('ALERT','EARLIER') AND tier = 'HIGH'")}
         passes = self._pass_grid(radius_m)
 
         def led_police(mac):
-            return mac in alerted_at_police or any(mac_siblings(m, mac) for m in alerted_at_police)
+            return _or_radio(mac, alerted_at_police)
 
         def near_police_ok(f):
             """Heard at / near a police press, but only as background: enough passes,
@@ -2150,14 +2254,27 @@ class Store:
             heard, _passed = self._heard_of_passed(f, passes, radius_m)
             return len(heard) >= AT_POLICE_MIN_PASSES
         # Another radio of the router blocks it when it is POLICE or led a police press
-        # (always), or when it was heard near one on too few passes - unless the router
-        # being quieted has enough passes of its own (its 5 GHz radio, heard by a newer
-        # board on 2 drives, kept E110-dbf's 21 drives alerting).
-        risky = [f for f in fx if f["tier"] == "HIGH" or led_police(f["mac"])]
-        weak = [f for f in fx if (f["at_police"] or f["near_police_m"] is not None) and not near_police_ok(f)]
+        # (always: asked in the loop below of every address on record, since the radio
+        # that led a press 11 km from the spot was journaled on that one drive and is
+        # not in fixed()), or when it was heard near one on too few passes - unless the
+        # router being quieted has enough passes of its own (its 5 GHz radio, heard by
+        # a newer board on 2 drives, kept E110-dbf's 21 drives alerting).
+        weak = {f["mac"] for f in fx if (f["at_police"] or f["near_police_m"] is not None) and not near_police_ok(f)}
+        in_fx = {f["mac"] for f in fx}
+        # ... and a radio heard at a police press that fixed() does not list at all
+        # cannot have its passes counted: too few, like the ones above
+        weak |= heard_at_police - in_fx
+        def cut_ok(mac, names):
+            """Nothing a cut line of it began to say rules it out: the start of a label
+            that is none of names, or of a why= with more in it than a modem's WPS."""
+            p = part.get(mac)
+            return not p or (all(any(n.startswith(l) or l.startswith(n) for n in names) for l in p["label_part"])
+                             and (names is GENERIC_ROUTER_LABELS or not any(
+                                 t in w for w in p["why_part"] for t in ("PRF_", "SSID_", "BLE_", "PROBE", "_HI"))))
+
         def cable_modem(mac):
             ls, ws, ns = labels.get(mac, set()), whys.get(mac, set()), ssids.get(mac, set()) - {""}
-            return (ls == {CABLE_MODEM_LABEL}
+            return (ls == {CABLE_MODEM_LABEL} and cut_ok(mac, (CABLE_MODEM_LABEL,))
                     and all("WPS_LO" in w and not any(t in w for t in ("PRF_", "SSID_", "BLE_", "PROBE", "_HI"))
                             for w in ws)
                     and bool(ns) and all(CABLE_MODEM_SSID.match(n) for n in ns)
@@ -2165,20 +2282,21 @@ class Store:
 
         def generic(mac):
             ls = labels.get(mac, set())
-            return (bool(ls) and all(l.startswith(GENERIC_ROUTER_LABELS) for l in ls)) or cable_modem(mac)
+            return (bool(ls) and all(l.startswith(GENERIC_ROUTER_LABELS) for l in ls)
+                    and cut_ok(mac, GENERIC_ROUTER_LABELS)) or cable_modem(mac)
         out = []
         for f in fx:
             mac = f["mac"]
-            if (not f["stationary"] or f["tier"] != "LOW" or not near_police_ok(f)
-                    or mac in keep or mac in movers or not generic(mac)):
+            if (not f["stationary"] or f["tier"] != "LOW" or not generic(mac) or led_police(mac)
+                    or not near_police_ok(f) or _or_radio(mac, keep) or _or_radio(mac, movers)):
                 continue
             sibs = [m for m in labels if m != mac and mac_siblings(m, mac)]
-            if any(not generic(m) for m in sibs) or any(mac_siblings(r["mac"], mac) for r in risky):
+            if any(not generic(m) for m in sibs) or _or_radio(mac, high):       # (not HIGH itself: LOW, above)
                 continue
             if len(days.get(mac, ())) < min_days:
                 continue
             heard, passed = self._heard_of_passed(f, passes, radius_m)
-            if len(heard) < AT_POLICE_MIN_PASSES and any(mac_siblings(r["mac"], mac) for r in weak):
+            if len(heard) < AT_POLICE_MIN_PASSES and _or_radio(mac, weak):   # (not weak itself: near_police_ok)
                 continue
             ratio = len(heard) / max(len(passed), 1)
             if ratio < min_ratio:
@@ -2234,10 +2352,18 @@ class Store:
         is still a second device under the lead, and still weighs against at a
         "nothing there" press.
         Never: a device silenced as Fire/EMS, one alerting at as many "nothing
-        there" encounters as confirmed ones (at the press, both), a changing
+        there" encounters as confirmed ones (at the press, both, and both counted
+        for the router: all its radios together), a changing
         (random) address, or one on the forget list. The board
         alerts on these exact addresses (and their other radios) as POLICE,
-        whatever signature they match."""
+        whatever signature they match. So the radios of one router are one
+        device here too (mac_siblings): two of them under the lead are one unit
+        that led, not two that cannot be told apart (one router as the board
+        sees one, _one_router: three of a fleet's batch, addresses chained a
+        few apart, are still three that cannot be told apart); and a router is no unit
+        when any radio of it was silenced as Fire/EMS or is on the forget list
+        (a fire engine's hidden 5 GHz radio was announced as POLICE while its
+        named 2.4 GHz radio was on record as a fleet's)."""
         forget = {f.upper() for f in forget}
         with self.db() as c:
             marks = {m["id"]: m for m in self._marks(c)}
@@ -2245,6 +2371,7 @@ class Store:
             false = {i for i, m in marks.items() if m["kind"] == "false"}
             enc = encounters(marks.values())
             seen, bad, label, at_hit, at_false, at_press, under = {}, set(), {}, {}, {}, {}, {}
+            fleets = set()      # silenced as Fire / EMS / transit: these, and their other radios, are never units
             for r in c.execute(f"SELECT mark_id, kind, mac, tier, label, best, rssi, {SHOWN_SQL} AS was_shown, "
                                f"{MAYBE_SHOWN_SQL} AS maybe_shown FROM lines WHERE kind IN ('ALERT','EARLIER')"):
                 announced, maybe = r["was_shown"], r["maybe_shown"]    # only tracked: neither
@@ -2263,9 +2390,9 @@ class Store:
                 if r["mark_id"] in false and r["kind"] == "ALERT" and maybe and r["tier"] in ("HIGH", "LOW", "ECHO"):
                     at_false.setdefault(r["mac"], set()).add(enc[r["mark_id"]])
                 if r["tier"] == "IGNORED_FLEET":           # a Fire / EMS / transit fleet: never a police unit
-                    bad.add(r["mac"])
+                    fleets.add(r["mac"])
             for r in c.execute("SELECT DISTINCT mac FROM lines WHERE alerted = 'IGNORED_FLEET'"):
-                bad.add(r["mac"])
+                fleets.add(r["mac"])
             # Merely alerting alongside the real thing is not enough (a fleet
             # router passing at the same moment): the device must have LED the
             # encounter - the only device alerting under the mark's lead label
@@ -2280,25 +2407,45 @@ class Store:
                 # ... counting one that may have been shown too: it is not promoted, but it
                 # makes two, and which of the two was police can't be told
                 rivals = {r["mac"] for r in under.get(mid, ()) if lead and r["label"] == lead}
-                if len(cands) == 1 and rivals <= cands:
+                # (one device, not one address: a patrol car's hotspot on 2.4 and 5 GHz is
+                # two addresses under the lead and one car, as in _led_police)
+                # - every two of them radios of each other, not a chain of a fleet's batch
+                if cands and _one_router(cands | rivals):
                     led |= cands
-                    led_at.setdefault(next(iter(cands)), set()).add(mid)
+                    for m in cands:
+                        led_at.setdefault(m, set()).add(mid)
             seen = {m: ids for m, ids in seen.items()
                     if m in led or (m in at_press and len({enc[i] for i in ids}) >= 2)}
-            for m, encs in at_false.items():     # as many "nothing there" encounters as confirmed ones: not a unit
-                if m not in seen or len(encs) >= len({enc[i] for i in at_press.get(m, ())}):
+            # As many "nothing there" encounters as confirmed ones: not a unit. Counted for
+            # the router, all its radios together, like everything else here: with its two
+            # radios promoted from one press, the three "nothing there" presses at which
+            # only the 2.4 GHz one was alerting left the 5 GHz one a unit with nothing
+            # against it, and the board announces both as POLICE from either entry.
+            against = {}
+            for m in seen:
+                encs = set().union(*(at_false[r] for r in _radios(m, at_false)))
+                against[m] = len(encs)
+                if encs and len(encs) >= len({enc[i] for r in _radios(m, at_press) for i in at_press[r]}):
                     bad.add(m)
             if not seen:
                 return []
+            # Silenced as Fire / EMS mid-alert: the journal says tier=LOW ended=fleet (it
+            # never writes IGNORED_FLEET), or the name it broadcast is a fleet's by the
+            # rules. Asked of every address in the journal, not only the candidates: the
+            # radio on record as a fleet's is usually the named one, the candidate the
+            # hidden one beside it.
+            fleets |= {r[0] for r in c.execute("SELECT DISTINCT mac FROM alerts "
+                                               "WHERE tier IN ('IGNORED_FLEET','SILENCED') OR ended = 'fleet'")}
+            is_fleet = {}       # each name is judged once
+            for r in c.execute("SELECT DISTINCT mac, ssid FROM alerts WHERE ssid IS NOT NULL AND ssid != ''"):
+                if r["ssid"] not in is_fleet:
+                    is_fleet[r["ssid"]] = fleet.decide(r["ssid"])[0] == "fleet"
+                if is_fleet[r["ssid"]]:
+                    fleets.add(r["mac"])
             q = ",".join("?" * len(seen))
             pts, last, ssid = {}, {}, {}
             for r in c.execute(f"SELECT mac, drive, time, tier, ended, ssid, lat, lon, from_lat, from_lon, to_lat, to_lon "
                                f"FROM alerts WHERE mac IN ({q})", list(seen)):
-                # silenced as Fire / EMS mid-alert: the journal says tier=LOW ended=fleet (it
-                # never writes IGNORED_FLEET), or the name it broadcast is a fleet's by the rules
-                if (r["tier"] in ("IGNORED_FLEET", "SILENCED") or r["ended"] == "fleet"
-                        or (r["ssid"] and fleet.decide(r["ssid"])[0] == "fleet")):
-                    bad.add(r["mac"])
                 for la, lo in ((r["lat"], r["lon"]), (r["from_lat"], r["from_lon"]), (r["to_lat"], r["to_lon"])):
                     if la is not None:
                         pts.setdefault(r["mac"], []).append((la, lo, r["drive"]))
@@ -2322,7 +2469,8 @@ class Store:
                 "AND addr != 'public'", list(seen) * 2)}
         out = []
         for mac, mids in seen.items():
-            if mac in bad or mac.upper() in forget or ((is_random(mac) or mac in ble_random) and mac not in public_ble):
+            if (mac in bad or _or_radio(mac, fleets) or _or_radio(mac.upper(), forget)
+                    or ((is_random(mac) or mac in ble_random) and mac not in public_ble)):
                 continue
             p = pts.get(mac, [])
             span = _span_m(p, moved_m) if len(p) > 1 else 0
@@ -2338,7 +2486,7 @@ class Store:
                         "leads": sorted({marks[i].get("lead") or "" for i in mids} - {""}),
                         "why": "alerted at 2+ police sightings" if n_enc >= 2 else "the only alert under the lead at one police sighting",
                         "one_press": n_enc < 2,
-                        "against": len(at_false.get(mac, ())),     # "nothing there" sightings it was alerting at
+                        "against": against[mac],     # "nothing there" sightings it (any radio of it) was alerting at
                         "drives": sorted({x[2] for x in p}), "span_m": round(span), "last": last.get(mac)})
         out.sort(key=lambda e: e["last"] or "", reverse=True)     # newest first ...
         out.sort(key=lambda e: -e["confirmed"])                  # ... within the most confirmed
@@ -2354,9 +2502,10 @@ class Store:
         only - never its address, WPS or Bluetooth; stationary (fixed(): 3+
         drives within radius_m); on min_days different days; heard on min_ratio
         of the drives that passed its spot and could hear its band; never seen moving; not on the keep
-        list. Unlike auto_quiet(), a police mark nearby does not stop it: police
+        list (neither it nor another radio of it, both). Unlike auto_quiet(), a police mark nearby does not stop it: police
         near a police site is expected. But never one that was the only device
-        alerting under the lead when the owner pressed "police" (_led_police): a
+        alerting under the lead when the owner pressed "police" (_led_police),
+        nor another radio of it: a
         patrol car's hotspot at its usual spot looks just like a building's
         network to everything above, and the press says which it was. (It can
         still be quieted by hand from the alert journal.) The board silences that one radio (and
@@ -2365,27 +2514,27 @@ class Store:
         keep = {k.upper() for k in keep}
         movers = self._movers()
         with self.db() as c:
-            labels, whys, days = {}, {}, {}
-            for r in c.execute("SELECT mac, label, why, time FROM alerts"):
-                labels.setdefault(r["mac"], set()).add(r["label"] or "")
-                whys.setdefault(r["mac"], set()).add(r["why"] or "")
-                if r["time"]:
-                    days.setdefault(r["mac"], set()).add(local_day(r["time"]))
-            for r in c.execute("SELECT mac, label, why FROM lines WHERE kind IN ('ALERT','EARLIER')"):
-                labels.setdefault(r["mac"], set()).add(r["label"] or "")
-                whys.setdefault(r["mac"], set()).add(r["why"] or "")
+            labels, whys, _ssids, days, part = self._said(c)
             led = self._led_police(c)
         passes = self._pass_grid(radius_m)
 
         def agency_name_only(mac):
             ls, ws = labels.get(mac, set()), whys.get(mac, set())
-            if not ls or any(t in w for w in ws for t in ("PRF_", "WPS_", "BLE_", "PROBE")):
+            cut = part.get(mac, {"label_part": (), "why_part": ()})     # what its cut lines began to say
+            if not ls or any(t in w for w in ws | set(cut["why_part"]) for t in ("PRF_", "WPS_", "BLE_", "PROBE")):
+                return False
+            if not all(any(n.startswith(l) for n in SITE_LABELS + ("Govt laptop",)) for l in cut["label_part"]):
                 return False
             return all(l in SITE_LABELS or l == "Govt laptop" for l in ls)
         out = []
         for f in self.fixed():
             mac = f["mac"]
-            if not f["stationary"] or mac in keep or mac in movers or mac in led or not agency_name_only(mac):
+            # (led, or another radio of what led: the board silences a site's siblings with it,
+            # so listing the 5 GHz radio silenced the 2.4 GHz one that led the press)
+            # The same for "never seen moving" and the keep list: one radio heard
+            # travelling 5 km, or kept alerting by the owner, and the router is no site.
+            if (not f["stationary"] or not agency_name_only(mac) or _or_radio(mac, keep)
+                    or _or_radio(mac, movers) or _or_radio(mac, led)):
                 continue
             if len(days.get(mac, ())) < min_days:
                 continue
@@ -2409,7 +2558,15 @@ class Store:
         The device page asks for 2 places, the rest for 3: both come from one
         computation (for 2), filtered here."""
         base = self._moves(place_m, min(min_places, 2), with_you_m)
-        return [e for e in base if e["places"] >= min_places][:300]
+        return [e for e in base if e["places"] >= min_places][:MOVES_SHOWN]
+
+    def _all_moves(self):
+        """Every device heard at 2 or more places, however many there are. moves()
+        is cut to MOVES_SHOWN rows for the page, and the first to fall off are the
+        ones with the fewest places: a router that left its spot once. The rules
+        that must never silence a mover (_movers) and the notes on a device read
+        this instead. The same computation as moves() asks for: nothing is done twice."""
+        return self._moves(500, 2, 1000)
 
     @cached
     def _moves(self, place_m, min_places, with_you_m):
@@ -3059,7 +3216,9 @@ class Store:
     @staticmethod
     def _passes_without_police(snaps, police, skip=()):
         """police mark id -> the other snapshots taken within PLACE_NEAR_M of it when
-        no police were marked (another drive, or PLACE_APART_S from the press)."""
+        no police were marked (another drive, or PLACE_APART_S from the press).
+        These are the passes. Whether a device heard on one of them belongs to the
+        place is _part_of_place's question, and it asks more of the press's own drive."""
         others = [(i, m) for i, m in snaps.items() if i not in police and i not in skip and m["lat"] is not None]
         near = {}
         for mid in police:
@@ -3074,12 +3233,26 @@ class Store:
         """The (police mark, address) pairs where that exact device was also heard
         near the same spot when no police were marked: a router in a building there,
         not something that came with the police. at: mark id -> addresses heard.
-        Random addresses change, so they can't be told and are left alone."""
+        Random addresses change, so they can't be told and are left alone.
+        Only a drive with no police (or not-sure) press that heard it can say so, or
+        a "nothing there" press (there you looked). Hearing it again later on such a
+        press's own drive says nothing: a parked cruiser passed again on the way
+        back is still there, and that made it part of the place and its sighting
+        count for nothing, at this press and at another drive's there. A house's
+        router heard at the press and on the way back therefore counts as the
+        police's own until another drive passes it: the same trade the "everywhere
+        else" count makes (finder(): own_devs)."""
         macs = {m for ms in at.values() for m in ms if m and not is_random(m)}
         by_snap = {}
         for part in _parts(sorted(macs)):
             for r in c.execute(f"SELECT DISTINCT mark_id, mac FROM lines WHERE mac IN ({_qs(part)})", part):
                 by_snap.setdefault(r["mac"], set()).add(r["mark_id"])
+        # (drive, address) heard at a police or not-sure press of that drive: the drive's
+        # other hearings of it are the police's own, also for a press of another drive at
+        # the same place (the same cruiser at the same trap on two drives, passed again on
+        # the way back on each, made each drive's return pass the other's "without police")
+        own = {(snaps[i]["drive"], mac) for mac, ids in by_snap.items() for i in ids
+               if i in snaps and snaps[i]["saw_effective"] in ("POLICE", "UNSURE")}
         presses = {}
         for i in police:
             presses.setdefault(snaps[i]["drive"], []).append(snaps[i]["uptime"] or 0)
@@ -3089,13 +3262,18 @@ class Store:
                                f"AND mac IN ({_qs(part)})", part):
                 end = r["start"] + (r["dur"] or 0)
                 if all(r["start"] - PLACE_APART_S > u or end + PLACE_APART_S < u for u in presses.get(r["drive"], ())):
-                    stays.setdefault(r["mac"], []).append((r["lat"], r["lon"]))
+                    stays.setdefault(r["mac"], []).append((r["drive"], r["lat"], r["lon"]))
         out = set()
         for mid, ms in at.items():
             p = snaps[mid]
             for mac in ms:
-                if mac in macs and (by_snap.get(mac, set()) & near.get(mid, set()) or p["lat"] is not None and any(
-                        dist_m(p["lat"], p["lon"], la, lo) <= PLACE_NEAR_M for la, lo in stays.get(mac, ()))):
+                if mac not in macs:
+                    continue
+                without = any((snaps[i]["drive"], mac) not in own or snaps[i]["saw_effective"] == "NOTHING"
+                              for i in by_snap.get(mac, set()) & near.get(mid, set()))
+                if without or p["lat"] is not None and any(
+                        (drive, mac) not in own and dist_m(p["lat"], p["lon"], la, lo) <= PLACE_NEAR_M
+                        for drive, la, lo in stays.get(mac, ())):
                     out.add((mid, mac))
         return out
 
@@ -3142,8 +3320,9 @@ class Store:
             # else" on that same drive. A parked cruiser passed again on the way back,
             # or one that stayed behind you past the 5 minutes left out around a press,
             # was counted against its own details: in the record's windows, and in the
-            # 3-minute samples of drives without one. Other drives still count, and so
-            # does a "nothing there" press: there you looked.
+            # 3-minute samples of drives without one. Nor do they make the place's "heard
+            # here without police" count, or the device part of the place. Other drives
+            # still count, and so does a "nothing there" press: there you looked.
             own_devs = set()
             for p in _parts(sorted(police | unsure)):
                 for l in c.execute(f"SELECT mark_id, mac FROM lines WHERE kind IN ('WIFI','BLE') AND mark_id IN ({_qs(p)})", p):
@@ -3151,7 +3330,7 @@ class Store:
             for l in itertools.chain(at_police, (l for l in c.execute(cols)
                                                   if l["mark_id"] in base or l["mark_id"] in local)):
                 mid = l["mark_id"]
-                # (still counted for its place below: whether it belongs there is _part_of_place's question)
+                # (nor "here without police" below, and _part_of_place leaves the same hearings out)
                 not_elsewhere = mid not in police and mid not in nothing and (snaps[mid]["drive"], l["mac"]) in own_devs
                 if not l["alerted"] and since_start(l["first_ms"], snaps[mid]["uptime"]):
                     continue                     # it came with you: says nothing about this place
@@ -3162,16 +3341,18 @@ class Store:
                 for k in keys:
                     if mid in police:
                         feats.setdefault(k, {"police": set(), "base": set(), "ex": [], "caught": False, "macs": set(),
-                                             "phone": False, "q": {}, "local": set(), "at": {}})
+                                             "phone": False, "q": {}, "local": set(), "at": {}, "own_local": set()})
                     elif k not in feats:
                         continue
                     e = feats[k]
+                    if not_elsewhere:            # heard at a police press of this drive: not "everywhere else",
+                        if mid in local:         # and not "at the place without police" either
+                            e["own_local"].add(mid)
+                        continue
                     if mid in local:
                         e["local"].add(mid)
                         if mid not in base:
                             continue             # a sample of a drive with a full record: only for its place
-                    if not_elsewhere:
-                        continue                 # heard at a police press of this drive: not "everywhere else"
                     # The board keeps phone-type adverts (a random address with an
                     # Apple / Microsoft / Samsung ID, no signature) out of background
                     # samples, so they may only be compared with other marks.
@@ -3226,6 +3407,9 @@ class Store:
             by = set().union(*(near[i] for i in e["police"])) if e["police"] else set()
             if e["phone"]:
                 by &= {i for i in by if snaps[i]["saw"] != "AUTO"}
+            # a pass that heard it only on a device from the press of that drive is no pass
+            # "without police" for this detail: the police may well still have been there
+            by -= e["own_local"] - e["local"]
             here_of, here_hits = len({enc[i] for i in by}), len({enc[i] for i in by & e["local"]})
             n_pl = len({place_of[i] for i in police if snaps[i]["drive"] in net_drives}) if typ == "Router settings" else n_places
             rate_p = own_places / max(n_pl, 1)
@@ -3351,9 +3535,16 @@ class Store:
             resident = self._part_of_place(c, snaps, police, near, at)
         enc = encounters(snaps.values())
         by = set().union(*(near[i] for i in at)) if at else set()
+        # As in finder(): a device heard at a police (or not-sure) press is not "here
+        # without police" when the same drive hears it again, unless you looked.
+        own_devs = {(snaps[i]["drive"], m) for i, ms in heard.items() if i in police or i in skip for m in ms}
+        here = {i for i in by if i in best and (snaps[i]["saw_effective"] == "NOTHING" or any(
+            (snaps[i]["drive"], m) not in own_devs for m in heard[i]))}
         places = {"of": len(set(place_of.values())), "matched": len({place_of[i] for i in at}),
                   "own": self._own_places({(i, m) for i, ms in at.items() for m in ms} - resident, place_of, snaps),
-                  "here": len({enc[i] for i in by if i in best}), "here_of": len({enc[i] for i in by})}
+                  # (a pass that heard it only on such a device is not counted as a pass at all)
+                  "here": len({enc[i] for i in here}),
+                  "here_of": len({enc[i] for i in by if i in here or i not in best})}
         groups = {}
         for i, m in snaps.items():
             if m["saw"] != "AUTO" and m["saw_effective"] in ("POLICE", "NOTHING"):
