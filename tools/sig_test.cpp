@@ -165,6 +165,194 @@ int main(int argc, char** argv) {
     std::printf("fleet riders: a scan answer ties nobody, traffic ties both ends, a rider is let go with its router\n");
   }
 
+  // The same rules over a device cache (fleetFrameRule, fleetMarkSilenced,
+  // fleetRiderGone), driven the way the board drives them: a frame that is not
+  // police by anything in it, then a look at who is silenced.
+  {
+    struct Dev {
+      bool     valid, suppressed, rider;
+      uint32_t riderTiedAt, lastSeen;
+      uint8_t  riderOf[6], mac[6], tier;
+      int      beeps;
+    };
+    constexpr uint32_t GAP = 30000, S = 1000;
+    constexpr uint8_t  MAYBE = 2, POLICE = 3;
+    constexpr size_t   N = 8;
+    Dev cache[N];
+    const auto clear = [&] { memset(cache, 0, sizeof(cache)); };
+    // (resolveDevice: a new encounter after the gap, or for a rider let go)
+    const auto slot = [&](const uint8_t* mac, uint32_t now) -> Dev& {
+      Dev* d = nullptr;
+      for (Dev& c : cache)
+        if (c.valid && memcmp(c.mac, mac, 6) == 0) d = &c;
+      const bool known = d != nullptr;
+      for (Dev& c : cache)
+        if (!d && !c.valid) d = &c;
+      if (!known || (now - d->lastSeen) >= GAP || fleetRiderGone(cache, N, *d, now, GAP)) {
+        const int beeps = known ? d->beeps : 0;
+        memset(d, 0, sizeof(*d));
+        d->valid = true;
+        d->beeps = beeps;
+        memcpy(d->mac, mac, 6);
+      }
+      return *d;
+    };
+    // (suppressDevice)
+    const auto silence = [&](const uint8_t* mac, bool fleetName, const uint8_t* a2, const uint8_t* a1,
+                             const uint8_t* a3, uint32_t now) {
+      Dev& d = slot(mac, now);
+      d.lastSeen = now;
+      fleetMarkSilenced(cache, N, d, fleetName, a2, a1, a3, now, GAP, POLICE);
+      if (d.suppressed || d.tier >= POLICE) return;
+      d.suppressed = true;
+      d.tier       = 0;
+      for (Dev& o : cache)
+        if (&o != &d && o.valid && !o.suppressed && o.tier < POLICE && (now - o.lastSeen) < GAP &&
+            macsAreSiblings(o.mac, d.mac)) {
+          o.suppressed = true;
+          o.tier       = 0;
+        }
+    };
+    // (noteSighting: a silenced device's MAYBE evidence is ignored)
+    const auto sight = [&](const uint8_t* mac, uint32_t now) {
+      Dev& d = slot(mac, now);
+      d.lastSeen = now;
+      if (d.suppressed) return;
+      if (d.tier < MAYBE) ++d.beeps;
+      d.tier = MAYBE;
+    };
+    // a frame from a2 to a1 through a3; sig2 / sig1: that address has a MAYBE signature
+    const auto frame = [&](const uint8_t* a2, const uint8_t* a1, const uint8_t* a3, bool tie, bool sig2, bool sig1,
+                           uint32_t now) {
+      const FleetFrame rides = fleetFrameRule(cache, N, a2, a1, a3, tie, now, GAP);
+      if (rides != FLEET_FRAME_NONE) {
+        if (sig2) silence(a2, false, a2, a1, a3, now);
+        if (rides == FLEET_FRAME_ALL && sig1) silence(a1, false, a2, a1, a3, now);
+        return;
+      }
+      if (sig2) sight(a2, now);
+      if (sig1) sight(a1, now);
+    };
+    // a beacon with a fleet's name
+    const auto fleetBeacon = [&](const uint8_t* ap, uint32_t now) { silence(ap, true, ap, nullptr, ap, now); };
+    const auto silenced = [&](const uint8_t* mac) {
+      for (const Dev& c : cache)
+        if (c.valid && memcmp(c.mac, mac, 6) == 0) return c.suppressed;
+      return false;
+    };
+    const auto beeps = [&](const uint8_t* mac) {
+      for (const Dev& c : cache)
+        if (c.valid && memcmp(c.mac, mac, 6) == 0) return c.beeps;
+      return 0;
+    };
+
+    const uint8_t school[6]  = {0x24, 0xA4, 0x3C, 0x00, 0x00, 0x50};   // a school's access point (fleet name, no signature)
+    const uint8_t engine[6]  = {0x24, 0xA4, 0x3C, 0x12, 0x34, 0x50};   // a fire engine's access point (the same)
+    const uint8_t router[6]  = {0x00, 0x30, 0x44, 0xCC, 0xDD, 0x10};   // a patrol car's router
+    const uint8_t client[6]  = {0x00, 0x30, 0x44, 0xCC, 0xDD, 0x11};   // ... its radio that uses other networks
+    const uint8_t laptop[6]  = {0x00, 0x19, 0x87, 0x10, 0x20, 0x30};   // a laptop with a MAYBE signature
+
+    // A patrol car passes a school. The school's access point answers the
+    // laptop's scan; the laptop and the car's router talk all the time. Nobody
+    // in the car is silenced. (Before: the answer silenced the laptop, the
+    // laptop its router, and each kept the other silenced.)
+    clear();
+    for (uint32_t t = 0; t < 120 * S; t += S) {
+      if (t < 15 * S) {
+        fleetBeacon(school, t);
+        frame(school, laptop, school, false, false, true, t);      // probe response to the laptop
+      }
+      frame(laptop, router, router, true, true, true, t);
+      frame(router, laptop, router, true, true, true, t);
+      if (silenced(laptop) || silenced(router)) {
+        fail(0, "patrol car in earshot of a school, second " + std::to_string(t / S), "nobody silenced",
+             silenced(laptop) ? "laptop silenced" : "router silenced");
+        break;
+      }
+    }
+    if (!silenced(school)) fail(0, "the school's access point", "silenced", "not");
+
+    // A fire engine's access point hides its name and has no signature. A
+    // laptop joins it under the fleet's name and the two talk for ten minutes:
+    // the laptop stays silenced throughout, and never beeps. (The rider's own
+    // traffic keeps the router heard.)
+    clear();
+    silence(engine, true, laptop, engine, engine, 0);             // the join request: the router ...
+    silence(laptop, false, laptop, engine, engine, 0);            // ... and the laptop that sent it
+    bool held = true;
+    for (uint32_t t = S; t <= 600 * S && held; t += S) {
+      frame(laptop, engine, engine, true, true, false, t);
+      frame(engine, laptop, engine, true, false, true, t);
+      held = silenced(laptop);
+      if (!held) fail(0, "fire engine's laptop, second " + std::to_string(t / S), "still silenced", "let go");
+    }
+    if (beeps(laptop) != 0) fail(0, "fire engine's laptop, ten minutes of traffic", "0 beeps", std::to_string(beeps(laptop)));
+    // ... a minute without traffic (only scans of its own, which tie nobody)
+    // while the engine's fleet name is still heard: silenced
+    for (uint32_t t = 601 * S; t <= 660 * S; t += S) {
+      fleetBeacon(engine, t);
+      sight(laptop, t);
+    }
+    if (!silenced(laptop) || beeps(laptop) != 0) fail(0, "idle rider, its router still heard", "still silenced", "let go");
+    // ... and with the engine gone for half a minute, the laptop is on its own
+    for (uint32_t t = 661 * S; t < 660 * S + GAP; t += S) sight(laptop, t);
+    if (!silenced(laptop)) fail(0, "rider, its router gone 29 s", "still silenced", "let go");
+    sight(laptop, 660 * S + GAP);
+    if (silenced(laptop) || beeps(laptop) != 1) fail(0, "rider, its router gone 30 s", "let go, 1 beep", "not");
+
+    // A patrol car's router uses a school's network through its client radio
+    // for 15 s. That radio rides on the school, and the router's other radio
+    // goes quiet with it, as a rider too: it does not silence the laptop, and
+    // both are let go when the school has gone. (Before: the other radio
+    // counted as a fleet router and nothing let the car go.)
+    clear();
+    sight(router, 0);
+    sight(laptop, 0);
+    for (uint32_t t = S; t <= 700 * S; t += S) {
+      if (t <= 15 * S) {
+        fleetBeacon(school, t);
+        frame(client, school, school, true, true, false, t);
+      } else {
+        sight(client, t);
+      }
+      frame(laptop, router, router, true, true, true, t);
+      frame(router, laptop, router, true, true, true, t);
+      if (silenced(laptop)) {
+        fail(0, "laptop of a car whose router uses a school network, second " + std::to_string(t / S), "not silenced",
+             "silenced");
+        break;
+      }
+      if (t == 15 * S && !(silenced(client) && silenced(router)))
+        fail(0, "router using a school network", "both radios silenced", "not");
+      if (t == 50 * S && (silenced(client) || silenced(router)))
+        fail(0, "router 35 s after it left the school network", "both radios let go", "still silenced");
+    }
+    if (silenced(router) || silenced(client)) fail(0, "router 10 min after the school", "alerting", "silenced");
+
+    // A fleet router's own other radio is a router, not a rider: silenced with
+    // it, it still silences what uses it.
+    clear();
+    const uint8_t engine2[6] = {0x26, 0xA4, 0x3C, 0x12, 0x34, 0x50};   // the engine's second network
+    sight(engine2, 0);
+    fleetBeacon(engine, S);
+    frame(laptop, engine2, engine2, true, true, false, 2 * S);
+    if (!silenced(engine2) || !silenced(laptop)) fail(0, "traffic through a fleet router's other radio", "silenced", "not");
+    // A radio silenced as a rider whose own router then gives a fleet's name
+    // is not let go while that router is heard.
+    clear();
+    for (uint32_t t = 0; t <= 5 * S; t += S) {
+      fleetBeacon(school, t);
+      frame(engine2, school, school, true, true, false, t);
+    }
+    for (uint32_t t = 6 * S; t <= 60 * S; t += S) {
+      fleetBeacon(engine, t);
+      sight(engine2, t);
+    }
+    if (!silenced(engine2) || beeps(engine2) != 0)
+      fail(0, "rider whose own router is a fleet's by now", "still silenced", "let go");
+    std::printf("fleet riders over the cache: scan answer, hidden fire engine, router on a school network, other radio\n");
+  }
+
   // Capture filter: a join request to a router's extra network on a derived
   // address passes (its hidden name comes from it); other frames and other
   // addresses are not let through by this rule.
@@ -179,6 +367,7 @@ int main(int argc, char** argv) {
       fail(0, "other frames to 02:30:44:12:34:50", "not by this rule", "passes");
     if (joinToDerivedAp(true, 0x00, base) || joinToDerivedAp(true, 0x00, phone) || joinToDerivedAp(true, 0x00, group))
       fail(0, "join to an address that is no router's extra network", "not by this rule", "passes");
+    std::printf("capture filter: a join request to a router's extra network passes, nothing else by this rule\n");
   }
 
   // Random locally administered addresses (phones' private addresses, most

@@ -406,6 +406,95 @@ static inline bool riderLetGo(uint32_t tiedAgoMs, bool routerStillHeard, uint32_
   return tiedAgoMs >= gapMs && !routerStillHeard;
 }
 
+// The rules above over the device cache. Templates, so the board runs them
+// over its TrackedDevice cache and tools/sig_test.cpp over a small one of its
+// own. A device needs: valid, suppressed (silenced as a fleet), rider,
+// riderTiedAt, riderOf[6], mac[6], lastSeen, tier.
+
+// The silenced fleet router this address is, or is another radio of (its
+// slot, -1: none). A rider is not one: it passes nothing on.
+template <class D>
+static inline int fleetRouterSlot(const D* cache, size_t n, const uint8_t mac[6], uint32_t now, uint32_t gapMs) {
+  if (!mac || (mac[0] & 0x01)) return -1;               // a group address is nobody's
+  for (size_t i = 0; i < n; ++i) {
+    const D& d = cache[i];
+    if (!d.valid || !d.suppressed || d.rider) continue;
+    if ((now - d.lastSeen) >= gapMs) continue;
+    if (memcmp(d.mac, mac, 6) == 0 || macsAreSiblings(d.mac, mac)) return static_cast<int>(i);
+  }
+  return -1;
+}
+
+// What a frame from addr2 to addr1 through addr3 silences (nothing police in
+// it): nobody, its sender only (the fleet router's own beacon or scan answer),
+// or everything in it that has a signature (traffic through a fleet router).
+// Traffic also counts as the router being heard. Only a frame of the router's
+// own that gave a signature or a name did, so a fire engine's access point
+// that hides its name and has no signature was forgotten half a minute after
+// a laptop joined it, however much the two talked, and the laptop was then
+// let go and beeped next to the engine.
+enum FleetFrame : uint8_t { FLEET_FRAME_NONE = 0, FLEET_FRAME_SENDER = 1, FLEET_FRAME_ALL = 2 };
+template <class D>
+static inline FleetFrame fleetFrameRule(D* cache, size_t n, const uint8_t addr2[6], const uint8_t addr1[6],
+                                        const uint8_t addr3[6], bool tieFrame, uint32_t now, uint32_t gapMs) {
+  const int sender = fleetRouterSlot(cache, n, addr2, now, gapMs);
+  int router = sender;
+  if (router < 0) router = fleetRouterSlot(cache, n, addr1, now, gapMs);
+  if (router < 0) router = fleetRouterSlot(cache, n, addr3, now, gapMs);
+  if (router < 0 || !fleetFrameSilencesSender(tieFrame, sender >= 0)) return FLEET_FRAME_NONE;
+  if (!fleetFrameSilencesOthers(tieFrame)) return FLEET_FRAME_SENDER;
+  cache[router].lastSeen = now;
+  return FLEET_FRAME_ALL;
+}
+
+// d is being silenced (or silenced again) on a frame from addr2 to addr1
+// through addr3: is it the fleet's router or a rider, and which router does a
+// rider ride on? ownFleetName: it gave the fleet name, or was joined under it.
+// Which one is not for the caller alone to say: a router's other radio is
+// silenced without a fleet name too.
+// The radios of d that are already in the cache and go quiet with it (alerting
+// below policeTier, heard within gapMs) are the same as d. They were left as
+// routers, so a patrol car's router whose client radio used a school's network
+// was silenced through that radio and then counted as a fleet router itself:
+// it silenced the car's laptop, and nothing let any of them go.
+template <class D>
+static inline void fleetMarkSilenced(D* cache, size_t n, D& d, bool ownFleetName, const uint8_t addr2[6],
+                                     const uint8_t addr1[6], const uint8_t addr3[6], uint32_t now, uint32_t gapMs,
+                                     uint8_t policeTier) {
+  const bool goesQuietNow = !d.suppressed && d.tier < policeTier;
+  if (ownFleetName || fleetRouterSlot(cache, n, d.mac, now, gapMs) >= 0) {
+    d.rider = false;
+  } else {
+    d.rider       = true;
+    d.riderTiedAt = now;
+    memcpy(d.riderOf, d.mac, 6);                         // (its own address: no router found)
+    const uint8_t* const ends[3] = {addr2, addr1, addr3};
+    for (const uint8_t* e : ends) {
+      if (fleetRouterSlot(cache, n, e, now, gapMs) < 0) continue;
+      memcpy(d.riderOf, e, 6);
+      break;
+    }
+  }
+  if (!goesQuietNow) return;
+  for (size_t i = 0; i < n; ++i) {
+    D& o = cache[i];
+    if (&o == &d || !o.valid || o.suppressed || o.tier >= policeTier || (now - o.lastSeen) >= gapMs) continue;
+    if (!macsAreSiblings(o.mac, d.mac)) continue;
+    o.rider       = d.rider;
+    o.riderTiedAt = d.riderTiedAt;
+    memcpy(o.riderOf, d.riderOf, 6);
+  }
+}
+
+// Is this silenced device a rider whose router has gone (riderLetGo)? Not
+// while a radio of its own router is a silenced fleet router by now.
+template <class D>
+static inline bool fleetRiderGone(const D* cache, size_t n, const D& d, uint32_t now, uint32_t gapMs) {
+  if (!d.valid || !d.suppressed || !d.rider) return false;
+  if (fleetRouterSlot(cache, n, d.mac, now, gapMs) >= 0) return false;
+  return riderLetGo(now - d.riderTiedAt, fleetRouterSlot(cache, n, d.riderOf, now, gapMs) >= 0, gapMs);
+}
+
 // Capture filter: a join request (association 0x00 / reassociation 0x02)
 // addressed to a router's extra network on a derived address (02:30:44:...
 // next to the Cradlepoint 00:30:44:...). The filter looked at static prefixes
