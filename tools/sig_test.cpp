@@ -224,7 +224,10 @@ int main(int argc, char** argv) {
     // a frame from a2 to a1 through a3; sig2 / sig1: that address has a MAYBE signature
     const auto frame = [&](const uint8_t* a2, const uint8_t* a1, const uint8_t* a3, bool tie, bool sig2, bool sig1,
                            uint32_t now) {
-      const FleetFrame rides = fleetFrameRule(cache, N, a2, a1, a3, tie, now, GAP);
+      // (no router here is only a serial-number neighbour of another: a sender
+      // that is a silenced fleet router, or a radio of one, is surely tied to it)
+      const FleetTie senderTie = fleetRouterSlot(cache, N, a2, now, GAP) >= 0 ? FLEET_TIE_SURE : FLEET_TIE_NONE;
+      const FleetFrame rides = fleetFrameRule(cache, N, a2, a1, a3, tie, senderTie, now, GAP);
       if (rides != FLEET_FRAME_NONE) {
         if (sig2) silence(a2, false, a2, a1, a3, now);
         if (rides == FLEET_FRAME_ALL && sig1) silence(a1, false, a2, a1, a3, now);
@@ -350,7 +353,37 @@ int main(int argc, char** argv) {
     }
     if (!silenced(engine2) || beeps(engine2) != 0)
       fail(0, "rider whose own router is a fleet's by now", "still silenced", "let go");
-    std::printf("fleet riders over the cache: scan answer, hidden fire engine, router on a school network, other radio\n");
+
+    // A patrol car's router four serial numbers from a fire engine's, bought
+    // in one order. Whether it counts as the fleet's router is its own tie
+    // (senderTie: fleetTie over the cache, tools/track_test.cpp runs the whole
+    // of it), not its address being a small step away.
+    clear();
+    const uint8_t fire[6]   = {0x00, 0x30, 0x44, 0x00, 0x00, 0x10};   // the fire engine's router, its fleet name heard
+    const uint8_t patrol[6] = {0x00, 0x30, 0x44, 0x00, 0x00, 0x14};   // the patrol car's
+    const uint8_t bcast[6]  = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    fleetBeacon(fire, 0);
+    // it has given its own name (no tie) and answers the scanning fire engine: nobody is silenced
+    if (fleetFrameRule(cache, N, patrol, fire, patrol, false, FLEET_TIE_NONE, S, GAP) != FLEET_FRAME_NONE)
+      fail(0, "named neighbour's scan answer to the fleet router", "silences nobody", "silences its sender");
+    // ... nor by its own beacon
+    if (fleetFrameRule(cache, N, patrol, bcast, patrol, false, FLEET_TIE_NONE, S, GAP) != FLEET_FRAME_NONE)
+      fail(0, "named neighbour's own beacon", "silences nobody", "silences its sender");
+    // nameless so far (tied as a neighbour): its own management frame silences it, the caller says as what
+    if (fleetFrameRule(cache, N, patrol, laptop, patrol, false, FLEET_TIE_NEIGHBOUR, S, GAP) != FLEET_FRAME_SENDER)
+      fail(0, "nameless neighbour's management frame", "silences its sender", "not");
+    // the fire engine's router itself: its beacon and its scan answers keep it silenced
+    if (fleetFrameRule(cache, N, fire, bcast, fire, false, FLEET_TIE_SURE, S, GAP) != FLEET_FRAME_SENDER ||
+        fleetFrameRule(cache, N, fire, patrol, fire, false, FLEET_TIE_SURE, S, GAP) != FLEET_FRAME_SENDER)
+      fail(0, "the fleet router's own beacon and scan answer", "silences its sender", "not");
+    // traffic from the named neighbour to the fleet's own router is the fleet's, whoever sends it
+    if (fleetFrameRule(cache, N, patrol, fire, fire, true, FLEET_TIE_NONE, S, GAP) != FLEET_FRAME_ALL)
+      fail(0, "named neighbour's data frame to the fleet router", "silences both ends", "not");
+    // ... what it sends to its own laptop is not
+    if (fleetFrameRule(cache, N, patrol, laptop, patrol, true, FLEET_TIE_NONE, S, GAP) != FLEET_FRAME_NONE)
+      fail(0, "named neighbour's data frame to its own laptop", "silences nobody", "silences both ends");
+    std::printf("fleet riders over the cache: scan answer, hidden fire engine, router on a school network, other radio, "
+                "a neighbour by serial number\n");
   }
 
   // Capture filter: a join request to a router's extra network on a derived
@@ -367,6 +400,33 @@ int main(int argc, char** argv) {
       fail(0, "other frames to 02:30:44:12:34:50", "not by this rule", "passes");
     if (joinToDerivedAp(true, 0x00, base) || joinToDerivedAp(true, 0x00, phone) || joinToDerivedAp(true, 0x00, group))
       fail(0, "join to an address that is no router's extra network", "not by this rule", "passes");
+    // ... and is not coalesced away behind the authentication frame that comes
+    // just before it. A watched sender's frames are coalesced by sender,
+    // receiver and network, one in 200 ms: both frames have the same three.
+    {
+      const uint8_t watchedLaptop[6] = {0x00, 0x0B, 0xA5, 0x00, 0x00, 0x21};   // alerting on its name: on the watch list
+      struct Stamp { uint8_t key[18]; uint32_t at; bool used; } last{};
+      constexpr uint32_t WINDOW = 200;                                         // HDR_COALESCE_MS
+      const auto throttlePass = [&](const uint8_t* a2, const uint8_t* a1, const uint8_t* a3, uint32_t now) {
+        uint8_t key[18];
+        memcpy(key, a2, 6); memcpy(key + 6, a1, 6); memcpy(key + 12, a3, 6);
+        if (last.used && memcmp(last.key, key, 18) == 0 && (now - last.at) < WINDOW) return false;
+        memcpy(last.key, key, 18);
+        last.at   = now;
+        last.used = true;
+        return true;
+      };
+      // the watched-only branch of the capture filter for a frame from the laptop to the router
+      const auto queued = [&](uint8_t subtype, uint32_t now) {
+        const bool join = joinToDerivedAp(true, subtype, extra);
+        return !watchedOnlyCoalesces(join) || throttlePass(watchedLaptop, extra, extra, now);
+      };
+      if (!queued(0x0B, 100000)) fail(0, "authentication frame from a watched sender", "queued", "dropped");
+      if (!queued(0x00, 100004)) fail(0, "join request 4 ms after the authentication frame", "queued", "coalesced away");
+      if (!queued(0x02, 100008)) fail(0, "rejoin request 8 ms after it", "queued", "coalesced away");
+      if (queued(0x0B, 100050)) fail(0, "a second authentication frame within 200 ms", "coalesced", "queued");
+      if (!queued(0x0B, 100300)) fail(0, "... and after 200 ms", "queued", "dropped");
+    }
     std::printf("capture filter: a join request to a router's extra network passes, nothing else by this rule\n");
   }
 

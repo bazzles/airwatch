@@ -166,19 +166,32 @@ int main() {
   check(macsAreSiblings(FIRE, NEXT), true, "macsAreSiblings is as wide as before");
 
   // --- the same over a device cache, frame by frame, the way the board does it ---
-  // (fleetRider, fleetSilence, fleetLiftable: the board's own walks; hear() is
-  // the few lines of evaluateAddressEvidence() / noteSighting() around them)
+  // (fleetRider, fleetFrame, fleetSilence, fleetLiftable, fleetLetGoRiders and
+  // airwatch_sigs.h's fleetMarkSilenced / fleetRiderGone: the board's own walks;
+  // hear() is the few lines of evaluateAddressEvidence(), suppressDevice() and
+  // noteSighting() around them)
   {
-    struct Dev { bool valid, suppressed; uint8_t tiedBy; uint8_t mac[6]; uint32_t lastSeen; uint8_t tier; char ssid[33]; };
+    struct Dev {
+      bool     valid, suppressed, rider;
+      uint8_t  tiedBy, mac[6], riderOf[6], tier;
+      uint32_t lastSeen, riderTiedAt;
+      char     ssid[33];
+    };
     constexpr size_t N = 8;
     constexpr uint32_t GAP = 30000;
     Dev cache[N];
     uint32_t now = 100000;
-    int lifted = 0;
-    auto reset = [&]() { memset(cache, 0, sizeof(cache)); now = 100000; lifted = 0; };
+    int lifted = 0, ridersLetGo = 0;
+    auto reset = [&]() { memset(cache, 0, sizeof(cache)); now = 100000; lifted = 0; ridersLetGo = 0; };
+    auto fresh = [&](Dev& d, const uint8_t* mac) { memset(&d, 0, sizeof(d)); d.valid = true; memcpy(d.mac, mac, 6); };
+    // (resolveDevice: a new encounter after the gap, or for a rider whose router has gone)
     auto slot = [&](const uint8_t* mac) -> Dev* {
-      for (Dev& d : cache) if (d.valid && memcmp(d.mac, mac, 6) == 0) return &d;
-      for (Dev& d : cache) if (!d.valid) { d.valid = true; memcpy(d.mac, mac, 6); return &d; }
+      for (Dev& d : cache)
+        if (d.valid && memcmp(d.mac, mac, 6) == 0) {
+          if ((now - d.lastSeen) >= GAP || fleetRiderGone(cache, N, d, now, GAP)) fresh(d, mac);
+          return &d;
+        }
+      for (Dev& d : cache) if (!d.valid) { fresh(d, mac); return &d; }
       return nullptr;
     };
     auto find = [&](const uint8_t* mac) -> const Dev* {
@@ -191,48 +204,81 @@ int main() {
     };
     auto alerting = [&](const uint8_t* mac) { const Dev* d = find(mac); return d && !d->suppressed && d->tier == MAYBE; };
     const auto silence = [](Dev& d) { d.suppressed = true; d.tier = NONE; };
+    // (letGoRidersOf: a new encounter for each)
+    auto letGoRiders = [&](const uint8_t* router) {
+      fleetLetGoRiders(cache, N, router, [&](Dev& o) {
+        uint8_t own[6];
+        memcpy(own, o.mac, 6);
+        fresh(o, own);
+        o.lastSeen = now;
+        ++ridersLetGo;
+      });
+    };
+    // (suppressDevice)
+    auto suppress = [&](const uint8_t* mac, bool fleetName, const uint8_t* a2, const uint8_t* a1, const uint8_t* a3,
+                        const char* name, uint8_t how) {
+      Dev* d = slot(mac);
+      d->lastSeen = now;
+      if (name && memcmp(mac, a2, 6) == 0) snprintf(d->ssid, sizeof(d->ssid), "%s", name);
+      fleetMarkSilenced(cache, N, *d, fleetName, a2, a1, a3, now, GAP, POLICE);
+      fleetSilence(cache, N, *d, how, now, GAP, POLICE, silence);
+    };
+    // (noteSighting)
+    auto sight = [&](const uint8_t* mac, uint8_t tier, const char* name) {
+      Dev* d = slot(mac);
+      d->lastSeen = now;
+      const bool onGuess = d->suppressed && !fleetTieIsSure(d->tiedBy);
+      bool journaled = false;
+      if (!sightingCounts(d->suppressed, journaled, tier >= POLICE)) return;
+      d->tiedBy = FLEET_TIE_NONE;
+      if (onGuess) letGoRiders(mac);
+      if (tier > d->tier) d->tier = tier;
+      if (name) snprintf(d->ssid, sizeof(d->ssid), "%s", name);
+    };
     enum { OWN = 0, FLEET = 1, POLICE_NAME = 2 };
-    // A frame from addr2 (every test address matches a MAYBE maker) to addr1
-    // (nullptr: a beacon). name: addr2's own network name in a beacon, or nullptr.
-    auto hear = [&](const uint8_t* addr2, const uint8_t* addr1, const char* name, int kind = OWN) {
+    // A frame from addr2 (every test address matches a MAYBE maker) to addr1.
+    // addr1 nullptr: a beacon, or another management frame sent to everybody.
+    // name: addr2's own network name in a beacon / probe response, or nullptr.
+    // data: a data frame (the default for a frame sent to somebody); false: a
+    // management frame that is no join request (a scan answer, an action frame).
+    auto frame = [&](const uint8_t* addr2, const uint8_t* addr1, const char* name, int kind, bool data) {
       now += 100;
       const uint8_t BROADCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
       const uint8_t* a1 = addr1 ? addr1 : BROADCAST;
-      const uint8_t* a3 = addr1 ? addr1 : addr2;
+      const uint8_t* a3 = (addr1 && data) ? addr1 : addr2;
       if (name && kind == FLEET) {                               // its own fleet name
-        Dev* d = slot(addr2);
-        d->lastSeen = now;
-        snprintf(d->ssid, sizeof(d->ssid), "%s", name);
-        fleetSilence(cache, N, *d, FLEET_TIE_NONE, now, GAP, POLICE, silence);
+        suppress(addr2, true, addr2, a1, a3, name, FLEET_TIE_NONE);
         return;
       }
       const bool namesItself = name && ssidIsAName(name);
       FleetTie tie = FLEET_TIE_NONE;
       const int rider = fleetRider(cache, N, addr2, a1, a3, now, GAP, namesItself, &tie);
-      if (rider < 0 && namesItself) {
+      if (rider < 0 && namesItself) {                            // liftNeighbourSilence
         const int i = fleetLiftable(cache, N, addr2, now, GAP);
-        if (i >= 0) { fleetLetGo(cache[i]); ++lifted; }
+        if (i >= 0) { fleetLetGo(cache[i]); ++lifted; letGoRiders(addr2); }
       }
       if (rider >= 0 && kind != POLICE_NAME) {
-        Dev* d = slot(addr2);
-        d->lastSeen = now;
-        if (name) snprintf(d->ssid, sizeof(d->ssid), "%s", name);
-        fleetSilence(cache, N, *d, tie, now, GAP, POLICE, silence);
-        if (addr1) {
-          Dev* o = slot(addr1);
-          o->lastSeen = now;
-          fleetSilence(cache, N, *o, tie, now, GAP, POLICE, silence);
+        FleetTie senderTie = FLEET_TIE_NONE;
+        const FleetFrame rides = fleetFrame(cache, N, addr2, a1, a3, data, namesItself, now, GAP, &senderTie);
+        if (rides == FLEET_FRAME_SENDER) {
+          suppress(addr2, false, addr2, a1, a3, name, senderTie);
+          return;
         }
-        return;
+        if (rides == FLEET_FRAME_ALL) {
+          suppress(addr2, false, addr2, a1, a3, name, tie);
+          if (addr1) suppress(addr1, false, addr2, a1, a3, nullptr, tie);
+          return;
+        }
       }
-      Dev* d = slot(addr2);                                      // noteSighting()
-      d->lastSeen = now;
-      const uint8_t tier = kind == POLICE_NAME ? POLICE : MAYBE;
-      bool journaled = false;
-      if (!sightingCounts(d->suppressed, journaled, tier >= POLICE)) return;
-      d->tiedBy = FLEET_TIE_NONE;
-      if (tier > d->tier) d->tier = tier;
-      if (name) snprintf(d->ssid, sizeof(d->ssid), "%s", name);
+      sight(addr2, kind == POLICE_NAME ? POLICE : MAYBE, name);
+      if (addr1) sight(addr1, MINOR, nullptr);                   // named in somebody else's frame
+    };
+    auto hear = [&](const uint8_t* addr2, const uint8_t* addr1, const char* name, int kind = OWN) {
+      frame(addr2, addr1, name, kind, addr1 != nullptr);
+    };
+    // a management frame that ties nobody, sent to addr1
+    auto answer = [&](const uint8_t* addr2, const uint8_t* addr1, const char* name) {
+      frame(addr2, addr1, name, OWN, false);
     };
     const uint8_t LAPTOP[6] = {0x00, 0x30, 0x44, 0x90, 0x00, 0x01};
 
@@ -271,7 +317,8 @@ int main() {
     check(alerting(NEXT), true, "... and alerts from that frame on");
     hear(NEXT, LAPTOP, nullptr);
     check(alerting(NEXT), true, "its later data frames do not silence it again");
-    check(silencedAs(LAPTOP), NB, "the laptop silenced through it stays silenced: it never gives a name (as before this rule)");
+    check(ridersLetGo, 1, "the laptop silenced only for talking to it is let go with it");
+    check(silencedAs(LAPTOP), -1, "... and no longer silenced");
 
     reset();                                 // a neighbour that turns out to be the fleet's too
     hear(FIRE, nullptr, "ENGINE-7", FLEET);
@@ -320,6 +367,152 @@ int main() {
     check(find(NEXT) && find(NEXT)->tier == POLICE, true, "... as POLICE");
     hear(FIRE, nullptr, "ENGINE-7", FLEET);
     check(silencedAs(NEXT), -1, "... and the fleet name does not silence a POLICE alert");
+
+    // --- where the neighbour rule meets the rider rule ---
+    // (NEXT is the patrol car's router, four serial numbers from the fire engine's)
+    reset();                                 // 1: a nameless management frame between its data frame and its beacon
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(NEXT, nullptr, nullptr);
+    check(silencedAs(NEXT), NB, "a nameless neighbour is silenced, as a neighbour");
+    answer(NEXT, LAPTOP, nullptr);           // an action frame, an authentication answer
+    check(silencedAs(NEXT), NB, "a management frame of its own does not make it surely the fleet's");
+    hear(NEXT, nullptr, "County-Mobile");
+    check(lifted, 1, "... so its name lets it go");
+    check(alerting(NEXT), true, "... and it alerts");
+    for (int i = 0; i < 5; ++i) {
+      now += 5000;
+      hear(FIRE, nullptr, "ENGINE-7", FLEET);
+      hear(NEXT, nullptr, "County-Mobile");
+      answer(NEXT, LAPTOP, nullptr);
+    }
+    check(alerting(NEXT), true, "25 s on, both still heard: it still alerts");
+    check(silencedAs(FIRE), NONE_, "... and the fire engine's router is still silenced");
+    hear(AFTER, nullptr, nullptr);
+    check(alerting(AFTER), true, "the next router of the batch is not silenced through it");
+
+    reset();                                 // 1b: the nameless management frame is the first thing heard from it
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    answer(NEXT, LAPTOP, nullptr);
+    check(silencedAs(NEXT), NB, "first heard in a nameless management frame: silenced as a neighbour, not surely");
+    hear(AFTER, nullptr, nullptr);
+    check(alerting(AFTER), true, "... it silences nothing next to it");
+    hear(NEXT, nullptr, "County-Mobile");
+    check(lifted, 1, "... and its name lets it go");
+    check(alerting(NEXT), true, "... to alert");
+
+    reset();                                 // 1c: ... and it is addressed to the fire engine's router
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    answer(NEXT, FIRE, nullptr);
+    check(silencedAs(NEXT), NB, "a nameless answer to the fleet router: the sender's own tie counts, not the frame's surest");
+    hear(NEXT, nullptr, "County-Mobile");
+    check(alerting(NEXT), true, "... so its name lets it go");
+    hear(FIRE, nullptr, "........");
+    answer(FIRE, NEXT, nullptr);
+    check(silencedAs(FIRE), NONE_, "the fleet router's own frames keep it silenced, surely");
+    check(alerting(NEXT), true, "... and silence nothing they are addressed to");
+
+    reset();                                 // 2: it alerts by its name and answers the scanning fire engine
+    hear(NEXT, nullptr, "County-Mobile");
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    answer(NEXT, FIRE, "County-Mobile");     // its probe response to the fire engine's router
+    check(alerting(NEXT), true, "a named neighbour's answer to a scanning fleet router does not silence it");
+    for (int i = 0; i < 5; ++i) {
+      now += 5000;
+      hear(FIRE, nullptr, "ENGINE-7", FLEET);
+      answer(NEXT, FIRE, "County-Mobile");
+      hear(NEXT, nullptr, "County-Mobile");
+    }
+    check(alerting(NEXT), true, "... however often");
+    answer(NEXT, FIRE, nullptr);             // (an answer without its name, later in the encounter)
+    check(alerting(NEXT), true, "... nor a nameless one, once it has given its name");
+    reset();                                 // 2c: the same from a router that is nobody's neighbour
+    hear(OTHER, nullptr, "County-Mobile");
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    answer(OTHER, FIRE, "County-Mobile");
+    check(alerting(OTHER), true, "(a router elsewhere in the numbers answers the fleet router: not silenced, as before)");
+    reset();                                 // ... and the fleet router's own radios keep the silence
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    answer(PLUS1, LAPTOP, nullptr);
+    check(silencedAs(PLUS1), NB, "the fleet router's nameless second radio is silenced by its own frames");
+    answer(FIRE_2, LAPTOP, "Crew-WiFi");
+    check(silencedAs(FIRE_2), NONE_, "its extra network on the same address: surely, by a scan answer too");
+    answer(DERIV1, LAPTOP, "Crew-Guest");
+    check(silencedAs(DERIV1), DV, "its extra network a step away: as a derived address");
+    check(find(LAPTOP) && find(LAPTOP)->suppressed, false, "... and none of those answers silences the device that scanned");
+
+    reset();                                 // 3: the patrol car's laptop is heard before its router's name
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(LAPTOP, NEXT, nullptr);
+    check(silencedAs(LAPTOP), NB, "a laptop talking to a nameless neighbour of the fleet router is silenced");
+    check(find(LAPTOP)->rider, true, "... as a rider");
+    check(silencedAs(NEXT), NB, "... with that router");
+    hear(NEXT, nullptr, "County-Mobile");
+    check(lifted, 1, "the router gives its name: let go");
+    check(ridersLetGo, 1, "... and the laptop silenced through it with it");
+    hear(LAPTOP, NEXT, nullptr);
+    check(alerting(LAPTOP), true, "the laptop alerts at its next frame, the fire engine still heard");
+    check(alerting(NEXT), true, "... beside its router: two devices of the patrol car");
+    for (int i = 0; i < 24; ++i) {
+      now += 5000;
+      hear(FIRE, nullptr, "ENGINE-7", FLEET);
+      hear(NEXT, nullptr, "County-Mobile");
+      hear(LAPTOP, NEXT, nullptr);
+    }
+    check(alerting(LAPTOP) && alerting(NEXT), true, "two minutes on, all three still heard: both still alert");
+    check(silencedAs(FIRE), NONE_, "... and the fire engine's router is still silenced");
+
+    reset();                                 // ... the same when police evidence brings the router back
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(LAPTOP, NEXT, nullptr);
+    hear(NEXT, nullptr, "STATE-POLICE-12", POLICE_NAME);
+    check(ridersLetGo, 1, "a silenced neighbour that gives a police name takes its laptop with it");
+    hear(LAPTOP, NEXT, nullptr);
+    check(alerting(LAPTOP), true, "... which alerts at its next frame");
+
+    reset();                                 // a fire engine's own laptop is not let go that way
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(LAPTOP, FIRE, nullptr);
+    check(find(LAPTOP)->rider, true, "a laptop on the fleet router is a rider");
+    hear(NEXT, LAPTOP, nullptr);             // a nameless neighbour sends to that laptop
+    check(silencedAs(NEXT), NB, "a rider passes nothing on: the neighbour is silenced as one, not surely");
+    check(silencedAs(LAPTOP), NONE_, "... and the fleet's laptop stays silenced surely");
+    hear(NEXT, nullptr, "County-Mobile");
+    check(lifted, 1, "the neighbour's name lets the neighbour go");
+    check(ridersLetGo, 0, "... not the laptop seen on the fleet's own router");
+    hear(NEXT, LAPTOP, nullptr);
+    check(alerting(NEXT), true, "a named neighbour sending to the fleet's laptop is not silenced by it");
+    for (int i = 0; i < 24; ++i) {
+      now += 5000;
+      hear(FIRE, nullptr, "........");       // (the engine's own beacons, its name hidden)
+      hear(LAPTOP, nullptr, nullptr);
+    }
+    check(silencedAs(LAPTOP), NONE_, "idle for two minutes beside its router: still silenced");
+    check(silencedAs(FIRE), NONE_, "... and so is the router, by its own beacons");
+
+    {                                        // fleetLetGoRiders alone: who goes with a router that is let go
+      reset();
+      const uint8_t R1[6] = {0x00, 0x30, 0x44, 0x90, 0x00, 0x11}, R2[6] = {0x00, 0x30, 0x44, 0x90, 0x00, 0x21},
+                    R3[6] = {0x00, 0x30, 0x44, 0x90, 0x00, 0x31}, R4[6] = {0x00, 0x30, 0x44, 0x90, 0x00, 0x41};
+      auto put = [&](size_t i, const uint8_t* mac, bool rider, uint8_t how, const uint8_t* of) {
+        fresh(cache[i], mac);
+        cache[i].suppressed = true;
+        cache[i].rider      = rider;
+        cache[i].tiedBy     = how;
+        cache[i].lastSeen   = now;
+        memcpy(cache[i].riderOf, of, 6);
+      };
+      put(0, R1, true, NB, NEXT);            // silenced through NEXT, on a guess
+      put(1, R2, true, NB, NEXT_2);          // ... through NEXT's extra network
+      put(2, R3, true, NONE_, NEXT);         // seen on the fleet's own router since: surely the fleet's
+      put(3, R4, true, NB, AFTER);           // through some other router
+      put(4, NEXT, false, NB, NEXT);         // the router itself
+      int gone = 0;
+      fleetLetGoRiders(cache, N, NEXT, [&](Dev& o) { o.suppressed = false; ++gone; });
+      check(gone, 2, "let go with a router: its riders on a guess, through it or its extra network");
+      check(cache[0].suppressed || cache[1].suppressed, false, "... those two");
+      check(cache[2].suppressed && cache[3].suppressed && cache[4].suppressed, true,
+            "... not a rider silenced surely, another router's, or the router itself");
+    }
 
     reset();                                 // the fleet router out of range for half a minute
     hear(FIRE, nullptr, "ENGINE-7", FLEET);

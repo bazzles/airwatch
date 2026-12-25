@@ -86,8 +86,9 @@ static inline bool heldBackAsk(bool heldBack, bool refused, bool checkDue, uint3
 // The walks below are templates so the board runs them over its TrackedDevice
 // cache and tools/track_test.cpp over a small one of its own. A device needs:
 // valid, suppressed (silenced as a fleet), tiedBy (how: a FleetTie, FLEET_TIE_NONE
-// = by what it said itself or surely), mac[6], lastSeen, tier, ssid (the
-// network name it broadcast, "" for none).
+// = by what it said itself or surely), rider and riderOf[6] (silenced for using
+// a fleet router, and which: airwatch_sigs.h), mac[6], lastSeen, tier, ssid
+// (the network name it broadcast, "" for none).
 
 static inline bool fleetTieIsSure(uint8_t how) { return how != FLEET_TIE_NEIGHBOUR && how != FLEET_TIE_DERIVED; }
 // surer first: SURE, then DERIVED, then NEIGHBOUR
@@ -102,7 +103,11 @@ static inline uint8_t fleetTieRank(uint8_t tie) {
 // network name that is not a fleet's. A name it gave earlier this encounter
 // counts too (while it is tracked, or silenced in a way a name can lift).
 // sureOnly: leave out devices that were themselves silenced on a tie that is a
-// guess (as a neighbour, as a derived address).
+// guess (as a neighbour, as a derived address), and riders. A rider is
+// silenced on its router's word and passes nothing on, but it is silenced
+// surely, so it counted here: traffic between a fire engine's laptop and a
+// router that is only a serial-number neighbour of the engine's silenced that
+// router as surely the fleet's.
 template <class D>
 static inline int fleetSilencer(const D* cache, size_t n, const uint8_t mac[6], uint32_t now, uint32_t gapMs,
                                 bool namesItself, FleetTie* tie, bool sureOnly = false) {
@@ -119,7 +124,7 @@ static inline int fleetSilencer(const D* cache, size_t n, const uint8_t mac[6], 
   for (size_t i = 0; i < n; ++i) {
     const D& d = cache[i];
     if (!d.valid || !d.suppressed || (now - d.lastSeen) >= gapMs) continue;
-    if (sureOnly && !fleetTieIsSure(d.tiedBy)) continue;
+    if (sureOnly && (d.rider || !fleetTieIsSure(d.tiedBy))) continue;
     const FleetTie t = fleetTie(d.mac, d.tiedBy, mac, named);
     if (fleetTieRank(t) > fleetTieRank(bestTie)) { best = static_cast<int>(i); bestTie = t; }
     if (bestTie == FLEET_TIE_SURE) break;
@@ -152,6 +157,26 @@ static inline int fleetRider(const D* cache, size_t n, const uint8_t addr2[6], c
   }
   if (tie) *tie = bestTie;
   return best;
+}
+
+// What a frame from addr2 to addr1 through addr3 silences (fleetFrameRule,
+// airwatch_sigs.h), for a frame fleetRider found a tie for. *senderTie: the
+// sender's own tie, by its address alone and the name it gave (namesItself: in
+// this frame). That is how the sender is silenced by a frame that silences its
+// sender only (FLEET_FRAME_SENDER), not the frame's surest tie and not as
+// surely the fleet's: an action frame from a patrol car's router next to a
+// fire engine's by serial number, heard before its name, silenced it as the
+// fleet's own router. Its name then no longer let it go, it kept itself
+// silenced for as long as it was heard, and it silenced the next serial
+// numbers after it.
+template <class D>
+static inline FleetFrame fleetFrame(D* cache, size_t n, const uint8_t addr2[6], const uint8_t addr1[6],
+                                    const uint8_t addr3[6], bool tieFrame, bool namesItself, uint32_t now,
+                                    uint32_t gapMs, FleetTie* senderTie) {
+  FleetTie own = FLEET_TIE_NONE;
+  fleetSilencer(cache, n, addr2, now, gapMs, namesItself, &own, true);
+  if (senderTie) *senderTie = own;
+  return fleetFrameRule(cache, n, addr2, addr1, addr3, tieFrame, own, now, gapMs);
 }
 
 // Silences d as a fleet (how: FLEET_TIE_NONE or _SURE = by its own fleet name
@@ -202,4 +227,26 @@ template <class D>
 static inline void fleetLetGo(D& d) {
   d.suppressed = false;
   d.tiedBy     = FLEET_TIE_NONE;
+}
+
+// A router silenced on a guess is tracked again (it gave its own name, or
+// police evidence): what was silenced only for using it is let go with it.
+// letGo(device) is the caller's part, a new encounter for it. Such a rider
+// stayed silenced for as long as the fleet router was heard: "is its router
+// still heard" (fleetRiderGone, airwatch_sigs.h) found the fleet router a few
+// serial numbers from the rider's own, while the rider's traffic to its own,
+// now alerting, router tied it to nothing. So a patrol car whose laptop was
+// heard before its router's name showed one device next to a fire engine, not
+// two.
+// Only riders silenced on a guess themselves: one seen using the fleet's own
+// router since is the fleet's.
+template <class D, class F>
+static inline void fleetLetGoRiders(D* cache, size_t n, const uint8_t router[6], F letGo) {
+  for (size_t i = 0; i < n; ++i) {
+    D& o = cache[i];
+    if (!o.valid || !o.suppressed || !o.rider || fleetTieIsSure(o.tiedBy)) continue;
+    if (memcmp(o.mac, router, 6) == 0) continue;
+    if (memcmp(o.riderOf, router, 6) != 0 && !macsSurelySameRouter(o.riderOf, router)) continue;
+    letGo(o);
+  }
 }

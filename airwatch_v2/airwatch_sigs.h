@@ -486,14 +486,25 @@ static inline int fleetRouterSlot(const D* cache, size_t n, const uint8_t mac[6]
 // that hides its name and has no signature was forgotten half a minute after
 // a laptop joined it, however much the two talked, and the laptop was then
 // let go and beeped next to the engine.
+// senderTie: what ties the sender, by its own address alone, to a silenced
+// fleet router (fleetFrame in airwatch_track.h works it out; FLEET_TIE_NONE:
+// nothing). The sender counts as the fleet's router, or a radio of it, only
+// with such a tie. An address a small step from the router's was enough here,
+// which left out the neighbour rule (fleetTie): a patrol car's router with a
+// serial number next to a fire engine's, alerting under its own name, was
+// silenced by the one answer it sent to the scanning fire engine, and its own
+// beacons then kept it silenced.
 enum FleetFrame : uint8_t { FLEET_FRAME_NONE = 0, FLEET_FRAME_SENDER = 1, FLEET_FRAME_ALL = 2 };
 template <class D>
 static inline FleetFrame fleetFrameRule(D* cache, size_t n, const uint8_t addr2[6], const uint8_t addr1[6],
-                                        const uint8_t addr3[6], bool tieFrame, uint32_t now, uint32_t gapMs) {
-  const int sender = fleetRouterSlot(cache, n, addr2, now, gapMs);
+                                        const uint8_t addr3[6], bool tieFrame, FleetTie senderTie, uint32_t now,
+                                        uint32_t gapMs) {
+  const int sender = senderTie != FLEET_TIE_NONE ? fleetRouterSlot(cache, n, addr2, now, gapMs) : -1;
   int router = sender;
   if (router < 0) router = fleetRouterSlot(cache, n, addr1, now, gapMs);
-  if (router < 0) router = fleetRouterSlot(cache, n, addr3, now, gapMs);
+  // (addr3 is often the sender again, in its own beacon: that was asked above)
+  const bool addr3IsSender = addr2 && addr3 && memcmp(addr3, addr2, 6) == 0;
+  if (router < 0 && !addr3IsSender) router = fleetRouterSlot(cache, n, addr3, now, gapMs);
   if (router < 0 || !fleetFrameSilencesSender(tieFrame, sender >= 0)) return FLEET_FRAME_NONE;
   if (!fleetFrameSilencesOthers(tieFrame)) return FLEET_FRAME_SENDER;
   cache[router].lastSeen = now;
@@ -558,3 +569,13 @@ static inline bool fleetRiderGone(const D* cache, size_t n, const D& d, uint32_t
 static inline bool joinToDerivedAp(bool mgmtFrame, uint8_t subtype, const uint8_t addr3[6]) {
   return mgmtFrame && (subtype == 0x00 || subtype == 0x02) && matchDerivedApPrefix(addr3) != nullptr;
 }
+
+// Capture filter: a frame that passes only because its sender is on the watch
+// list (no signature and no name evidence in it) is coalesced like a header
+// frame, one in 200 ms for the same sender and receiver. Not a join request to
+// a tracked router (joinToTracked): the authentication frame that comes just
+// before every join goes from the same sender to the same router and has
+// taken that slot a few milliseconds earlier, so the join request, the one
+// frame that gives a hidden router's name, was dropped as a repeat. There is
+// one join request per join, so it needs no throttle.
+static inline bool watchedOnlyCoalesces(bool joinToTracked) { return !joinToTracked; }

@@ -2668,6 +2668,20 @@ static const char* ignoredFleetLabel(const uint8_t mac[6], uint32_t now) {
 }
 static bool isIgnoredFleetMac(const uint8_t mac[6], uint32_t now) { return ignoredFleetLabel(mac, now) != nullptr; }
 
+// A router that was silenced on a guess is tracked again: the devices silenced
+// only for using it are let go with it, each as a new encounter (as
+// resolveDevice does for a rider whose router has gone). They stayed silenced
+// for as long as the fleet router next to it was heard (fleetLetGoRiders,
+// airwatch_track.h).
+static void letGoRidersOf(const uint8_t router[6], uint32_t now) {
+  fleetLetGoRiders(deviceCache, DEVICE_CACHE_SIZE, router, [&](TrackedDevice& o) {
+    uint8_t own[6];
+    memcpy(own, o.mac, 6);                    // startEncounter clears the entry it copies the address into
+    if (detLogReady()) printDeviceLine("[DET] FLEET LIFTED", o, now);
+    startEncounter(o, own, now);
+  });
+}
+
 // A router silenced only as a serial-number neighbour of a fleet router has now
 // given its own network name, and nothing surer ties it to the fleet: it is
 // tracked again like any other (and can alert). It used to stay silenced for
@@ -2680,6 +2694,7 @@ static void liftNeighbourSilence(const uint8_t mac[6], uint32_t now) {
   fleetLetGo(d);
   d.label     = nullptr;          // the fleet's label goes: the next sighting gives its own
   d.labelRank = LABEL_RANK_NONE;
+  letGoRidersOf(mac, now);
 }
 
 // Is a sibling radio of this address currently capped as a quiet-list router?
@@ -2814,8 +2829,12 @@ static void noteSighting(const Sighting& s, uint32_t now) {
   // within the encounter): journal it again when it ends, so a comeback or a
   // later upgrade to HIGH is not lost. The server keeps the latest line.
   // (In that order: sightingCounts, airwatch_track.h.)
+  // A router silenced on a guess that police evidence brings back takes the
+  // devices silenced only for using it with it (letGoRidersOf).
+  const bool silencedOnGuess = d->suppressed && !fleetTieIsSure(d->tiedBy);
   if (!sightingCounts(d->suppressed, d->journaled, s.tier >= TIER_HIGH)) return;
   d->tiedBy = FLEET_TIE_NONE;
+  if (silencedOnGuess) letGoRidersOf(d->mac, now);
 
   // A POLICE alert that had gone out of range and is back within the encounter
   // plays its new-alert sound again: once, and not on a radar channel, where a
@@ -5130,7 +5149,9 @@ static void wifiCapture(const uint8_t* payload, uint16_t sigLen, wifi_promiscuou
         }
       } else if (watched && !prefixHit && !ssidHit && !ignoredSsid && !parsed.remoteId && parsed.wpsMatch == nullptr) {
         // On the watch list only: no name evidence in it, so the same coalescing as header frames.
-        if (!throttlePass(capThrottle, header.addr2, nowMs, frameSalt(header), HDR_COALESCE_MS)) {
+        // (not a join request to a tracked router: watchedOnlyCoalesces, airwatch_sigs.h)
+        if (watchedOnlyCoalesces(joinToTracked) &&
+            !throttlePass(capThrottle, header.addr2, nowMs, frameSalt(header), HDR_COALESCE_MS)) {
           bump(capCoalesced);
           return;
         }
@@ -5360,9 +5381,15 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
     // airwatch_sigs.h). A frame that silences nobody is judged like any other,
     // below.
     const bool tieFrame = event.frameType == WIFI_PKT_DATA || joinFrame;
+    // The sender counts as the fleet's router by its own tie only, and a frame
+    // that silences its sender alone silences it by that tie (fleetFrame,
+    // airwatch_track.h): a serial-number neighbour stays one, to be let go
+    // when it gives its name.
+    FleetTie senderTie = FLEET_TIE_NONE;
     const FleetFrame rides = anyHigh ? FLEET_FRAME_NONE
-                                     : fleetFrameRule(deviceCache, DEVICE_CACHE_SIZE, event.addr2, event.addr1,
-                                                      event.addr3, tieFrame, now, ENCOUNTER_GAP_MS);
+                                     : fleetFrame(deviceCache, DEVICE_CACHE_SIZE, event.addr2, event.addr1,
+                                                  event.addr3, tieFrame, namesItself, now, ENCOUNTER_GAP_MS,
+                                                  &senderTie);
     if (rides == FLEET_FRAME_SENDER) {
       // The fleet router's own beacon or scan answer: it stays silenced, and
       // nothing it is addressed to is.
@@ -5370,7 +5397,7 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
         suppressDevice(event.addr2, riderLabel, event,
                        (event.frameType == WIFI_PKT_MGMT && (event.subtype == 0x08 || event.subtype == 0x05))
                            ? ssidText : nullptr,
-                       prefixMatch2 ? REASON_PREFIX_LOW : 0, now);
+                       prefixMatch2 ? REASON_PREFIX_LOW : 0, now, senderTie);
       return;
     }
     if (rides == FLEET_FRAME_ALL) {
