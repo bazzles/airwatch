@@ -181,9 +181,9 @@ def t_overview():
 def t_drives(limit=20):
     d = get("api/drives")
     rows = d.get("drives", d) if isinstance(d, dict) else d
-    # newest first by time, as the receiver sends them (drive numbers can't say:
-    # another car's start at 1,000,001)
-    return sorted(rows, key=lambda r: (r.get("last") or r.get("first") or "", r.get("drive", 0)), reverse=True)[:limit]
+    # the receiver sends them newest first and knows where a drive with no GPS time
+    # belongs: sorting by time again here put that one last and cut it off
+    return rows[:limit]
 
 
 def t_drive(drive):
