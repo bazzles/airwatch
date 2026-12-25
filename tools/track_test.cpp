@@ -1,0 +1,334 @@
+// The device tracker's small rules (airwatch_v2/airwatch_track.h) and what a
+// silenced fleet router says about its neighbours (fleetTie in
+// airwatch_v2/airwatch_sigs.h), on a PC.
+//   g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/track_test tools/track_test.cpp && /tmp/track_test
+#include <cstdio>
+#include <cstring>
+#pragma GCC diagnostic ignored "-Wunused-function"   // the shared headers carry matchers this test doesn't use
+#include "../airwatch_v2/airwatch_match.h"
+#include "../airwatch_v2/airwatch_sigs.h"
+#include "../airwatch_v2/airwatch_track.h"
+
+// the firmware's TIER_ order
+constexpr uint8_t NONE = 0, MINOR = 1, MAYBE = 2, POLICE = 3;
+
+static int wrong = 0;
+static void check(long long got, long long want, const char* what) {
+  if (got != want) { ++wrong; std::printf("WRONG: %s: got %lld, want %lld\n", what, got, want); }
+}
+
+// The slot that goes from a full cache, picked the way resolveDevice() does.
+struct Slot { uint8_t tier; bool silenced; uint32_t silentMs; };
+static size_t victimOf(const Slot* s, size_t n) {
+  size_t v = 0;
+  for (size_t i = 1; i < n; ++i)
+    if (evictBefore(s[i].tier, s[i].silenced, s[i].silentMs, s[v].tier, s[v].silenced, s[v].silentMs)) v = i;
+  return v;
+}
+
+int main() {
+  // --- which slot goes when every one was heard in the last half minute ---
+  {
+    const Slot a[] = {{POLICE, false, 29000}, {MAYBE, false, 100}, {MINOR, false, 50}, {MAYBE, true, 10}};
+    check(victimOf(a, 4), 3, "a silenced fleet device goes first, however lately heard");
+    const Slot b[] = {{POLICE, false, 29000}, {MAYBE, false, 100}, {MINOR, false, 50}};
+    check(victimOf(b, 3), 2, "then the lowest tier");
+    const Slot c[] = {{POLICE, false, 29000}, {MAYBE, false, 100}, {MAYBE, false, 9000}};
+    check(victimOf(c, 3), 2, "then the one silent longest");
+    const Slot d[] = {{POLICE, false, 29000}, {MAYBE, false, 0}, {NONE, false, 0}};
+    check(victimOf(d, 3), 2, "a POLICE alert out of range stays before a MAYBE heard this moment");
+    const Slot e[] = {{POLICE, false, 200}, {POLICE, false, 12000}, {POLICE, false, 3000}};
+    check(victimOf(e, 3), 1, "all POLICE: the one heard least recently, not the one alerting now");
+    const Slot f[] = {{POLICE, true, 0}, {MINOR, false, 20000}};
+    check(victimOf(f, 2), 0, "silenced counts as no tier at all");
+    const Slot g[] = {{MAYBE, false, 500}, {MAYBE, false, 500}};
+    check(victimOf(g, 2), 0, "equal: the first");
+  }
+
+  // --- a device back in the same encounter ---
+  constexpr uint32_t PRESENCE = 8000;                  // PRESENCE_TIMEOUT_MS
+  constexpr uint32_t ENCOUNTER = 30000;                // ENCOUNTER_GAP_MS
+  check(returnSounds(true, false, 6, 20000, PRESENCE), true, "POLICE, out of range for 20 s and back: sounds again");
+  check(returnSounds(true, false, 6, 2 * PRESENCE, PRESENCE), true, "twice the presence time: gone");
+  check(returnSounds(true, false, 6, 2 * PRESENCE - 1, PRESENCE), false, "less: the channel plan may have missed it");
+  check(returnSounds(true, false, 6, 0, PRESENCE), false, "a new encounter is announced the usual way");
+  check(returnSounds(false, false, 6, 25000, PRESENCE), false, "a MAYBE that comes back stays silent");
+  check(returnSounds(true, true, 6, 25000, PRESENCE), false, "it has sounded again once this encounter");
+  check(returnSounds(true, false, 0, 20000, PRESENCE), true, "Bluetooth (no channel)");
+  check(returnSounds(true, false, 36, 20000, PRESENCE), true, "5 GHz, not a radar channel");
+  check(returnSounds(true, false, 149, 20000, PRESENCE), true, "5 GHz, above the radar channels");
+  check(returnSounds(true, false, 52, 20000, PRESENCE), false, "the first radar channel: a gap says nothing");
+  check(returnSounds(true, false, 100, 29000, PRESENCE), false, "a radar channel, however long");
+  check(returnSounds(true, false, 144, 20000, PRESENCE), false, "the last radar channel");
+  {
+    // Parked for ten minutes in range of a POLICE router, as noteSighting() asks:
+    // how many times does the new-alert sound come again?
+    auto replays = [&](uint8_t channel, uint32_t everyMs) {
+      int n = 0;
+      bool soundedBack = false;                          // cleared by a new encounter only
+      for (uint32_t t = everyMs; t <= 600000; t += everyMs)
+        if (returnSounds(true, soundedBack, channel, everyMs, PRESENCE)) { soundedBack = true; ++n; }
+      return n;
+    };
+    check(replays(6, 9000), 0, "heard every 9 s (was: the new-alert sound 66 times in ten minutes)");
+    check(replays(100, 9000), 0, "... on a radar channel");
+    check(replays(100, 25000), 0, "a radar channel heard every 25 s, as its plan gives");
+    check(replays(6, 17000), 1, "really in and out of range every 17 s: once, not 35 times");
+    check(replays(6, ENCOUNTER - 1), 1, "... every half minute: once (longer is a new encounter)");
+  }
+
+  // --- a sighting of a silenced device ---
+  {
+    bool silenced = true, journaled = true;            // alerted, then silenced: its line says ended=fleet
+    check(sightingCounts(silenced, journaled, false), false, "silenced, no police evidence: ignored");
+    check(silenced && journaled, true, "... and nothing changes");
+    check(sightingCounts(silenced, journaled, true), true, "police evidence ends the silence");
+    check(silenced, false, "... it is tracked again");
+    check(journaled, false, "... and the POLICE alert will be written to the journal");
+    journaled = true;                                  // out of range, written
+    check(sightingCounts(silenced, journaled, false), true, "an alert heard again");
+    check(journaled, false, "... is written again when it ends");
+    silenced = true; journaled = false;                // silenced from its first frame
+    check(sightingCounts(silenced, journaled, true), true, "never alerted, then police evidence");
+    check(!silenced && !journaled, true, "... tracked, nothing written yet");
+  }
+
+  // --- a new-alert sound refused by the rate limit ---
+  check(refusedBeep(false, false), REFUSED_DROP, "a second new alert right after another: one sound covers both");
+  check(refusedBeep(false, true), REFUSED_RETRY, "after a held-back beep that sounded late: tried again");
+  check(refusedBeep(true, false), REFUSED_ASK_AGAIN, "a held-back beep that is due: asked about again, not played unasked");
+  check(refusedBeep(true, true), REFUSED_ASK_AGAIN, "... also when the one before it was a late one (its other radio)");
+  constexpr uint32_t RECHECK = 1000;                   // HUSH_RECHECK_MS
+  check(heldBackAsk(true, false, true, 400, RECHECK), true, "the regular check, heard since the last one");
+  check(heldBackAsk(true, false, true, 1001, RECHECK), false, "... not heard since: it lingers, not asked");
+  check(heldBackAsk(true, false, false, 400, RECHECK), false, "between two checks: not asked");
+  check(heldBackAsk(true, true, false, 400, RECHECK), true, "refused by the rate limit: asked on the next pass");
+  check(heldBackAsk(true, true, false, 5000, RECHECK), true, "... also when that was its last frame for a while");
+  check(heldBackAsk(false, true, true, 0, RECHECK), false, "not held back: nothing to ask");
+  // (two radios of one router due in one pass: tools/hush_test.cpp)
+
+  // --- what a silenced fleet router says about another address ---
+  const uint8_t FIRE[6]    = {0x00, 0x30, 0x44, 0x12, 0x34, 0x56};   // silenced: it broadcast a fire department's name
+  const uint8_t FIRE_2[6]  = {0x02, 0x30, 0x44, 0x12, 0x34, 0x56};   // an extra network of it
+  const uint8_t NEXT[6]    = {0x00, 0x30, 0x44, 0x12, 0x34, 0x5A};   // four serial numbers on
+  const uint8_t NEXT_2[6]  = {0x02, 0x30, 0x44, 0x12, 0x34, 0x5A};   // an extra network of that one
+  const uint8_t AFTER[6]   = {0x00, 0x30, 0x44, 0x12, 0x34, 0x5E};   // four more: 8 from the fire engine's
+  const uint8_t OTHER[6]   = {0x00, 0x30, 0x44, 0x77, 0x00, 0x01};
+  check(macsAreSiblings(FIRE, NEXT) && macsAreSiblings(NEXT, AFTER) && !macsAreSiblings(FIRE, AFTER), true,
+        "the test addresses: neighbours in a row, the ends not");
+  check(macsSurelySameRouter(FIRE, FIRE_2), true, "an extra network of the same router");
+  check(macsSurelySameRouter(FIRE_2, FIRE), true, "... either way round");
+  check(macsSurelySameRouter(FIRE, NEXT), false, "a serial number apart is not sure");
+  check(macsSurelySameRouter(FIRE_2, NEXT), false, "an extra network of the neighbour is not sure");
+  check(macsSurelySameRouter(FIRE, FIRE), false, "the same address is not another network");
+  const uint8_t OTHER_MAKER[6] = {0x04, 0x30, 0x44, 0x12, 0x34, 0x56};
+  check(macsSurelySameRouter(FIRE, OTHER_MAKER), false, "neither locally administered: another maker");
+
+  check(ssidIsAName("County-Mobile"), true, "a name");
+  check(ssidIsAName(""), false, "no name");
+  check(ssidIsAName(nullptr), false, "no text");
+  check(ssidIsAName("........"), false, "a hidden network's zero bytes, as kept");
+  check(ssidIsAName("  "), false, "blanks");
+  check(ssidIsAName(".hidden"), true, "a name that starts with a dot");
+
+  const uint8_t NONE_ = FLEET_TIE_NONE, NB = FLEET_TIE_NEIGHBOUR, DV = FLEET_TIE_DERIVED;
+  const uint8_t PLUS1[6]   = {0x00, 0x30, 0x44, 0x12, 0x34, 0x57};   // the next serial number
+  const uint8_t DERIV1[6]  = {0x02, 0x30, 0x44, 0x12, 0x34, 0x57};   // derived: first byte and a step
+  const uint8_t FIRE_3[6]  = {0x06, 0x30, 0x44, 0x12, 0x34, 0x58};   // another derived network, two on
+  check(fleetTie(FIRE, NONE_, FIRE, false), FLEET_TIE_SURE, "the silenced router itself");
+  check(fleetTie(FIRE, NONE_, FIRE, true), FLEET_TIE_SURE, "... whatever else it says");
+  check(fleetTie(FIRE, FLEET_TIE_SURE, FIRE_2, true), FLEET_TIE_SURE, "its extra network, named or not");
+  check(fleetTie(FIRE, NONE_, NEXT, false), FLEET_TIE_NEIGHBOUR, "a nameless neighbour: its second radio, silenced");
+  check(fleetTie(FIRE, NONE_, NEXT, true), FLEET_TIE_NONE,
+        "a neighbour with a name of its own: the patrol car bought with the fire engine alerts");
+  check(fleetTie(FIRE, NONE_, PLUS1, true), FLEET_TIE_NONE, "... also the very next number (the cost: see below)");
+  check(fleetTie(FIRE, NONE_, AFTER, false), FLEET_TIE_NONE, "8 apart: not a neighbour");
+  check(fleetTie(FIRE, NONE_, OTHER, false), FLEET_TIE_NONE, "another router altogether");
+  // a derived address a step away is an extra network: silenced whatever it is called, as before this rule
+  check(fleetTie(FIRE, NONE_, DERIV1, true), FLEET_TIE_DERIVED, "derived, first byte and a step, with a name: silenced");
+  check(fleetTie(FIRE, NONE_, DERIV1, false), FLEET_TIE_DERIVED, "... and without");
+  check(fleetTie(FIRE_2, NONE_, FIRE_3, true), FLEET_TIE_DERIVED, "the fleet name on a derived address, another one next to it");
+  check(fleetTie(FIRE, NONE_, NEXT_2, true), FLEET_TIE_DERIVED, "(the neighbour's extra network too: nothing tells them apart)");
+  check(fleetTie(FIRE_2, NONE_, NEXT, true), FLEET_TIE_NONE, "the fleet name on a derived address: a named serial number near it alerts");
+  check(fleetTie(FIRE_2, NONE_, NEXT, false), FLEET_TIE_NEIGHBOUR, "... a nameless one is silenced");
+  // NEXT silenced as a neighbour of FIRE:
+  check(fleetTie(NEXT, NB, AFTER, false), FLEET_TIE_NONE, "silenced as a neighbour: not passed down the batch");
+  check(fleetTie(NEXT, NB, NEXT, false), FLEET_TIE_NEIGHBOUR, "... it stays silenced itself");
+  check(fleetTie(NEXT, NB, NEXT_2, false), FLEET_TIE_NEIGHBOUR, "... with its own extra network");
+  check(fleetTie(NEXT, NB, NEXT, true), FLEET_TIE_NONE, "... until it gives its name");
+  check(fleetTie(NEXT, NB, NEXT_2, true), FLEET_TIE_NONE, "... or its extra network gives one");
+  // NEXT_2 silenced as a derived address near FIRE:
+  check(fleetTie(NEXT_2, DV, NEXT_2, true), FLEET_TIE_DERIVED, "silenced as derived: stays, whatever it is called");
+  check(fleetTie(NEXT_2, DV, NEXT, true), FLEET_TIE_NONE, "... but does not silence the named router it belongs to");
+  check(fleetTie(NEXT_2, DV, NEXT, false), FLEET_TIE_NEIGHBOUR, "... a nameless one, as a neighbour");
+  check(fleetTie(NEXT_2, DV, AFTER, false), FLEET_TIE_NONE, "... and is not passed down the batch");
+  // the rule for labels, the quiet list, hush and known units has not changed
+  check(macsAreSiblings(FIRE, NEXT), true, "macsAreSiblings is as wide as before");
+
+  // --- the same over a device cache, frame by frame, the way the board does it ---
+  // (fleetRider, fleetSilence, fleetLiftable: the board's own walks; hear() is
+  // the few lines of evaluateAddressEvidence() / noteSighting() around them)
+  {
+    struct Dev { bool valid, suppressed; uint8_t tiedBy; uint8_t mac[6]; uint32_t lastSeen; uint8_t tier; char ssid[33]; };
+    constexpr size_t N = 8;
+    constexpr uint32_t GAP = 30000;
+    Dev cache[N];
+    uint32_t now = 100000;
+    int lifted = 0;
+    auto reset = [&]() { memset(cache, 0, sizeof(cache)); now = 100000; lifted = 0; };
+    auto slot = [&](const uint8_t* mac) -> Dev* {
+      for (Dev& d : cache) if (d.valid && memcmp(d.mac, mac, 6) == 0) return &d;
+      for (Dev& d : cache) if (!d.valid) { d.valid = true; memcpy(d.mac, mac, 6); return &d; }
+      return nullptr;
+    };
+    auto find = [&](const uint8_t* mac) -> const Dev* {
+      for (const Dev& d : cache) if (d.valid && memcmp(d.mac, mac, 6) == 0) return &d;
+      return nullptr;
+    };
+    auto silencedAs = [&](const uint8_t* mac) -> int {          // -1: not silenced (or not tracked)
+      const Dev* d = find(mac);
+      return (d && d->suppressed) ? d->tiedBy : -1;
+    };
+    auto alerting = [&](const uint8_t* mac) { const Dev* d = find(mac); return d && !d->suppressed && d->tier == MAYBE; };
+    const auto silence = [](Dev& d) { d.suppressed = true; d.tier = NONE; };
+    enum { OWN = 0, FLEET = 1, POLICE_NAME = 2 };
+    // A frame from addr2 (every test address matches a MAYBE maker) to addr1
+    // (nullptr: a beacon). name: addr2's own network name in a beacon, or nullptr.
+    auto hear = [&](const uint8_t* addr2, const uint8_t* addr1, const char* name, int kind = OWN) {
+      now += 100;
+      const uint8_t BROADCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+      const uint8_t* a1 = addr1 ? addr1 : BROADCAST;
+      const uint8_t* a3 = addr1 ? addr1 : addr2;
+      if (name && kind == FLEET) {                               // its own fleet name
+        Dev* d = slot(addr2);
+        d->lastSeen = now;
+        snprintf(d->ssid, sizeof(d->ssid), "%s", name);
+        fleetSilence(cache, N, *d, FLEET_TIE_NONE, now, GAP, POLICE, silence);
+        return;
+      }
+      const bool namesItself = name && ssidIsAName(name);
+      FleetTie tie = FLEET_TIE_NONE;
+      const int rider = fleetRider(cache, N, addr2, a1, a3, now, GAP, namesItself, &tie);
+      if (rider < 0 && namesItself) {
+        const int i = fleetLiftable(cache, N, addr2, now, GAP);
+        if (i >= 0) { fleetLetGo(cache[i]); ++lifted; }
+      }
+      if (rider >= 0 && kind != POLICE_NAME) {
+        Dev* d = slot(addr2);
+        d->lastSeen = now;
+        if (name) snprintf(d->ssid, sizeof(d->ssid), "%s", name);
+        fleetSilence(cache, N, *d, tie, now, GAP, POLICE, silence);
+        if (addr1) {
+          Dev* o = slot(addr1);
+          o->lastSeen = now;
+          fleetSilence(cache, N, *o, tie, now, GAP, POLICE, silence);
+        }
+        return;
+      }
+      Dev* d = slot(addr2);                                      // noteSighting()
+      d->lastSeen = now;
+      const uint8_t tier = kind == POLICE_NAME ? POLICE : MAYBE;
+      bool journaled = false;
+      if (!sightingCounts(d->suppressed, journaled, tier >= POLICE)) return;
+      d->tiedBy = FLEET_TIE_NONE;
+      if (tier > d->tier) d->tier = tier;
+      if (name) snprintf(d->ssid, sizeof(d->ssid), "%s", name);
+    };
+    const uint8_t LAPTOP[6] = {0x00, 0x30, 0x44, 0x90, 0x00, 0x01};
+
+    reset();                                 // the fire engine first, then the patrol car bought with it
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    check(silencedAs(FIRE), NONE_, "the fleet router is silenced by its own name");
+    hear(NEXT, nullptr, "County-Mobile");
+    check(alerting(NEXT), true, "fleet first, then a named neighbour: it alerts");
+    hear(AFTER, nullptr, nullptr);
+    check(alerting(AFTER), true, "... and what is next to that one, 8 from the fleet router");
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    check(alerting(NEXT), true, "the fleet name heard again does not cut the named neighbour short");
+
+    reset();                                 // the other way round
+    hear(NEXT, nullptr, "County-Mobile");
+    check(alerting(NEXT), true, "a router with a name of its own alerts");
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    check(alerting(NEXT), true, "neighbour first, then the fleet: it goes on alerting");
+    hear(NEXT, nullptr, "County-Mobile");
+    check(alerting(NEXT), true, "... and at its next beacon");
+
+    reset();                                 // nameless first (a data frame), then its beacon
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(NEXT, LAPTOP, nullptr);
+    check(silencedAs(NEXT), NB, "a nameless neighbour of the fleet router is silenced, as a neighbour");
+    check(silencedAs(LAPTOP), NB, "... with what it talks to");
+    hear(AFTER, nullptr, nullptr);
+    check(alerting(AFTER), true, "... and does not pass it on to its own neighbour");
+    hear(NEXT, nullptr, nullptr);
+    check(silencedAs(NEXT), NB, "still nameless: still silenced");
+    hear(NEXT, nullptr, "........");
+    check(silencedAs(NEXT), NB, "a hidden network's name is no name");
+    check(lifted, 0, "nothing let go so far");
+    hear(NEXT, nullptr, "County-Mobile");
+    check(lifted, 1, "it gives its name: let go");
+    check(alerting(NEXT), true, "... and alerts from that frame on");
+    hear(NEXT, LAPTOP, nullptr);
+    check(alerting(NEXT), true, "its later data frames do not silence it again");
+    check(silencedAs(LAPTOP), NB, "the laptop silenced through it stays silenced: it never gives a name (as before this rule)");
+
+    reset();                                 // a neighbour that turns out to be the fleet's too
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(NEXT, LAPTOP, nullptr);
+    hear(NEXT, nullptr, "ENGINE-7", FLEET);
+    check(silencedAs(NEXT), NONE_, "silenced as a neighbour, then its own fleet name: surely now");
+    hear(AFTER, nullptr, "County-Mobile");
+    check(alerting(AFTER), true, "its own named neighbour still alerts");
+
+    reset();                                 // a laptop on the fire engine's router
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(LAPTOP, FIRE, nullptr);
+    check(silencedAs(LAPTOP), NONE_, "traffic to the fleet router itself: silenced surely");
+    hear(NEXT, nullptr, nullptr);            // nameless neighbour, silenced as one
+    hear(NEXT, FIRE, nullptr);
+    check(silencedAs(NEXT), NONE_, "a neighbour that sends to the fleet router: the surer tie counts (addr1 over addr2)");
+    hear(NEXT, nullptr, "County-Mobile");
+    check(silencedAs(NEXT), NONE_, "... and a name no longer lets it go");
+    check(lifted, 0, "... nothing let go");
+
+    reset();                                 // the fire engine's own extra networks
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(FIRE_2, nullptr, "Crew-WiFi");
+    check(silencedAs(FIRE_2), NONE_, "an extra network on the same address: silenced surely, whatever its name");
+    hear(DERIV1, nullptr, "Crew-Guest");
+    check(silencedAs(DERIV1), DV, "an extra network a step away: silenced whatever its name");
+    hear(DERIV1, nullptr, "Crew-Guest");
+    check(silencedAs(DERIV1), DV, "... and at every beacon after");
+    check(lifted, 0, "... never let go for its name");
+    hear(PLUS1, nullptr, "Crew-5G");
+    check(alerting(PLUS1), true, "the cost: its second radio on the next serial number, with a name no fleet rule knows, alerts");
+
+    reset();                                 // an alert already sounding is cut short when the fleet name comes
+    hear(DERIV1, nullptr, "Crew-Guest");
+    hear(PLUS1, nullptr, nullptr);
+    check(alerting(DERIV1) && alerting(PLUS1), true, "heard before the fleet name: both alert");
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    check(silencedAs(DERIV1), DV, "the fleet name is heard: the derived network stops at once");
+    check(silencedAs(PLUS1), NB, "... and the nameless radio next to it");
+
+    reset();                                 // police evidence always wins
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(NEXT, LAPTOP, nullptr);
+    hear(NEXT, nullptr, "STATE-POLICE-12", POLICE_NAME);
+    check(silencedAs(NEXT), -1, "a silenced neighbour that gives a police name is tracked again");
+    check(find(NEXT) && find(NEXT)->tier == POLICE, true, "... as POLICE");
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    check(silencedAs(NEXT), -1, "... and the fleet name does not silence a POLICE alert");
+
+    reset();                                 // the fleet router out of range for half a minute
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    now += GAP;
+    hear(NEXT, nullptr, nullptr);
+    check(alerting(NEXT), true, "a fleet router not heard for an encounter gap silences nothing");
+  }
+
+  if (wrong) { std::printf("%d wrong\n", wrong); return 1; }
+  std::puts("tracker rules and fleet neighbours: every case right");
+  return 0;
+}

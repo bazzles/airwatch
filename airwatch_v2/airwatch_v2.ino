@@ -756,6 +756,7 @@ enum SourceRadio : uint8_t {
 
 #include "airwatch_sigs.h"   // address / WPS / Bluetooth signatures and their matchers (also tested on a PC)
 #include "airwatch_hush.h"   // no repeat MAYBE beeps while stopped (also tested on a PC)
+#include "airwatch_track.h"  // the device tracker's small rules (also tested on a PC)
 #include "airwatch_button.h" // the mark button: what a press means (also tested on a PC)
 #include "airwatch_entry.h"  // going into home / road mode, and restarts on the way (also tested on a PC)
 #include "airwatch_drive.h"  // the drive number: carries on after the receiver's last drive (also tested on a PC)
@@ -1028,6 +1029,8 @@ struct Sighting {
 struct TrackedDevice {
   bool        valid;
   bool        suppressed;      // true if identified as Fire/EMS/non-police
+  uint8_t     tiedBy;          // ... how (FleetTie, airwatch_sigs.h): 0 = by its own fleet name or surely; as a serial-number
+                               // neighbour of a fleet router (let go when it gives its own name); as a derived address near one
   bool        quietCap;        // quiet-list router: LOW evidence counts as one tick only
   bool        quietSite;       // ... and it is quiet as an LE site (an agency network at its spot)
   bool        hushed;          // its new-alert beep was held back: stopped, it beeped here already (journal hushed=stopped)
@@ -1038,6 +1041,8 @@ struct TrackedDevice {
   uint8_t     tier;            // best tier this encounter
   uint8_t     announcedTier;   // best tier already announced this encounter
   bool        soundPending;    // its new-alert jingle was refused by a louder sound: retry
+  bool        hushRetry;       // its held-back beep was due and refused by the rate limit: ask again (heldBackAsk)
+  bool        soundedBack;     // POLICE, went out of range and came back: its new-alert sound has played again (once)
   bool        echoOnly;        // never heard transmitting this encounter
   bool        hasRssi;
   int16_t     smoothedRssiFp8;
@@ -2303,10 +2308,12 @@ static bool stoppedWithFix(uint32_t now) { return gpsFixFresh(now) && gps.speedM
 
 // A beep that was held back: has the device come closer, or along with you, so
 // that it should sound after all? Asked every HUSH_RECHECK_MS, and only for one
-// heard since the last time (not for the seconds it lingers after it has gone).
+// heard since the last time (not for the seconds it lingers after it has gone),
+// and again after the rate limit refused it: when to ask is heldBackAsk()
+// (airwatch_track.h), in alertTick.
 constexpr uint32_t HUSH_RECHECK_MS = 1000;
 static bool hushedBeepDue(const TrackedDevice& d, uint32_t now) {
-  if (!d.hushed || d.quietCap || (now - d.lastSeen) > HUSH_RECHECK_MS) return false;
+  if (!d.hushed || d.quietCap) return false;
   uint32_t since = d.firstSeen;                 // when the first of this router's radios came into range
   for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
     const TrackedDevice& o = deviceCache[i];
@@ -2401,23 +2408,13 @@ static TrackedDevice* resolveDevice(const uint8_t mac[6], uint32_t now, bool& ne
     return &deviceCache[stale];
   }
 
-  // Cache full of live entries: evict suppressed devices first, then lowest tier, then stalest.
-  size_t   victimIndex = 0;
-  uint8_t  minimumTier = 255;
-  uint32_t maximumAge  = 0;
-
-  for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
+  // Cache full of live entries: evict suppressed devices first, then lowest
+  // tier, then stalest (evictBefore, airwatch_track.h: a POLICE alert goes last).
+  size_t victimIndex = 0;
+  for (size_t i = 1; i < DEVICE_CACHE_SIZE; ++i) {
     const TrackedDevice& d = deviceCache[i];
-    const uint8_t effectiveTier = d.suppressed ? static_cast<uint8_t>(TIER_NONE) : d.tier;
-    const uint32_t age = now - d.lastSeen;
-    if (effectiveTier < minimumTier) {
-      minimumTier = effectiveTier;
-      maximumAge  = age;
-      victimIndex = i;
-    } else if (effectiveTier == minimumTier && age > maximumAge) {
-      maximumAge  = age;
-      victimIndex = i;
-    }
+    const TrackedDevice& v = deviceCache[victimIndex];
+    if (evictBefore(d.tier, d.suppressed, now - d.lastSeen, v.tier, v.suppressed, now - v.lastSeen)) victimIndex = i;
   }
 
   ++cacheEvictions;
@@ -2450,8 +2447,10 @@ static void silenceTracked(TrackedDevice& d, const char* reasonLabel, uint32_t n
   if (detLogReady()) printDeviceLine("[DET] IGN ", d, now);
 }
 
+// how: FLEET_TIE_NONE = by its own fleet name; else what ties it to a silenced
+// fleet router (fleetTie, airwatch_sigs.h).
 static void suppressDevice(const uint8_t mac[6], const char* reasonLabel, const HeaderEvent& event,
-                           const char* ssidText, uint16_t reasons, uint32_t now) {
+                           const char* ssidText, uint16_t reasons, uint32_t now, uint8_t how = FLEET_TIE_NONE) {
   if (!mac || isGroupMac(mac)) return;
   bool newEncounter = false;
   TrackedDevice* d = resolveDevice(mac, now, newEncounter);
@@ -2485,19 +2484,10 @@ static void suppressDevice(const uint8_t mac[6], const char* reasonLabel, const 
   fleetMarkSilenced(deviceCache, DEVICE_CACHE_SIZE, *d, (reasons & REASON_FLEET_SSID) != 0, event.addr2, event.addr1,
                     event.addr3, now, ENCOUNTER_GAP_MS, static_cast<uint8_t>(TIER_HIGH));
 
-  if (!d->suppressed && d->tier < TIER_HIGH) {
-    silenceTracked(*d, reasonLabel, now);
-    // Its sibling radios already in the cache go quiet now too, not only
-    // when they next transmit: an alert on 00:30:44:... stops the moment its
-    // router's 02:30:44:... fleet network is heard.
-    for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
-      TrackedDevice& o = deviceCache[i];
-      if (&o != d && o.valid && !o.suppressed && o.tier < TIER_HIGH &&
-          (now - o.lastSeen) < ENCOUNTER_GAP_MS && macsAreSiblings(o.mac, d->mac)) {
-        silenceTracked(o, reasonLabel, now);
-      }
-    }
-  }
+  // It goes quiet, and its sibling radios already in the cache with it
+  // (fleetSilence, airwatch_track.h).
+  fleetSilence(deviceCache, DEVICE_CACHE_SIZE, *d, how, now, ENCOUNTER_GAP_MS, static_cast<uint8_t>(TIER_HIGH),
+               [&](TrackedDevice& o) { silenceTracked(o, reasonLabel, now); });
 }
 
 
@@ -2670,17 +2660,27 @@ static void loadQuietRouters(bool withFile) {
 // Is this address (or a sibling radio of it) currently silenced as a
 // Fire/EMS/transit fleet?
 // The label of a silenced fleet router this address is, or is a radio of (nullptr: none).
+// (fleetSilencer, airwatch_track.h.)
 static const char* ignoredFleetLabel(const uint8_t mac[6], uint32_t now) {
-  if (!mac || isGroupMac(mac)) return nullptr;
-  for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
-    const TrackedDevice& d = deviceCache[i];
-    if (!d.valid || !d.suppressed) continue;
-    if ((now - d.lastSeen) >= ENCOUNTER_GAP_MS) continue;
-    if (macMatches(d.mac, mac) || macsAreSiblings(d.mac, mac)) return d.label ? d.label : FLEET_EMERGENCY;
-  }
-  return nullptr;
+  const int i = fleetSilencer(deviceCache, DEVICE_CACHE_SIZE, mac, now, ENCOUNTER_GAP_MS, false, nullptr);
+  if (i < 0) return nullptr;
+  return deviceCache[i].label ? deviceCache[i].label : FLEET_EMERGENCY;
 }
 static bool isIgnoredFleetMac(const uint8_t mac[6], uint32_t now) { return ignoredFleetLabel(mac, now) != nullptr; }
+
+// A router silenced only as a serial-number neighbour of a fleet router has now
+// given its own network name, and nothing surer ties it to the fleet: it is
+// tracked again like any other (and can alert). It used to stay silenced for
+// the whole encounter, whatever it said about itself.
+static void liftNeighbourSilence(const uint8_t mac[6], uint32_t now) {
+  const int i = fleetLiftable(deviceCache, DEVICE_CACHE_SIZE, mac, now, ENCOUNTER_GAP_MS);
+  if (i < 0) return;
+  TrackedDevice& d = deviceCache[i];
+  if (detLogReady()) printDeviceLine("[DET] FLEET LIFTED", d, now);
+  fleetLetGo(d);
+  d.label     = nullptr;          // the fleet's label goes: the next sighting gives its own
+  d.labelRank = LABEL_RANK_NONE;
+}
 
 // Is a sibling radio of this address currently capped as a quiet-list router?
 // -1 when no other radio of the same router heard this encounter is quiet;
@@ -2756,9 +2756,15 @@ static void announceDevice(TrackedDevice& d, uint32_t now) {
   const bool rateOk = !announcedOnce[sound] ||
                       ((now - lastAnnounceAt[sound]) >= ALERT_RETRIGGER_MS);
   if (!rateOk) {         // the heartbeat still covers it
-    // ... but a new alert must not be lost to a held-back one that has just sounded late
-    // (d.hushed: this is a held-back one itself, asked about again anyway)
-    if (!d.hushed && announcedLate[sound]) d.soundPending = true;
+    // ... but a new alert must not be lost to a held-back one that has just sounded late,
+    // and a held-back one that is due now is asked about again (not played
+    // unasked: its router's other radio may be the one that has just beeped).
+    // It was asked about again only while heard in the last second, so one
+    // refused here on the last frame heard from it for a while was lost
+    // (refusedBeep, airwatch_track.h).
+    const RefusedBeep then = refusedBeep(d.hushed, announcedLate[sound]);
+    if (then == REFUSED_RETRY) d.soundPending = true;
+    else if (then == REFUSED_ASK_AGAIN) d.hushRetry = true;
     return;
   }
 
@@ -2799,17 +2805,25 @@ static void noteSighting(const Sighting& s, uint32_t now) {
   TrackedDevice* d = resolveDevice(s.mac, now, newEncounter);
   if (!d) return;
 
+  const uint32_t silentFor = newEncounter ? 0 : (now - d->lastSeen);
   d->lastSeen = now;
-  // Heard again after its alert was journaled (went quiet 8 s, came back
-  // within the encounter): journal it again when it ends, so a comeback or a
-  // later upgrade to HIGH is not lost. The server keeps the latest line.
-  if (d->journaled && !d->suppressed) d->journaled = false;
 
   // If this device was suppressed (e.g. broadcasting a Fire/EMS SSID), ignore
   // subsequent LOW/ECHO router OUI matches unless a HIGH police signature appears.
-  if (d->suppressed) {
-    if (s.tier < TIER_HIGH) return;
-    d->suppressed = false;
+  // Heard again after its alert was journaled (went quiet 8 s, came back
+  // within the encounter): journal it again when it ends, so a comeback or a
+  // later upgrade to HIGH is not lost. The server keeps the latest line.
+  // (In that order: sightingCounts, airwatch_track.h.)
+  if (!sightingCounts(d->suppressed, d->journaled, s.tier >= TIER_HIGH)) return;
+  d->tiedBy = FLEET_TIE_NONE;
+
+  // A POLICE alert that had gone out of range and is back within the encounter
+  // plays its new-alert sound again: once, and not on a radar channel, where a
+  // gap is no sign that it left (returnSounds, airwatch_track.h).
+  if (returnSounds(d->tier >= TIER_HIGH && d->announcedTier >= TIER_HIGH, d->soundedBack,
+                   s.src == SRC_WIFI ? s.channel : 0, silentFor, PRESENCE_TIMEOUT_MS)) {
+    d->soundPending = true;
+    d->soundedBack  = true;
   }
 
   ++sightingCount;
@@ -2993,8 +3007,12 @@ static void alertTick(uint32_t now) {
       continue;
     }
 
-    // (hushed stays set until it has really sounded, so a late beep refused here is tried again)
-    if (d.tier > d.announcedTier || d.soundPending || (hushCheck && hushedBeepDue(d, now))) announceDevice(d, now);
+    // (hushed stays set until it has really sounded, so a late beep refused here is asked about again)
+    bool sound = d.tier > d.announcedTier || d.soundPending;
+    if (!sound && heldBackAsk(d.hushed, d.hushRetry, hushCheck, now - d.lastSeen, HUSH_RECHECK_MS))
+      sound = hushedBeepDue(d, now);
+    d.hushRetry = false;
+    if (sound) announceDevice(d, now);
     if (d.quietCap) continue;        // silent: no screen, LED or heartbeat either
 
     if (freshCount < 255) ++freshCount;
@@ -5308,9 +5326,20 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
   // non-police fleet (or through one of its sibling radios): the laptops,
   // cameras and extra SSIDs riding on a fire truck's router are not police
   // either. Silence them too - unless something in the frame is HIGH.
-  const char* riderLabel = ignoredFleetLabel(event.addr2, now);
-  if (!riderLabel) riderLabel = ignoredFleetLabel(event.addr1, now);
-  if (!riderLabel) riderLabel = ignoredFleetLabel(event.addr3, now);
+  // A router that gives its own network name here, and not a fleet's, is not
+  // silenced for a serial number next to a fleet router's, and one silenced
+  // that way before it gave its name is let go (fleetTie, airwatch_sigs.h).
+  // A derived (locally administered) address next to one is an extra network,
+  // not another router's serial number: silenced whatever its name, as before.
+  const bool namesItself = event.frameType == WIFI_PKT_MGMT && (event.subtype == 0x08 || event.subtype == 0x05) &&
+                           !isIgnoredSsid && ssidIsAName(ssidText);
+  // The surest tie of the frame's three addresses counts (fleetRider, airwatch_track.h).
+  FleetTie riderTie = FLEET_TIE_NONE;
+  const int riderSlot = fleetRider(deviceCache, DEVICE_CACHE_SIZE, event.addr2, event.addr1, event.addr3, now,
+                                   ENCOUNTER_GAP_MS, namesItself, &riderTie);
+  const char* riderLabel = nullptr;
+  if (riderSlot >= 0) riderLabel = deviceCache[riderSlot].label ? deviceCache[riderSlot].label : FLEET_EMERGENCY;
+  if (!riderLabel && namesItself) liftNeighbourSilence(event.addr2, now);
   if (riderLabel) {
     const bool anyHigh =
         (prefixMatch2 && prefixMatch2->category == CAT_HIGH_CONF) ||
@@ -5350,10 +5379,13 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
                             (event.subtype == 0x08 || event.subtype == 0x05));
       if (prefixMatch2 || ssidMatch || wpsMatch)
         suppressDevice(event.addr2, riderLabel, event, ownName ? ssidText : nullptr,
-                       prefixMatch2 ? REASON_PREFIX_LOW : 0, now);
-      if (prefixMatch1) suppressDevice(event.addr1, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now);
-      if (prefixMatch3) suppressDevice(event.addr3, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now);
-      if (prefixMatch4) suppressDevice(event.addr4, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now);
+                       prefixMatch2 ? REASON_PREFIX_LOW : 0, now, riderTie);
+      if (prefixMatch1) suppressDevice(event.addr1, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now,
+                                       riderTie);
+      if (prefixMatch3) suppressDevice(event.addr3, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now,
+                                       riderTie);
+      if (prefixMatch4) suppressDevice(event.addr4, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now,
+                                       riderTie);
       return;
     }
   }
