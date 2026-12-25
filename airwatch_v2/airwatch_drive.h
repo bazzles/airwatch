@@ -42,10 +42,47 @@ static uint32_t driveNumberAfter(uint32_t current, uint32_t last, uint32_t at, u
 // every upload, "was=<old>&now=<new>", until those logs have all gone up; the
 // receiver files them under the new number. Kept in a small file, "<was> <now>",
 // because an upload that fails is tried again on a later drive.
-static bool parseDriveMap(const char* text, uint32_t& was, uint32_t& now) {
+[[maybe_unused]] static bool parseDriveMap(const char* text, uint32_t& was, uint32_t& now) {
   unsigned long w = 0, n = 0;
   if (!text || std::sscanf(text, "%lu %lu", &w, &n) != 2 || !w || !n || w == n) return false;
   was = static_cast<uint32_t>(w);
   now = static_cast<uint32_t>(n);
+  return true;
+}
+
+// Every start is a new drive number, and the board asks the receiver only once
+// it has joined at home. So a new or erased board has usually counted more than
+// one drive by then: the way out, a stop, the way back, or a first join that
+// failed and restarted it. Only the number of the start that was running when
+// it asked was renumbered; the records of the starts before it went up as
+// drive 1, 2 ... and were filed with the receiver's long-gone drives 1, 2 ...
+// Now the board keeps "low", the lowest drive number that can still have
+// records on it (the drive of its last complete upload; a new board: its first
+// start), and the whole range low..was is renumbered, in order, to numbers
+// the receiver does not have yet:
+//    was -> now,  was-1 -> now-1,  ...  low -> now-(was-low) = last+1.
+// So the new number of this drive leaves room below it for the earlier ones.
+//
+// A range wider than DRIVE_RANGE_MAX is not believed (a drive number set by
+// hand in between): then only this drive is renumbered, as before.
+constexpr uint32_t DRIVE_RANGE_MAX = 500;
+static uint32_t driveRangeLow(uint32_t low, uint32_t was) {
+  return (low && low <= was && was - low <= DRIVE_RANGE_MAX) ? low : was;
+}
+// next: driveNumberAfter()'s answer (the first free number). This drive's new number.
+static uint32_t driveRangeNow(uint32_t next, uint32_t was, uint32_t low) {
+  return next + (was - driveRangeLow(low, was));
+}
+
+// The saved change with its range: "<was> <now> <low>". A file from before
+// ranges ("<was> <now>"), or a low that does not fit, is that one drive only.
+static bool parseDriveMap(const char* text, uint32_t& was, uint32_t& now, uint32_t& low) {
+  unsigned long w = 0, n = 0, l = 0;
+  const int got = text ? std::sscanf(text, "%lu %lu %lu", &w, &n, &l) : 0;
+  if (got < 2 || !w || !n || w == n) return false;
+  was = static_cast<uint32_t>(w);
+  now = static_cast<uint32_t>(n);
+  low = driveRangeLow(got == 3 ? static_cast<uint32_t>(l) : 0, was);
+  if (now <= was - low) low = was;       // the range would reach drive 0 or below
   return true;
 }

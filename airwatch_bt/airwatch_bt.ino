@@ -174,11 +174,15 @@ static void helperListenStart() {
   hListening = scan->start(0, false, true);
   if (!hListening && bothModes()) {
     // Never deaf because of long range: regular only, and say so (once per setting)
-    codedRefused = true;
-    Serial.println(F("[BT] the radio would not scan long range: regular mode only, full time"));
+    codedRefused = true;                // needed here so applyPhy() picks regular only
     scan->stop();
     applyPhy(scan);
     hListening = scan->start(0, false, true);
+    // Any failed start used to switch long range off until the setting changed, also when the radio
+    // was only busy or restarting. Long range is the cause only if regular alone starts; if that
+    // fails too, nothing is known about long range and the next start tries both again.
+    if (hListening) Serial.println(F("[BT] the radio would not scan long range: regular mode only, full time"));
+    else            codedRefused = false;
   }
   hSetup = hListening ? LINK_SETUP_OK : LINK_SETUP_BT_SCAN;
 }

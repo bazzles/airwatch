@@ -3587,6 +3587,7 @@ char updateBadBuild[40] = "";
 char updateBadWhy[12]   = "";      // why it was refused: "crashed" or "no_home"
 static void homeGuardArrival();     // a new build must also reach home (see homeGuardBoot)
 static void homeContactOk();
+static void homeProofAsk();
 
 // ============================================================
 // FREEZE WATCHDOG
@@ -3690,6 +3691,22 @@ static void homePosBegin() {
 }
 
 static void homeLog(uint32_t now, const char* fmt, ...);
+
+// "home forget": drops the learned home spot, so the board learns it again
+// where it is next parked beside your Wi-Fi (as a new board does). For a home
+// that moved, or a spot learned in the wrong place: more than 150 m from the
+// stored spot the board never joins, and learning the new one by itself needs
+// five minutes parked there in one go, which a car that cuts the power at
+// ignition-off never gets. That rule is unchanged: for such a car this
+// command is the only way to move the spot. A HOME_LAT / HOME_LON in secrets.h is not put back
+// (it is what was wrong, or it is the old home) until it is changed there.
+[[maybe_unused]] static void homePosForget() {
+  Preferences p;
+  if (p.begin("homepos", false)) { p.remove("lat"); p.remove("lon"); p.end(); }
+  homePosKnown = false;
+  homePosSource = "not learned yet";
+  homeLog(millis(), "home spot forgotten (command): learned again where the car is next parked beside your Wi-Fi");
+}
 
 static void homePosSave(float lat, float lon, const char* why) {
   homeLat = lat; homeLon = lon; homePosKnown = true;
@@ -3925,6 +3942,13 @@ static bool setDriveNumber(uint32_t n) {
 // (airwatch_drive.h): sent with every upload until the logs have all gone up.
 #define DRIVE_MAP_PATH "/drivemap.txt"
 static uint32_t driveMapWas = 0, driveMapNow = 0;   // 0: nothing to tell the receiver
+// The change covers every drive from driveMapLow to driveMapWas, and driveLow
+// is the lowest drive number that can still have records on the board
+// (airwatch_drive.h): only the drive that was running when the receiver was
+// asked used to be renumbered, so the earlier drives of a new or erased board
+// were filed with old drives of the same numbers.
+#define DRIVE_LOW_PATH "/drivelow.txt"
+static uint32_t driveMapLow = 0, driveLow = 0;
 
 static void driveMapLoad() {
   driveMapWas = driveMapNow = 0;
@@ -3934,22 +3958,39 @@ static void driveMapLoad() {
   const size_t n = f.readBytes(text, sizeof(text) - 1);
   f.close();
   text[n] = '\0';
-  if (!parseDriveMap(text, driveMapWas, driveMapNow)) driveMapWas = driveMapNow = 0;
+  if (!parseDriveMap(text, driveMapWas, driveMapNow, driveMapLow)) driveMapWas = driveMapNow = driveMapLow = 0;
 }
 
-[[maybe_unused]] static void driveMapSet(uint32_t was, uint32_t now) {
-  if (driveMapWas && driveMapWas != was)
+// From this drive on: nothing older is left on the board (a new board's first
+// start, and after every upload that left nothing behind).
+static void driveLowSet(uint32_t n) {
+  if (driveLow == n) return;
+  driveLow = n;
+  File f = LittleFS.open(DRIVE_LOW_PATH, FILE_WRITE);
+  if (f) { f.printf("%lu\n", static_cast<unsigned long>(n)); f.close(); }
+}
+
+[[maybe_unused]] static void driveMapSet(uint32_t was, uint32_t now, uint32_t low) {
+  // An earlier change still waiting is inside the new range when that starts at
+  // or below it (its drives are renumbered again, from the numbers they were
+  // written with); only when it is not does it fall away.
+  if (driveMapWas && driveMapWas != was && driveMapWas < low)
     Console.printf("[DRIVE] records still on the board as drive %lu will not be renumbered (one change is kept)\n",
                    static_cast<unsigned long>(driveMapWas));
   File f = LittleFS.open(DRIVE_MAP_PATH, FILE_WRITE);
-  if (f) { f.printf("%lu %lu\n", static_cast<unsigned long>(was), static_cast<unsigned long>(now)); f.close(); }
+  if (f) {
+    f.printf("%lu %lu %lu\n", static_cast<unsigned long>(was), static_cast<unsigned long>(now),
+             static_cast<unsigned long>(low));
+    f.close();
+  }
   driveMapWas = was;                    // in memory even if the file failed: this arrival's uploads still say it
   driveMapNow = now;
+  driveMapLow = low;
 }
 
 [[maybe_unused]] static void driveMapClear() {
   if (!driveMapWas) return;
-  driveMapWas = driveMapNow = 0;
+  driveMapWas = driveMapNow = driveMapLow = 0;
   LittleFS.remove(DRIVE_MAP_PATH);
 }
 
@@ -3999,6 +4040,8 @@ static void markLogBegin() {
   ++bootCount;
   writeBootCount(bootCount);
   driveMapLoad();
+  driveLow = readBootCount(DRIVE_LOW_PATH);
+  if (!driveLow || driveLow > bootCount) driveLowSet(bootCount);   // a new or erased board, or the first start with this
   if (logErased) {                       // on the review page's Board tab, with the crashes and power dips
     File f = LittleFS.open(RESET_LOG_PATH, FILE_APPEND);
     if (f) {
@@ -4693,7 +4736,10 @@ static bool markLogToSerial(void*, const uint8_t* p, size_t n) {
 
 static void printMarkLog() {
   if (!markLogReady) { Console.println(F("[LOG] storage not available")); return; }
-  const size_t stored = logFileSize(MARK_LOG_PATH) + logFileSize(MARKS_Z_PATH);
+  // With the copies an upload set aside and could not send (uploadLog): they
+  // are still on the board, but this said "no marks saved" and showed none.
+  const size_t stored = logFileSize(MARK_LOG_PATH) + logFileSize(MARKS_Z_PATH) +
+                        logFileSize(MARKS_PENDING_PATH) + logFileSize(MARKS_Z_PENDING_PATH);
   if (stored == 0) {
     Console.println(F("[LOG] no marks saved"));
     return;
@@ -4707,6 +4753,7 @@ static void printMarkLog() {
   // The dump can take many seconds. Keep listening, alerting and hopping
   // channels meanwhile; only the [DET] serial lines are held back.
   dumpInProgress = true;
+  readLogText(MARKS_PENDING_PATH, MARKS_Z_PENDING_PATH, markLogToSerial, nullptr);   // older: first
   readLogText(MARK_LOG_PATH, MARKS_Z_PATH, markLogToSerial, nullptr);
   dumpInProgress = false;
   Console.println(F("===== MARK LOG END ====="));
@@ -4830,7 +4877,8 @@ static void printJournal() {
   Console.println(F("\n===== ALERT JOURNAL BEGIN (oldest first) ====="));
   dumpInProgress = true;
   static uint8_t chunk[256];
-  for (const char* path : {JOURNAL_OLD_PATH, JOURNAL_PATH}) {
+  // the copies an upload set aside and could not send are older: first
+  for (const char* path : {ALERTS_PENDING_OLD_PATH, ALERTS_PENDING_PATH, JOURNAL_OLD_PATH, JOURNAL_PATH}) {
     File f = LittleFS.open(path, FILE_READ);
     if (!f) continue;
     while (f.available()) {
@@ -6942,6 +6990,8 @@ static void runCommand(const char* cmd, bool fromWeb) {
 #if HOME_SYNC
   } else if (strcasecmp(cmd, "w") == 0) {
     if (!maintActive) maintEnter(millis(), "command");
+  } else if (strcasecmp(cmd, "home forget") == 0) {
+    homePosForget();
 #endif
 #if WEB_UI
   } else if (strcasecmp(cmd, "a") == 0) {
@@ -7027,7 +7077,7 @@ static void runCommand(const char* cmd, bool fromWeb) {
   } else if (strcasecmp(cmd, "m") == 0) {
     toggleMute(millis());
   } else if (strcasecmp(cmd, "h") == 0 || strcmp(cmd, "?") == 0) {
-    Console.println(F("[HELP] l mark log | j alert journal | ERASE wipe marks+journal | s signatures | d devices | t telemetry on/off | m mute | led LED test | dim auto/day/night | drive [n] drive number | ble coded on/off | bt coded on/off (Bluetooth board) | link helper boards | r restarts | 0/1/2/3 dwell | w home web | a road web | x leave web"));
+    Console.println(F("[HELP] l mark log | j alert journal | ERASE wipe marks+journal | s signatures | d devices | t telemetry on/off | m mute | led LED test | dim auto/day/night | drive [n] drive number | ble coded on/off | bt coded on/off (Bluetooth board) | link helper boards | r restarts | 0/1/2/3 dwell | w home web | a road web | x leave web | home forget (learn the home spot again)"));
   } else {
     Console.printf("[CMD] unknown command \"%s\" (h = help)\n", cmd);
   }
@@ -7583,7 +7633,8 @@ static void webStatus() {
   countRecentDevices(now, wifi, ble);
   size_t logBytes = 0;
 #if ENABLE_MARK_LOG
-  if (markLogReady) logBytes = logFileSize(MARK_LOG_PATH) + logFileSize(MARKS_Z_PATH);   // as stored
+  if (markLogReady) logBytes = logFileSize(MARK_LOG_PATH) + logFileSize(MARKS_Z_PATH) +   // as stored
+                               logFileSize(MARKS_PENDING_PATH) + logFileSize(MARKS_Z_PENDING_PATH);   // not sent yet
 #endif
   const uint32_t idle = timeReached(now, maintLastRequestAt) ? now - maintLastRequestAt : 0;
   String j;
@@ -7737,6 +7788,13 @@ static void webMarkLog() {
     }
     webServer.setContentLength(CONTENT_LENGTH_UNKNOWN);   // unpacked as it goes: length not known
     webServer.send(200, "text/plain; charset=utf-8", "");
+    // First the copy an upload set aside and could not send (uploadLog): those
+    // marks are still on the board, but the Marks tab showed none of them until
+    // the next arrival got them through.
+    readLogText(MARKS_PENDING_PATH, MARKS_Z_PENDING_PATH, [](void*, const uint8_t* p, size_t n) -> bool {
+      webServer.sendContent(reinterpret_cast<const char*>(p), n);
+      return webServer.client().connected();
+    }, nullptr);
     readLogText(MARK_LOG_PATH, MARKS_Z_PATH, [](void*, const uint8_t* p, size_t n) -> bool {
       webServer.sendContent(reinterpret_cast<const char*>(p), n);
       return webServer.client().connected();
@@ -7763,7 +7821,8 @@ static void webJournal() {
 #if ENABLE_MARK_LOG
   if (markLogReady) {
     static char chunk[1024];
-    for (const char* path : {JOURNAL_OLD_PATH, JOURNAL_PATH}) {
+    // the copies an upload set aside and could not send are older: first
+    for (const char* path : {ALERTS_PENDING_OLD_PATH, ALERTS_PENDING_PATH, JOURNAL_OLD_PATH, JOURNAL_PATH}) {
       File f = LittleFS.open(path, FILE_READ);
       if (!f) continue;
       while (f.available()) {
@@ -8429,8 +8488,11 @@ static bool uploadFile(const char* path, const char* kind, bool zblocks = false)
                         static_cast<unsigned long>(bootCount), WiFi.macAddress().c_str(), CAR_NAME);
   // records in this file written before the drive number changed: the receiver renumbers them
   if (driveMapWas && urlLen > 0 && static_cast<size_t>(urlLen) < sizeof(url))
-    snprintf(url + urlLen, sizeof(url) - urlLen, "&was=%lu&now=%lu",
-             static_cast<unsigned long>(driveMapWas), static_cast<unsigned long>(driveMapNow));
+    urlLen += snprintf(url + urlLen, sizeof(url) - urlLen, "&was=%lu&now=%lu",
+                       static_cast<unsigned long>(driveMapWas), static_cast<unsigned long>(driveMapNow));
+  // ... and the drives before it, back to this one (a receiver from before this leaves them as they are)
+  if (driveMapWas && driveMapLow && driveMapLow < driveMapWas && urlLen > 0 && static_cast<size_t>(urlLen) < sizeof(url))
+    snprintf(url + urlLen, sizeof(url) - urlLen, "&low=%lu", static_cast<unsigned long>(driveMapLow));
   HTTPClient http;
   http.setTimeout(10000);     // 10 s with nothing moving: give up (the files are kept for next time)
   if (!http.begin(url)) { if (f) f.close(); free(z); return false; }
@@ -8478,6 +8540,13 @@ static bool uploadFile(const char* path, const char* kind, bool zblocks = false)
 static bool uploadLog(const char* livePath, const char* pendingPath, const char* kind, bool zblocks = false) {
   if (!LittleFS.exists(pendingPath)) {
     if (!LittleFS.exists(livePath)) return true;
+    // A receiver too old for compressed logs was found out only after the log
+    // had been set aside, where it then stayed for good. Now it stays in place.
+    if (zblocks && !uploadZblocks && logFileSize(livePath) > 0) {
+      Console.printf("[UPLOAD] %s: the receiver is too old to unpack compressed logs - kept on the board; "
+                     "update the receiver\n", kind);
+      return false;
+    }
     if (!LittleFS.rename(livePath, pendingPath)) return false;
   }
   feedLoopWatchdog();          // each file is its own wait: they must not add up to the freeze limit
@@ -8563,6 +8632,7 @@ static bool uploadOnArrival(uint32_t now) {
   for (int pass = 0; pass < 2 && ok; ++pass)
     if (!uploadLog(HOME_LOG_PATH, HOME_LOG_PENDING_PATH, "homelog")) break;
   if (ok && !seenLeft) driveMapClear();   // nothing under the old drive number is left on the board
+  if (ok && !seenLeft) driveLowSet(bootCount);   // ... or from any drive before this one
   markLogRefreshUsage();
   showNotice(ok ? "UPLOADED" : "UPLOAD FAIL",
              !ok ? "kept, retry next time" : seenLeft ? "full record kept" : "logs cleared", millis());
@@ -8593,6 +8663,9 @@ static void syncDriveNumber() {
   const String body = (code == 200) ? http.getString() : String();
   http.end();
   receiverAnswer(code);
+  // The receiver answered this build (see homeProofAsk). Only an upload or an
+  // update check used to count, and a start at home has nothing to upload.
+  if (entryAnswerProvesHome(code)) homeContactOk();
   uint32_t last = 0, at = 0;
   if (code != 200 || !parseDriveReply(body.c_str(), last, at)) {
     if (code != 404) Console.printf("[DRIVE] could not ask the receiver for its last drive (HTTP %d)\n", code);
@@ -8602,10 +8675,18 @@ static void syncDriveNumber() {
   const uint32_t next = driveNumberAfter(bootCount, last, at, bootAt);
   if (!next) return;
   const uint32_t was = bootCount;
-  if (setDriveNumber(next)) {
-    driveMapSet(was, next);             // what this drive already wrote says "was": the uploads say so
+  // Drives before this one that still have records here get the numbers from
+  // "next" on, so this drive's own number is that much higher (airwatch_drive.h).
+  const uint32_t low = driveRangeLow(driveLow, was);
+  const uint32_t now = driveRangeNow(next, was, low);
+  if (setDriveNumber(now)) {
+    driveMapSet(was, now, low);         // what is already written says low..was: the uploads say so
     Console.printf("[DRIVE] the receiver already has drive %lu: this is drive %lu now (this board had counted %lu)\n",
-                   static_cast<unsigned long>(last), static_cast<unsigned long>(next), static_cast<unsigned long>(was));
+                   static_cast<unsigned long>(last), static_cast<unsigned long>(now), static_cast<unsigned long>(was));
+    if (low < was)
+      Console.printf("[DRIVE] its drives %lu to %lu, not uploaded yet, become %lu to %lu\n",
+                     static_cast<unsigned long>(low), static_cast<unsigned long>(was - 1),
+                     static_cast<unsigned long>(next), static_cast<unsigned long>(now - 1));
   }
 }
 
@@ -8622,6 +8703,7 @@ static void fetchQuietList() {
   const String body = (code == 200) ? http.getString() : String();
   http.end();
   receiverAnswer(code);
+  if (entryAnswerProvesHome(code)) homeContactOk();   // as in syncDriveNumber
   if (code != 200) {
     if (code != 404) Console.printf("[QUIET] could not get the review page's quiet list (HTTP %d)\n", code);
     return;
@@ -9101,6 +9183,9 @@ static void maintTick(uint32_t now) {
         const uint32_t upMs = millis() - upStart;
         fetchQuietList();
         if (uploaded && receiverReachable()) sendArrivalReport(upMs);   // nothing sent: no arrival to report
+#if !AUTO_UPDATE
+        homeProofAsk();                 // no update check to prove a new build: one question instead
+#endif
 #if AUTO_UPDATE
         checkForUpdate(millis());       // restarts if there was one: the helpers follow next time
 #if ENABLE_LINK
@@ -9245,7 +9330,23 @@ static void homeTick(uint32_t now) {
       homeLog(now, "outside the home area: re-armed");
     }
     homeRetryAt = 0;
-    lastHold = 0;
+    // Parked beside the home Wi-Fi, yet outside the stored home area: the
+    // stored spot is wrong (home moved, or it was learned or typed in wrong).
+    // The board stays in listening mode here, and used to say nothing at all
+    // about why. One line, with the way out. It does not join here, so the
+    // line is read on the console (USB, or the page in road access); the
+    // receiver's Home Wi-Fi log gets it with the next join. What it advises
+    // follows the rules of homePosLearn (entrySpotAdvice).
+    if (settled && homeBeaconRssi >= HOME_JOIN_RSSI && stoppedSince != 0 &&
+        (now - stoppedSince) >= HOME_NEAR_STOPPED_MS) {
+      const float off = metersBetween(static_cast<float>(gps.lat), static_cast<float>(gps.lon), homeLat, homeLon);
+      char why[128];
+      snprintf(why, sizeof(why), "parked %.0f m from the stored home spot (%s)", static_cast<double>(off),
+               entrySpotAdviceText(entrySpotAdvice(off, 2 * HOME_AREA_OUT_M, homeBeaconRssi, HOME_LEARN_RSSI)));
+      hold(8, why);
+    } else if (!settled || lastHold != 8) {
+      lastHold = 0;
+    }
     return;
   }
 
@@ -9344,6 +9445,7 @@ static bool updateProbation = false;
   p.putUChar("arrivals", 0);
   p.putUShort("boots", 0);
 #endif
+  p.remove("img");                    // whose notes these are: the build that starts next says (updateGuardOwner)
   p.end();
 }
 
@@ -9375,6 +9477,9 @@ static bool homeUnproven = false;
   if (!p.begin("upd", false)) return;
   p.putBool("unproven", false);       // either way: never try this twice
   homeUnproven = false;
+  p.putBool("pending", false);        // and nothing of this build's trial is left for the
+  p.putUChar("crashes", 0);           // previous one to take for its own (updateGuardOwner)
+  p.remove("img");
   if (!other || esp_ota_get_partition_description(other, &desc) != ESP_OK) {
     p.end();
     Console.printf("[UPDATE] build %s %s, but there is no previous firmware to go back to\n", AIRWATCH_BUILD, why);
@@ -9461,6 +9566,7 @@ static void homeGuardBoot() {
       p.remove("bad");
       p.remove("bad_why");
       updateBadBuild[0] = '\0';
+      p.remove("img");                 // the trial is over, so is its note of the image (updateGuardOwner)
     }
   }
   const String from = p.getString("rb_from", "");
@@ -9485,11 +9591,75 @@ static void homeGuardBoot() {
 #endif
 }
 
+// A new build still unproven after the arrival's own requests asks the
+// receiver one question, so its answer can count. With AUTO_UPDATE 0 (testing
+// your own builds) there is no update check, and a start at home with nothing
+// new to upload sent nothing that counted: a build put on from the web page
+// was taken off again on its 4th arrival, though the receiver had answered
+// every time. An answer from the receiver's program counts (200, or 404 from
+// one too old for the question); no answer, or a refused token (403), does
+// not, so a wrong address or token still sends the build back.
+[[maybe_unused]] static void homeProofAsk() {
+#if AUTO_UPLOAD
+  if (!homeUnproven || !receiverReachable()) return;
+  HTTPClient http;
+  http.setTimeout(5000);
+  if (!http.begin(serverUrl("/drive?car=" CAR_NAME))) return;
+  http.addHeader("X-AirWatch-Token", UPLOAD_TOKEN);
+  const int code = http.GET();
+  http.end();
+  receiverAnswer(code);
+  if (entryAnswerProvesHome(code)) homeContactOk();
+#endif
+}
+
 static bool resetWasCrash(esp_reset_reason_t r) {
   return r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT;
 }
 
-// First thing in setup(), before anything that could be what crashes.
+// Whose trial is it? The notes of a build on trial (pending, crashes, unproven,
+// arrivals, boots) said nothing about which firmware they were for, and
+// flashing over USB leaves them where they are. A build put on by USB took
+// over the counts of the build before it: with three arrivals already counted
+// it was switched to the other slot on its first arrival home, before it had
+// tried anything, or after a single crash. The first start of a new build now
+// writes down which image it is (the checksum in its header, different for
+// every compile); a start that finds another image's notes drops them.
+// Called first thing in setup(), before the two guards read the notes.
+static void updateGuardOwner() {
+  char mine[ENTRY_IMAGE_TEXT] = "";
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  esp_app_desc_t desc;
+  if (running && esp_ota_get_partition_description(running, &desc) == ESP_OK)
+    entryImageText(mine, desc.app_elf_sha256, sizeof(desc.app_elf_sha256));
+  Preferences p;
+  if (!p.begin("upd", false)) return;
+  const bool onTrial = p.getBool("pending", false) || p.getBool("unproven", false);
+  const String noted = p.isKey("img") ? p.getString("img", "") : String();
+  switch (entryTrialNotes(onTrial, noted.c_str(), mine)) {
+    case TRIAL_NOTES_NEW:
+      p.putString("img", mine);
+      break;
+    case TRIAL_NOTES_DONE:                // left by a build whose trial ended before this was removed there
+      p.remove("img");
+      break;
+    case TRIAL_NOTES_OTHERS:
+      p.putBool("pending", false);
+      p.putUChar("crashes", 0);
+      p.putBool("unproven", false);
+      p.putUChar("arrivals", 0);
+      p.putUShort("boots", 0);
+      p.remove("img");
+      Console.printf("[UPDATE] build %s was not installed as an update (USB?): the trial notes of the build "
+                     "before it are dropped\n", AIRWATCH_BUILD);
+      break;
+    default:
+      break;
+  }
+  p.end();
+}
+
+// In setup(), after updateGuardOwner and before anything that could be what crashes.
 static void updateGuardBoot() {
   Preferences p;
   if (!p.begin("upd", false)) return;
@@ -9514,6 +9684,7 @@ static void updateGuardBoot() {
       p.putBool("pending", false);
       p.putUChar("crashes", 0);
       p.putBool("unproven", false);       // the crash guard decided: nothing left to prove
+      p.remove("img");                    // this build's trial is over (updateGuardOwner)
       p.end();
       if (esp_ota_set_boot_partition(other) == ESP_OK) {
         delay(300);
@@ -9547,6 +9718,7 @@ static void updateGuardTick(uint32_t now) {
     if (!homeUnproven) {                 // a newer build works: the server has moved past the bad one
       p.remove("bad");
       p.remove("bad_why");
+      p.remove("img");                   // the trial is over, so is its note of the image (updateGuardOwner)
     }
     p.end();
   }
@@ -9699,6 +9871,7 @@ void setup() {
   Serial.setTxTimeoutMs(0);
 #endif
   delay(100);
+  updateGuardOwner();  // notes left by another firmware image are not this one's
   updateGuardBoot();   // may switch back to the previous firmware and restart
   homeGuardBoot();     // ... as may a new build that keeps not reaching home
   // The rest of setup() is watched as well (with the long time: mounting can
