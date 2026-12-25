@@ -502,6 +502,29 @@ static inline int fleetRouterSlot(const D* cache, size_t n, const uint8_t mac[6]
   return -1;
 }
 
+// Is this very address tracked as POLICE right now: an entry of its own, heard
+// within gapMs, not silenced, alerting at policeTier or above? A POLICE alert
+// is never silenced (fleetSilence, airwatch_track.h), so no guess is taken for
+// such an address either (fleetRider and fleetRideTie there, fleetMarkSilenced
+// below). The two rules worked against each other: a patrol car's router with
+// a police name on a derived address, a few serial numbers from a fire
+// engine's, kept its alert, and a guess still called it the fire engine's
+// extra network. Its laptop was silenced for using it by each data frame and
+// let go at its next frame, because the router it used was heard and not
+// silenced (fleetRiderGone): a new encounter each time, a beep whenever a scan
+// of the laptop came in between, a journal line each round.
+template <class D>
+static inline bool fleetTrackedAsPolice(const D* cache, size_t n, const uint8_t mac[6], uint32_t now, uint32_t gapMs,
+                                        uint8_t policeTier) {
+  if (!mac || (mac[0] & 0x01)) return false;            // a group address is nobody's
+  for (size_t i = 0; i < n; ++i) {
+    const D& d = cache[i];
+    if (d.valid && !d.suppressed && d.tier >= policeTier && memcmp(d.mac, mac, 6) == 0 &&
+        (now - d.lastSeen) < gapMs) return true;
+  }
+  return false;
+}
+
 // The entry of the fleet's own router that this address is (the same address,
 // or surely a network of the same router), -1: none. Not one silenced on a
 // guess, and not one a small step away: fleetRouterSlot() above takes those
@@ -597,6 +620,12 @@ static inline bool fleetRiderTakesAlong(const D& rider, const D& other) {
 // routers, so a patrol car's router whose client radio used a school's network
 // was silenced through that radio and then counted as a fleet router itself:
 // it silenced the car's laptop, and nothing let any of them go.
+// The router a rider rides on is the first end of the frame that is a silenced
+// fleet router or a small step from one, but never an end that is itself
+// tracked as POLICE (fleetTrackedAsPolice above): that one is heard and not
+// silenced, so a rider of it would be let go at its next frame
+// (fleetRiderGone) and silenced again by the frame after, when the guess the
+// frame rides on is about another of its addresses.
 template <class D>
 static inline void fleetMarkSilenced(D* cache, size_t n, D& d, bool ownFleetName, const uint8_t addr2[6],
                                      const uint8_t addr1[6], const uint8_t addr3[6], uint32_t now, uint32_t gapMs,
@@ -611,6 +640,7 @@ static inline void fleetMarkSilenced(D* cache, size_t n, D& d, bool ownFleetName
     const uint8_t* const ends[3] = {addr2, addr1, addr3};
     for (const uint8_t* e : ends) {
       if (fleetRouterSlot(cache, n, e, now, gapMs) < 0) continue;
+      if (fleetTrackedAsPolice(cache, n, e, now, gapMs, policeTier)) continue;   // (never silenced: nobody rides on it)
       memcpy(d.riderOf, e, 6);
       break;
     }

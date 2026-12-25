@@ -5250,7 +5250,7 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
   // The surest tie of the frame's three addresses counts (fleetRider, airwatch_track.h).
   FleetTie riderTie = FLEET_TIE_NONE;
   const int riderSlot = fleetRider(deviceCache, DEVICE_CACHE_SIZE, event.addr2, event.addr1, event.addr3, now,
-                                   ENCOUNTER_GAP_MS, namesItself, &riderTie);
+                                   ENCOUNTER_GAP_MS, namesItself, &riderTie, static_cast<uint8_t>(TIER_HIGH));
   const char* riderLabel = nullptr;
   if (riderSlot >= 0) riderLabel = deviceCache[riderSlot].label ? deviceCache[riderSlot].label : FLEET_EMERGENCY;
   if (!riderLabel && namesItself) liftNeighbourSilence(event.addr2, now);
@@ -5302,12 +5302,13 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
       // a guess about one address of the frame does not silence a named router
       // at another.
       const FleetTie tie2 = fleetRideTie(deviceCache, DEVICE_CACHE_SIZE, event.addr2, riderTie, namesItself, now,
-                                         ENCOUNTER_GAP_MS);
+                                         ENCOUNTER_GAP_MS, static_cast<uint8_t>(TIER_HIGH));
       if ((prefixMatch2 || ssidMatch || wpsMatch) && tie2 != FLEET_TIE_NONE)
         suppressDevice(event.addr2, riderLabel, event, ownName ? ssidText : nullptr,
                        prefixMatch2 ? REASON_PREFIX_LOW : 0, now, tie2);
       const auto rideAlong = [&](const uint8_t* mac) {
-        const FleetTie t = fleetRideTie(deviceCache, DEVICE_CACHE_SIZE, mac, riderTie, false, now, ENCOUNTER_GAP_MS);
+        const FleetTie t = fleetRideTie(deviceCache, DEVICE_CACHE_SIZE, mac, riderTie, false, now, ENCOUNTER_GAP_MS,
+                                        static_cast<uint8_t>(TIER_HIGH));
         if (t != FLEET_TIE_NONE)
           suppressDevice(mac, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now, t);
       };

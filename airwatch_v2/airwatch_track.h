@@ -166,9 +166,15 @@ static inline int fleetSilencer(const D* cache, size_t n, const uint8_t mac[6], 
 // with a journal line each time. Where the gateway address was the derived
 // twin of its own, it stayed silenced for as long as the fire engine was
 // heard, and its laptop with it.
+// Nor is a guess taken for an address that is itself tracked as POLICE
+// (policeTier; fleetTrackedAsPolice, airwatch_sigs.h). Its alert is never
+// silenced, so the guess could only silence what uses it, and that was let go
+// again at its next frame because the router it used is heard and not
+// silenced. A sure tie is kept: traffic through the fleet's own router.
 template <class D>
 static inline int fleetRider(const D* cache, size_t n, const uint8_t addr2[6], const uint8_t addr1[6],
-                             const uint8_t addr3[6], uint32_t now, uint32_t gapMs, bool namesItself, FleetTie* tie) {
+                             const uint8_t addr3[6], uint32_t now, uint32_t gapMs, bool namesItself, FleetTie* tie,
+                             uint8_t policeTier) {
   const uint8_t* addr[3] = {addr2, addr1, addr3};
   FleetTie t[3]     = {FLEET_TIE_NONE, FLEET_TIE_NONE, FLEET_TIE_NONE};
   int      slot[3]  = {-1, -1, -1};
@@ -177,6 +183,11 @@ static inline int fleetRider(const D* cache, size_t n, const uint8_t addr2[6], c
   for (int k = 0; k < 3; ++k) {
     named[k] = namesItself && addr[k] && addr2 && (k == 0 || (k == 2 && memcmp(addr3, addr2, 6) == 0));
     slot[k]  = fleetSilencer(cache, n, addr[k], now, gapMs, named[k], &t[k], true);
+    if (t[k] != FLEET_TIE_NONE && !fleetTieIsSure(t[k]) &&
+        fleetTrackedAsPolice(cache, n, addr[k], now, gapMs, policeTier)) {
+      t[k]    = FLEET_TIE_NONE;
+      slot[k] = -1;
+    }
     if (!fleetTieIsSure(t[k])) anyGuess = true;
   }
   for (int k = 0; k < 3 && anyGuess; ++k) {
@@ -208,10 +219,13 @@ static inline int fleetRider(const D* cache, size_t n, const uint8_t addr2[6], c
 // the frame. Nothing asked the silenced one for its name, and no name lifted
 // "derived" (one does now, on an address that is not derived itself:
 // fleetNameLifts below, for the router heard in such a frame before its name).
+// An address that is itself tracked as POLICE (policeTier) rides on no guess,
+// as fleetRider takes none for it.
 template <class D>
 static inline FleetTie fleetRideTie(const D* cache, size_t n, const uint8_t mac[6], FleetTie frameTie,
-                                    bool namesItself, uint32_t now, uint32_t gapMs) {
+                                    bool namesItself, uint32_t now, uint32_t gapMs, uint8_t policeTier) {
   if (fleetTieIsSure(frameTie)) return frameTie;
+  if (fleetTrackedAsPolice(cache, n, mac, now, gapMs, policeTier)) return FLEET_TIE_NONE;
   if (!namesItself && !fleetGaveName(cache, n, mac, now, gapMs)) return frameTie;
   FleetTie own = FLEET_TIE_NONE;
   fleetSilencer(cache, n, mac, now, gapMs, true, &own, true);
