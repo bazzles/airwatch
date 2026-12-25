@@ -261,10 +261,30 @@ def check_once():
             continue                        # an older repository without that board
         failed = not build_target(resolve(t), secrets) or failed
     main = TARGETS[0]
+    names = set()
     for car, text in cars():                # each extra car: the main board's firmware with its settings
+        names.add(car)
         t = {**main, "name": f"main ({car})", "out": f"current-{car}"}
         failed = not build_target(t, car_secrets(secrets, car, text)) or failed
+    forget_cars(names)
     return failed
+
+
+def forget_cars(names):
+    """A car whose file is gone from cars/: its last result goes too. The review
+    page shows each car's result (status_current-<car>.json), and a failure of a
+    car that no longer exists would stay there for good. Its last build is kept."""
+    try:
+        found = os.listdir(OUT)
+    except OSError:
+        return
+    for fn in found:
+        m = re.fullmatch(r"status_current-(.+)\.json", fn)
+        if m and m.group(1) not in names:
+            try:
+                os.remove(os.path.join(OUT, fn))
+            except OSError:
+                pass
 
 
 def build_target(t, secrets):

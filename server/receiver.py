@@ -22,6 +22,10 @@ Standard library only. Settings come from environment variables:
                         hold where you drive and park. The boards' uploads, updates and quiet
                         list use the token and work either way.
   AIRWATCH_UI_OPEN      1: leave the review page open without a password (a trusted network)
+  AIRWATCH_HOSTS        with AIRWATCH_UI_OPEN only: more names the open page answers to, comma
+                        separated ("airwatch.example.org", or ".example.org" for every name
+                        under it). An address, localhost, a name without a dot ("nas") and
+                        names ending in .local, .lan, .home.arpa or .internal always work.
   AIRWATCH_TZ           time zone for everything shown (default America/New_York)
 """
 import base64
@@ -30,9 +34,11 @@ import glob
 import html
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
+import socket
 import tempfile
 import threading
 import time
@@ -80,6 +86,55 @@ NO_PASSWORD_PAGE = ("<!doctype html><meta charset=utf-8><meta name=viewport cont
                     "receiver's environment) and restart it; then log in with any user name and that password.</p>"
                     "<p>On a network you trust completely you can leave it open instead: <code>AIRWATCH_UI_OPEN: \"1\"</code>.</p>"
                     "<p>The board's uploads and updates are not affected.</p>")
+# ---- the open page answers only to names that are this machine's (DNS rebinding) ----
+# Without a password, the only thing between another web site and the logs is
+# the browser's same-origin rule - and a site can get round that: its own name
+# is made to point at this machine's address ("rebinding"), and from then on its
+# script reads the review page's data and posts to it as if it were the page.
+# The browser still sends that site's name in the Host header, so a request
+# under a name that cannot be this machine's is refused. A name such a site can
+# use is always a public one with a dot in it; an address, "localhost", a bare
+# name ("nas") and the names only a home network answers for are not.
+# With a password the browser has none to send for the other site: not checked.
+LOCAL_NAME_ENDS = (".local", ".localhost", ".lan", ".home.arpa", ".internal")
+HOSTS = {h.strip().lower().rstrip(".") for h in os.environ.get("AIRWATCH_HOSTS", "").split(",") if h.strip()}
+try:
+    OWN_NAMES = {socket.gethostname().lower().rstrip(".")} - {""}
+except OSError:
+    OWN_NAMES = set()
+HOST_REFUSED = ("This name is not one the review page answers to while it is open without a password "
+                "(AIRWATCH_UI_OPEN): another web site could otherwise read it through your browser. "
+                "Use the machine's address, or add the name to AIRWATCH_HOSTS in the receiver's "
+                "environment and restart it. Setting AIRWATCH_UI_PASSWORD also lifts this.")
+
+
+def host_allowed(header, extra=None):
+    """Is this Host header (name or address, with or without a port) one the open
+    page answers to? No header at all: not a browser (they always send one)."""
+    extra = HOSTS if extra is None else extra
+    h = (header or "").strip().lower()
+    if not h:
+        return True
+    if h.startswith("["):                            # [IPv6]:port
+        name = h[1:h.find("]")] if "]" in h else ""
+    elif h.count(":") == 1:                          # name:port
+        name = h.split(":")[0]
+    else:
+        name = h
+    name = name.rstrip(".")
+    try:
+        ipaddress.ip_address(name.split("%")[0])     # an address is never a rebinding name
+        return True
+    except ValueError:
+        if h.startswith("["):                        # brackets hold an address or nothing
+            return False
+    if not re.fullmatch(r"[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?", name):
+        return False
+    if name in extra or any(e.startswith(".") and name.endswith(e) for e in extra):
+        return True
+    return name == "localhost" or "." not in name or name.endswith(LOCAL_NAME_ENDS) or name in OWN_NAMES
+
+
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 STORE = None
 UPLOAD_LOCK = threading.Lock()   # one upload at a time: file names and all-*.log appends
@@ -254,8 +309,8 @@ def _q_int(q, name):
 
 
 def journal_filtered(q):
-    out = STORE.journal()
     drive, mac = _q_int(q, "drive"), q.get("mac", [""])[0].strip().upper()
+    out = STORE.journal(drive)           # one drive: only its alerts are read (the page's drive view)
     label, tier = q.get("label", [""])[0].strip().lower(), q.get("tier", [""])[0].strip().upper()
     if drive is not None or mac or label or tier:
         out["alerts"] = [a for a in out["alerts"]
@@ -284,6 +339,9 @@ _quiet_cv = threading.Condition()
 _quiet = {"key": None, "body": None, "summary": "", "building": False, "edits": 0}
 QUIET_SETTLE_S = 0.5      # no upload for this long: the board's set is in (debounce)
 QUIET_WAIT_S = 8          # the board gives up after 10 s
+# (The build has to fit in that wait, or the board always gets the previous list.
+# With a year of drives it took three times as long, nearly all of it finding the
+# drives that passed each fixed router's spot: store._passes / _pass_grid.)
 
 
 def _quiet_key():
@@ -655,14 +713,45 @@ def firmware_info(target="current"):
     return None
 
 
+def _firmware_json(name):
+    try:
+        with open(os.path.join(FIRMWARE, name), encoding="utf-8") as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def car_builds():
+    """The builder's last result for each extra car's build: {car: status}, from
+    the status_current-<car>.json it writes next to status.json. Nothing read
+    these: a second car's build could fail for weeks (a typo in its cars/ file)
+    and the review page went on saying all was well. Every car with a file in
+    the builder's cars/ folder is here, also one whose board has never come
+    home - it cannot, without a first build to install."""
+    out = {}
+    try:
+        names = sorted(os.listdir(FIRMWARE))
+    except OSError:
+        return out
+    for name in names:
+        m = re.fullmatch(r"status_current-([a-z0-9][a-z0-9_-]{0,23})\.json", name)
+        st = _firmware_json(name) if m else None
+        if st:
+            out[m.group(1)] = st
+    return out
+
+
 def cars_list():
     """For the review page: each car, its label, its drives' range, the board it
-    uploaded from last, and its own build and what that board runs (other cars)."""
-    out = []
+    uploaded from last, and its own build, the builder's last result for it and
+    what that board runs (other cars)."""
+    out, builds = [], car_builds()
     for c in cars_read():
         e = dict(c, label=car_label(c), first_drive=c["index"] * CAR_SPAN + 1)
         if c["key"]:
             e["build"] = firmware_info(f"current-{c['key']}")
+            e["builder"] = builds.get(c["key"])
             try:
                 with open(os.path.join(FIRMWARE, f"board-{c['key']}.json"), encoding="utf-8") as f:
                     e["runs"] = json.load(f)
@@ -675,7 +764,8 @@ def cars_list():
 def firmware_status():
     """For the review page: the builds on offer, the builder's last results and
     what each board said it runs."""
-    out = {"current": firmware_info(), "bt": firmware_info("bt"), "c5": firmware_info("c5"), "cars": cars_list()}
+    out = {"current": firmware_info(), "bt": firmware_info("bt"), "c5": firmware_info("c5"), "cars": cars_list(),
+           "builder_cars": car_builds()}       # each extra car's last build result, known here or not yet
     for key, name in (("builder", "status.json"), ("board", "board.json"),
                       ("builder_bt", "status_bt.json"), ("board_bt", "board_bt.json"),
                       ("builder_c5", "status_c5.json"), ("board_c5", "board_c5.json")):
@@ -1143,7 +1233,13 @@ class Handler(BaseHTTPRequestHandler):
     def authorised(self):
         if not UI_PASSWORD:
             if UI_OPEN:
-                return True
+                # open: only under a name that is this machine's (see host_allowed)
+                if host_allowed(self.headers.get("Host")):
+                    return True
+                log(f"refused a review page request from {self.client_address[0]}: the name it was asked under "
+                    f"({(self.headers.get('Host') or '')[:80]!r}) is not this machine's (AIRWATCH_HOSTS adds one)")
+                self.reply(403, HOST_REFUSED)
+                return False
             self.reply(503, NO_PASSWORD_PAGE, "text/html; charset=utf-8")   # not open by default
             return False
         h = self.headers.get("Authorization", "")
@@ -1239,7 +1335,10 @@ class Handler(BaseHTTPRequestHandler):
         m_fw = re.fullmatch(r"firmware/(current(?:-([a-z0-9_-]+))?)\.bin", rel)
         if m_fw:      # for the first install by hand (board web page > update, or USB): any car's own build
             target = m_fw.group(1)
-            if m_fw.group(2) is not None and m_fw.group(2) not in {c["key"] for c in cars_read() if c["key"]}:
+            # a car known here, or one the builder has a file for: a new car's board has
+            # never uploaded, and its first build has to be flashed by hand
+            if (m_fw.group(2) is not None and m_fw.group(2) not in {c["key"] for c in cars_read() if c["key"]}
+                    and m_fw.group(2) not in car_builds()):
                 return self.reply(404, "no such car")
             info = firmware_info(target)
             if not info:
@@ -1327,4 +1426,8 @@ if __name__ == "__main__":
     threading.Thread(target=vendors.refresh_forever, daemon=True).start()
     log(f"listening on port {PORT}, saving to {DATA} (token: {len(TOKEN)} characters, review page: "
         f"{'password set' if UI_PASSWORD else 'OPEN (AIRWATCH_UI_OPEN)' if UI_OPEN else 'OFF until AIRWATCH_UI_PASSWORD is set'})")
+    if UI_OPEN and not UI_PASSWORD:
+        log("the open review page answers to addresses, localhost, names without a dot and .local / .lan names"
+            + (f", and to {', '.join(sorted(HOSTS))} (AIRWATCH_HOSTS)" if HOSTS else
+               "; for any other name set AIRWATCH_HOSTS"))
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

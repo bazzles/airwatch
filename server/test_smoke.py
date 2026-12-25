@@ -158,6 +158,13 @@ with tempfile.TemporaryDirectory() as d:
     assert receiver.is_placeholder("Change-Me-Please") and not receiver.is_placeholder("t0ken")
     _compose = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "docker-compose.yml")).read()
     assert "change-me" not in _compose and "${AIRWATCH_TOKEN:?" in _compose and "${AIRWATCH_UI_PASSWORD:?" in _compose
+    # the file people copy: both services without root's powers except the two for files (./data may
+    # belong to anyone), neither able to gain more, the receiver on a read-only system
+    import re
+    _svc = re.split(r"\n  (?=airwatch-[a-z]+:\n)", _compose)[1:]
+    assert len(_svc) == 2 and all("no-new-privileges:true" in x and re.search(r"cap_drop:\n\s+- ALL\n", x)
+                                  and re.search(r"cap_add:\n\s+- DAC_OVERRIDE\n\s+- FOWNER\n", x) for x in _svc), _svc
+    assert re.search(r"\n    read_only: true\n    tmpfs:\n      - /tmp\n", _svc[0]) and "read_only" not in _svc[1].replace("# read-only", "")
     # no password and not left open: the page and its data are refused (the board's endpoints are not)
     assert receiver.UI_PASSWORD == "" and not receiver.UI_OPEN
     receiver.UI_OPEN = True                         # the rest of these tests use the open page
@@ -379,6 +386,38 @@ with tempfile.TemporaryDirectory() as d:
         hc.putheader("X-AirWatch", "1"); hc.putheader("Content-Length", length); hc.endheaders()
         assert hc.getresponse().status == want, length
         hc.close()
+    # The open page (no password) answers only under a name that can be this machine's:
+    # another web site whose name is pointed at this address (DNS rebinding) is refused,
+    # for the page, its data and its buttons. The boards' endpoints (token) are not touched.
+    for _h, _ok in (("192.0.2.10:8077", True), ("[2001:db8::1]:8077", True), ("localhost:8077", True), ("nas", True),
+                    ("nas.local:8077", True), ("airwatch.lan", True), ("", True), ("NAS.Local.", True),
+                    ("evil.example.com:8077", False), ("192.0.2.10.evil.example.com", False),
+                    ("localhost.evil.example.com", False), ("a b", False), ("[nope]:80", False)):
+        assert receiver.host_allowed(_h) is _ok, _h
+    assert receiver.host_allowed("air.example.org:8077", {"air.example.org"})
+    assert receiver.host_allowed("x.example.org", {".example.org"})
+    assert not receiver.host_allowed("example.org.evil.test", {".example.org", "air.example.org"})
+
+    def _as(host, path, data=None, hdr=None):
+        req = urllib.request.Request(base + path, data=data, headers={"Host": host, **(hdr or {})})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+    assert _as("evil.example.com:8077", "/api/summary") == 403 and _as("evil.example.com", "/") == 403
+    assert _as("evil.example.com", "/api/quiet", data=b'{"remove": "D4:13:F8:00:00:01"}', hdr={"X-AirWatch": "1"}) == 403
+    assert _as("nas.local:8077", "/api/summary") == 200 and _as("192.0.2.10:8077", "/api/summary") == 200
+    assert _as("evil.example.com", "/healthz") == 200
+    assert _as("evil.example.com", "/firmware?have=abc1234.beef", hdr={"X-AirWatch-Token": "t0ken"}) == 204
+    receiver.HOSTS.add("air.example.org")                # AIRWATCH_HOSTS
+    assert _as("air.example.org", "/api/summary") == 200
+    receiver.HOSTS.clear()
+    receiver.UI_PASSWORD = "page-pass"                   # with a password the browser has none for the other site
+    _basic = {"Authorization": "Basic " + base64.b64encode(b"x:page-pass").decode()}
+    assert _as("evil.example.com", "/api/summary") == 401 and _as("evil.example.com", "/api/summary", hdr=_basic) == 200
+    receiver.UI_PASSWORD = ""
+
     # without a password the page is not served unless AIRWATCH_UI_OPEN; the board's endpoints still are
     receiver.UI_OPEN = False
     try:
@@ -711,6 +750,32 @@ assert _st.mac_siblings("02:30:44:01:02:01", "00:30:44:01:01:FE")          # der
 assert not _st.mac_siblings("00:30:44:01:01:FE", "00:30:44:01:01:FE")      # the same address is not a sibling
 assert not _st.mac_siblings("00:30:44:01:01:00", "00:30:44:01:01:20")      # 32 apart
 print("page hints and sibling rule match")
+# The Drives page asks the receiver for one drive at a time, and a slower answer for a
+# drive opened earlier used to replace the drive opened last. Only the newest call draws.
+# Read off the page always; run for real (the page's own three functions, a stub receiver
+# that answers drive 5 after drive 6) where node is installed.
+_dv = re.search(r"^async function driveView\(arg\)\{.*?^let driveSeq", _page, re.S | re.M).group(0)
+assert "my=++viewSeq" in _dv.split("await", 1)[0], "driveView must take its number before it first waits"
+assert all(re.match(r"\s*(driveData\(\)|driveOne\(\+arg\));\s*if\(my!==viewSeq\)return", part)
+           for part in _dv.split("await ")[1:3]), "driveView draws without checking it is still the newest call"
+assert "catch(e){if(my===viewSeq)" in _dv
+import shutil, subprocess
+if shutil.which("node"):
+    _js = r"""
+const src=require("fs").readFileSync(process.argv[1],"utf8");
+const grab=n=>src.match(new RegExp("^async function "+n+"\\([\\s\\S]*?\\n(?=//|let |async function |const |function )","m"))[0];
+const loaded={};let DRV=null,viewSeq=0,driveOpen=null,first=+process.argv[2];const el={innerHTML:""};const $=()=>el;const esc=s=>s;
+const get=u=>new Promise(ok=>{const m=u.match(/drive=(\d+)/),d=m?+m[1]:0;
+  setTimeout(()=>ok(u.startsWith("api/journal")?{alerts:[]}:[]),m?(d===5?80:10):(first&&(first=0,1)?150:5))});
+const driveDetail=n=>{el.innerHTML="drive "+n};
+eval(grab("driveData")+grab("driveOne")+grab("driveView")+
+  "\n(async()=>{driveView('5');await new Promise(r=>setTimeout(r,20));driveView('6');await new Promise(r=>setTimeout(r,300));console.log(el.innerHTML+' '+driveOpen)})()");
+"""
+    for _slow_list in ("0", "1"):      # and with the first call's drive list itself arriving last
+        _o = subprocess.run(["node", "-e", _js, "--", os.path.join(_root, "server", "static", "index.html"), _slow_list],
+                            capture_output=True, text=True, timeout=30)
+        assert _o.stdout.strip() == "drive 6 6", (_o.stdout, _o.stderr[-400:])
+print("drive page: the drive opened last is the one shown")
 
 # The vendor lists: a page that is not the list (a maintenance page served with
 # 200) never replaces the working copy.
@@ -741,7 +806,10 @@ _df = open(os.path.join(_root, "server", "builder", "Dockerfile"), encoding="utf
 _ci = open(os.path.join(_root, ".github", "workflows", "firmware-check.yml"), encoding="utf-8").read()
 _ver = lambda t: (set(re.findall(r"esp32:esp32@([\d.]+)", t)), set(re.findall(r'"([A-Za-z][\w -]+@[\d.]+)"', t)))
 assert _ver(_df) == _ver(_ci), (_ver(_df), _ver(_ci))
-print("builder and CI use the same core and library versions")
+# the builder image is published only after the server tests (they cover the builder) have passed
+_bw = open(os.path.join(_root, ".github", "workflows", "builder-image.yml"), encoding="utf-8").read()
+assert re.search(r"\n  build:\n    needs: test\n", _bw) and re.search(r"\n  test:\n(?:.*\n)*?.*python test_smoke\.py", _bw), "builder-image.yml"
+print("builder and CI use the same core and library versions; the builder image waits for the tests")
 
 
 # Fleet rules: server/fleet.py is the same as the board's airwatch_v2/airwatch_match.h
@@ -1168,6 +1236,340 @@ with tempfile.TemporaryDirectory() as d:
     assert sorted(a["hushed"] for a in sh.journal()["alerts"]) == [False, True]
     del os.environ["AIRWATCH_DB"]
 print("journal: a beep held back while stopped is flagged")
+# Review server, second round. A follow-up press joins the press it follows, not the last
+# one with the same answer; shown=no lines (tracked, never announced) are not alerts; an
+# EARLIER line is weaker evidence for a known police unit; a detection nobody heard is
+# said so; the journal and the drive list by drive; an export holds the drives asked for;
+# a sighting's own devices are not the finder's "elsewhere" on that drive; which drives
+# passed a spot, from the kept track.
+_fm = [{"id": 1, "drive": 9, "mark": 1, "uptime": 100, "saw": "POLICE", "saw_effective": "POLICE", "followup_of": None},
+       {"id": 2, "drive": 9, "mark": 2, "uptime": 3600, "saw": "NOTHING", "saw_effective": "NOTHING", "followup_of": None},
+       {"id": 3, "drive": 9, "mark": 3, "uptime": 3620, "saw": "POLICE", "saw_effective": "POLICE", "followup_of": 2},
+       {"id": 4, "drive": 9, "mark": 4, "uptime": 3900, "saw": "POLICE", "saw_effective": "POLICE", "followup_of": 3},
+       {"id": 5, "drive": 9, "mark": 5, "uptime": 3950, "saw": "NOTHING", "saw_effective": "NOTHING", "followup_of": 4}]
+_fe = encounters(_fm)
+assert _fe[3] != _fe[1], _fe                 # "police" following a "nothing": not the sighting an hour before
+assert _fe[4] == _fe[3] and len({_fe[2], _fe[3], _fe[5]}) == 3, _fe   # a follow-up joins what it follows, if both say the same
+_pl = logparse.parse_marks('#MARK drive=1 mark=1 saw=POLICE type=DURING_ALERT uptime=9s\n'
+                           'ALERT 00:30:44:70:00:01 tier=LOW src=WIFI beeped=yes label="x beeped=no y"\n'
+                           'ALERT 00:30:44:70:00:02 tier=LOW src=WIFI beeped=no label="b"\n'
+                           'EARLIER 00:30:44:70:00:03 tier=LOW src=WIFI label="old log"\n'
+                           'ALERT 00:30:44:70:00:04 tier=LOW src=WIFI beeped=no shown=yes label="x shown=no y"\n'
+                           'ALERT 00:30:44:70:00:05 tier=LOW src=WIFI beeped=no shown=no label="held"\n')[0][0]["lines"]
+assert [l["beeped"] for l in _pl] == [True, False, None, False, False], _pl
+assert [l["shown"] for l in _pl] == [None, None, None, True, False], _pl     # shown=: newer firmware only
+_pa = logparse.parse_alerts('A drive=1 up=5 tier=LOW src=WIFI mac=00:30:44:70:00:01 best=-70 hushed=stopped why=[PRF_LO|]\n'
+                            'A drive=1 up=9 tier=LOW src=WIFI mac=00:30:44:70:00:02 best=-70 sound=off why=[PRF_LO|]\n')
+assert [(a["hushed"], a["sound_off"]) for a in _pa] == [(True, False), (False, True)]
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "r2.db")
+    day = os.path.join(d, "2026-12-10")
+    os.makedirs(day)
+    _U, _T, _E, _F, _H, _X = ("00:30:44:70:00:0%d" % i for i in range(1, 7))
+    # as the board writes them: beeped= says a sound played, shown= that it was on the screen
+    # (a device only tracked: no / no; an alert whose beep was held back: no / yes)
+    def _al(kind, mac, label, beeped="yes", ago=500, shown="yes"):
+        return (f'{kind} {mac} tier=LOW src=WIFI rssi=-61 ch=6 ago={ago}ms seen=9 in_range_for=40s beeped={beeped} shown={shown} '
+                f'label="{label}" best=-61 why=[PRF_LO|]\n')
+    def _pm(drv, typ, up, lead, body):
+        return (f'#MARK drive={drv} mark=1 saw=POLICE type={typ} uptime={up}s heard=1 obs_dropped=0 '
+                f'time=2026-12-10T{drv - 490:02d}:10:00Z lat=40.50000 lon=-75.50000 mph=30 '
+                + (f'alerting=LOW lead="{lead}"' if lead else "alerting=NONE") + "\n" + body)
+    with open(os.path.join(day, "1_drive500_marks.log"), "w") as f:
+        f.write(_pm(500, "DURING_ALERT", 600, "Cradlepoint R1900",
+                    'WIFI 00:11:22:70:00:01 frames=B ch=6 rssi=-60 secs=8 ago=500ms first=9000ms ssid="PatrolNet-7"\n'
+                    + _al("ALERT", _U, "Cradlepoint R1900") + _al("ALERT", _T, "Cradlepoint R1900", beeped="no", shown="no")
+                    + _al("EARLIER", _E, "Cradlepoint GW", ago=60000) + _al("ALERT", _F, "Sierra AirLink"))
+                + _pm(501, "DURING_ALERT", 600, "Sierra AirLink",
+                      _al("ALERT", _X, "Sierra AirLink") + _al("EARLIER", _E, "Cradlepoint GW", ago=60000)
+                      + _al("EARLIER", _F, "Sierra AirLink", ago=50000))
+                + _pm(503, "NO_ALERT", 600, None, _al("EARLIER", "00:30:44:70:00:07", "Sierra AirLink", beeped="no", shown="no", ago=5000))
+                + _pm(504, "DURING_ALERT", 700, "Cradlepoint GW", _al("ALERT", _H, "Cradlepoint GW", beeped="no")))
+    def _ja(drv, up, mac, label, lat, extra=""):
+        return (f'A drive={drv} up={up} time=2026-12-10T{drv - 490:02d}:09:00Z tier=LOW src=WIFI mac={mac} best=-60 ch=6 '
+                f'dur=40 seen=9 label="{label}" at={lat:.5f},-75.50000 mph=20{extra} why=[PRF_LO|]\n')
+    with open(os.path.join(day, "2_drive500_alerts.log"), "w") as f:
+        f.write(_ja(500, 590, _U, "Cradlepoint R1900", 40.5) + _ja(506, 300, _U, "Cradlepoint R1900", 40.58, " sound=off")
+                + _ja(500, 500, _E, "Cradlepoint GW", 40.5) + _ja(501, 500, _E, "Cradlepoint GW", 40.58)
+                + _ja(500, 595, _F, "Sierra AirLink", 40.5) + _ja(501, 520, _F, "Sierra AirLink", 40.58)
+                + _ja(504, 680, _H, "Cradlepoint GW", 40.5, " hushed=stopped"))
+    with open(os.path.join(day, "3_drive500_seen.log"), "w") as f:
+        f.write("#SEEN drive=500 n=1 uptime=2000s lines=3 total=3 lost=0\n"
+                'WIFI 00:11:22:70:00:01 frames=B ch=6 rssi=-60 secs=8 start=590s dur=12s best_at=595s ssid="PatrolNet-7" at=40.50000,-75.50000 mph=30\n'
+                'WIFI 00:11:22:70:00:01 frames=B ch=6 rssi=-66 secs=5 start=1500s dur=10s best_at=1504s ssid="PatrolNet-7" at=40.50040,-75.50000 mph=30\n'
+                'WIFI 00:11:22:70:00:09 frames=B ch=1 rssi=-80 secs=2 start=1300s dur=5s best_at=1302s ssid="Elsewhere" at=40.52000,-75.50000 mph=30\n'
+                "#SEEN drive=501 n=1 uptime=2000s lines=1 total=1 lost=0\n"
+                'WIFI 00:11:22:70:00:02 frames=B ch=6 rssi=-66 secs=5 start=1500s dur=10s best_at=1504s ssid="PatrolNet-7" at=40.58000,-75.50000 mph=30\n')
+    with open(os.path.join(day, "4_drive500_homelog.log"), "w") as f:
+        f.write("drive=500 joined\ndrive=501 joined\ndrive=502 waiting\ndrive=503 joined\ndrive=505 left\ndrive=1000500 joined\n")
+    with open(os.path.join(day, "5_drive501_resets.log"), "w") as f:
+        f.write("drive=501 time=2026-12-10T11:00:00Z panic (crash) | task=loopTask\n"
+                "drive=502 time=2026-12-10T11:30:00Z brownout (power dipped)\n"
+                "drive=1000501 time=2026-12-10T11:00:00Z panic (crash) | task=other car\n"
+                "drive=1000000 time=2026-12-10T11:00:00Z watchdog | the next car's first boot\n")
+    sx = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    sx.ingest_all()
+    # known police units: U was the only ANNOUNCED alert under the lead (T was only tracked); F was
+    # alerting at one press and had ended before another; E had ended before both: not a unit
+    _ku = {u["mac"]: u for u in sx.known_units()}
+    assert sorted(_ku) == [_U, _F], sorted(_ku)
+    assert (_ku[_U]["one_press"], _ku[_U]["ended_before"]) == (True, 0) and (_ku[_F]["confirmed"], _ku[_F]["ended_before"]) == (2, 1), _ku
+    # the Scorecard and the marks list: the tracked-only line is no confirmation, and is shown as what it is
+    _sc = {r["label"]: r for r in sx.scorecard()}
+    assert (_sc["Cradlepoint R1900"]["confirmed"], _sc["Cradlepoint R1900"]["hit_presses"]) == (1, 1), _sc["Cradlepoint R1900"]
+    _m500 = next(m for m in sx.marks() if m["drive"] == 500)
+    assert sorted(l["mac"] for l in _m500["alert_lines"] if l["tracked_only"]) == [_T], _m500["alert_lines"]
+    assert [l["mac"] for l in sx.mark(_m500["id"])["lines"] if l["tracked_only"]] == [_T]
+    # ... and the alert that was on the screen without a sound is an alert, said to be unheard
+    _m504 = next(m for m in sx.marks() if m["drive"] == 504)
+    assert [(l["mac"], l["tracked_only"], l["unheard"]) for l in _m504["alert_lines"]] == [(_H, False, True)], _m504
+    assert not any(l["unheard"] for l in _m500["alert_lines"])
+    # (H's press, and E's two EARLIER lines; with the line left out as "tracked" it was 2)
+    assert (_sc["Cradlepoint GW"]["confirmed"], _sc["Cradlepoint GW"]["hit_presses"]) == (3, 3), _sc["Cradlepoint GW"]
+    # how it did: a device only tracked is not "an alert that ended just before the press"; a detection
+    # whose sound was held back for everything alerting there is counted, and said to be unheard
+    _pf = sx.performance()
+    assert (_pf["police"], _pf["hit"], _pf["miss"], _pf["hit_silent"], _pf["hit_heard"]) == (4, 3, 1, 1, 2), _pf
+    assert [(e["drive"], e["mark"]) for e in _pf["silent_hits"]] == [(504, 1)], _pf["silent_hits"]
+    assert _pf["misses"][0]["drive"] == 503 and not _pf["misses"][0]["why"].startswith("just missed"), _pf["misses"]
+    assert _pf["misses"][0]["ended_s"] is None
+    # the journal by drive, and what the drive list needs of each drive without it
+    assert {a["drive"] for a in sx.journal()["alerts"]} == {500, 501, 504, 506}
+    assert [(a["drive"], a["hushed"]) for a in sx.journal(504)["alerts"]] == [(504, True)]
+    assert [(a["mac"], a["sound_off"]) for a in sx.journal(506)["alerts"]] == [(_U, True)] and sx.journal(999)["alerts"] == []
+    assert all("summary" in a for a in sx.journal(500)["alerts"]) and len(sx.journal(500)["alerts"]) == 3
+    assert "_journal" not in " ".join(k[0] for k in sx._cache if k[0] != "_journal_all")     # one drive is not kept
+    import receiver as _rxj
+    _was, _rxj.STORE = _rxj.STORE, sx
+    assert [a["drive"] for a in _rxj.journal_filtered({"drive": ["504"]})["alerts"]] == [504]
+    assert [a["drive"] for a in _rxj.journal_filtered({"mac": [_H.lower()]})["alerts"]] == [504]
+    _rxj.STORE = _was
+    _dv = {r["drive"]: r for r in sx.drives()}
+    assert _dv[500]["tiers"] == {"LOW": 3} and _dv[500]["mark_kinds"] == ["hit"] and _dv[503]["mark_kinds"] == ["miss"], _dv
+    assert _dv[506]["tiers"] == {"LOW": 1} and _dv[506]["mark_kinds"] == []
+    # export: the drives asked for and the boots after each that are not drives themselves (505),
+    # not the ones between (501, 503), a boot after one of those (502) or another car's
+    _ex = sx.export([500, 504])
+    assert "drive=500 joined" in _ex and "drive=505 left" in _ex, _ex[-300:]
+    assert not any(x in _ex for x in ("drive=501 joined", "drive=502", "drive=503", "drive=1000500", "drive=1000501")), _ex[-300:]
+    assert "drive=501 joined" in sx.export([501]) and "drive=502 waiting" in sx.export([501])
+    # ... but how drive 500 ended is written by the boot after it (501), which drove on after the
+    # crash and is a drive of its own: that one line comes along, 501's home Wi-Fi lines do not
+    assert "drive=501 time=2026-12-10T11:00:00Z panic (crash)" in _ex and "drive=502 time=" not in _ex, _ex[-300:]
+    assert "brownout" in sx.export([501]) and "panic" in sx.export([501])
+    assert "watchdog" not in sx.export([999999]) and "panic" not in sx.export([503])  # the next car's range is not "the boot after"
+    # finder: the device heard at the police press of drive 500 passed again 15 minutes later on
+    # that drive is not "elsewhere"; the same name on another drive is
+    _f = {(c["type"], c["value"]): c for c in sx.finder()["candidates"]}
+    assert (_f[("Network name", "PatrolNet-7")]["police_marks"], _f[("Network name", "PatrolNet-7")]["base_hits"]) == (1, 1), \
+        _f[("Network name", "PatrolNet-7")]
+    # where the drives went, kept as the record is read; gone with a deleted drive
+    _where = sx._passes()[0]
+    assert _where[(40.5, -75.5)] >= {500} and _where[(40.58, -75.5)] >= {501}, sorted(_where)
+    with sx.db() as c:
+        assert c.execute("SELECT COUNT(*) FROM seen_track WHERE drive = 500").fetchone()[0] == 2     # 40.500 and 40.520
+    sx.forget_drive(501)
+    with sx.db() as c:
+        assert c.execute("SELECT COUNT(*) FROM seen_track WHERE drive = 501").fetchone()[0] == 0
+    del os.environ["AIRWATCH_DB"]
+# The same two rules in the places the store above does not reach. A device only ever
+# tracked (shown=no) at presses on two drives: not a repeat device, not a fixed one
+# to quiet, not the device that "led" a police press, not the band a detection is
+# counted under. And drives WITHOUT a full record: the police press's own device in
+# a later 3-minute sample of that drive is not "elsewhere"; on another drive it is.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "r3.db")
+    day = os.path.join(d, "2026-12-11")
+    os.makedirs(day)
+    _T, _A = "00:30:44:71:00:01", "00:30:44:71:00:02"
+    def _hd(tag, drv, mark, up, rest):
+        return (f'{tag} drive={drv} {"n" if tag == "#SAMPLE" else "mark"}={mark} {rest} uptime={up}s heard=1 obs_dropped=0 '
+                f'time=2026-12-11T{drv - 590:02d}:{up // 60:02d}:00Z lat=40.60000 lon=-75.60000 mph=30 ')
+    def _tl(mac, beeped, label="Cradlepoint R1900"):
+        return (f'ALERT {mac} tier=LOW src=WIFI rssi=-61 ch=6 ago=500ms seen=9 in_range_for=40s beeped={beeped} shown={beeped} '
+                f'label="{label}" best=-61 at=40.60000,-75.60000 mph=30 why=[PRF_LO|]\n')
+    def _wl(mac):
+        return f'WIFI {mac} frames=B ch=6 rssi=-60 secs=8 ago=500ms first=9000ms ssid="PatrolNet-8"\n'
+    with open(os.path.join(day, "1_drive600_marks.log"), "w") as f:
+        f.write(_hd("#MARK", 600, 1, 600, "saw=POLICE type=DURING_ALERT") + 'alerting=LOW lead="Cradlepoint R1900"\n'
+                + _wl("00:11:22:71:00:01") + _tl(_T, "no")
+                + _hd("#MARK", 601, 1, 600, "saw=POLICE type=DURING_ALERT") + 'alerting=LOW lead="Sierra AirLink"\n'
+                + _tl(_T, "no") + _tl(_A, "yes", "Sierra AirLink")
+                + _hd("#MARK", 602, 1, 600, "saw=POLICE type=DURING_ALERT") + 'alerting=LOW lead="Sierra AirLink"\n'
+                + _tl(_A, "yes", "Sierra AirLink"))
+    with open(os.path.join(day, "2_drive600_samples.log"), "w") as f:
+        f.write(_hd("#SAMPLE", 600, 1, 1800, "type=NO_ALERT") + "alerting=NONE\n" + _wl("00:11:22:71:00:01")
+                + _hd("#SAMPLE", 601, 1, 1800, "type=NO_ALERT") + "alerting=NONE\n" + _wl("00:11:22:71:00:02"))
+    sy = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    sy.ingest_all()
+    assert [e["mac"] for e in sy.repeat()["alerting"]] == [_A], sy.repeat()["alerting"]
+    assert [f["mac"] for f in sy.fixed()] == [_A], sy.fixed()
+    with sy.db() as c:
+        assert sy._led_police(c) == {_A}                 # at drive 600 the lead's only line was the tracked one
+    _py = sy.performance()
+    assert (_py["hit"], _py["hits_by_band"]) == (3, {"2.4 GHz": 2}), _py     # 600: detected by the mark's type, no device to count
+    _fy = {(c["type"], c["value"]): c for c in sy.finder()["candidates"]}[("Network name", "PatrolNet-8")]
+    assert (_fy["police_marks"], _fy["base_hits"]) == (1, 1), _fy
+    del os.environ["AIRWATCH_DB"]
+# beeped=no is not "only tracked". For a while the board wrote beeped= ("a sound really
+# played") without shown=, and beeped=no then stood both for a device it was only tracking
+# and for an alert on the screen that made no sound (held back while stopped, a car that
+# sounds only POLICE, muted, a second MAYBE within 1.5 s of another). Read as "tracked", a
+# router alerting at a police press was quieted, and a bus router became a police unit
+# because the cruiser's own router beside it "was not there". Such a line counts as an
+# alert when the journal has that device's alert around the press; and where a mistake
+# would silence the board or promote the wrong device it counts even without.
+_idirs = []                                # removed when the block is done
+def _interim(tail_cop, journal_cop=True):
+    d = tempfile.mkdtemp()
+    _idirs.append(d)
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "r4.db")
+    day = os.path.join(d, "2026-12-12")
+    os.makedirs(day)
+    # (addresses far apart: neighbouring ones are taken for radios of one router)
+    R, BUS, COP, MU = "00:30:44:72:10:01", "00:30:44:73:20:02", "00:30:44:74:30:03", "00:30:44:75:40:04"
+    def al(mac, tail, label="Cradlepoint GW", lat=40.5):
+        return (f'ALERT {mac} tier=LOW src=WIFI rssi=-61 ch=6 ago=500ms seen=9 in_range_for=40s {tail} '
+                f'label="{label}" best=-61 at={lat:.5f},-75.50000 mph=0 why=[PRF_LO|]\n')
+    def mk(drv, up, lead, body, lat=40.5):
+        return (f'#MARK drive={drv} mark=1 saw=POLICE type=DURING_ALERT uptime={up}s heard=1 obs_dropped=0 '
+                f'time=2026-12-12T10:10:00Z lat={lat:.5f} lon=-75.50000 mph=0 alerting=LOW lead="{lead}"\n' + body)
+    def ja(drv, up, mac, label="Cradlepoint GW", lat=40.5, dayn=12, extra=""):
+        return (f'A drive={drv} up={up} time=2026-12-{dayn:02d}T10:09:00Z tier=LOW src=WIFI mac={mac} best=-60 ch=6 '
+                f'dur=40 seen=9 label="{label}" at={lat:.5f},-75.50000 mph=0{extra} why=[PRF_LO|]\n')
+    # R: a router at a spot passed on 12 days. On the last drive it is on the screen (its beep
+    # held back) when the owner presses "police"; the power goes before the journal has its line.
+    alerts = "".join(ja(700 + i, 600, R, dayn=1 + i) for i in range(11))
+    marks = mk(711, 620, "Cradlepoint GW", al(R, tail_cop))
+    # BUS and COP: two routers under one label, announced within 1.5 s. Only the first one's
+    # jingle plays. The bus is met again five miles away.
+    marks += mk(720, 700, "Cradlepoint GW", al(BUS, "beeped=yes", lat=40.7) + al(COP, tail_cop, lat=40.7), lat=40.7)
+    alerts += ja(720, 680, BUS, lat=40.7) + ja(721, 300, BUS, lat=40.78)
+    if journal_cop:
+        alerts += ja(720, 681, COP, lat=40.7)
+    # MU: an alert while the board was muted - no flag in the journal says so, the mark's line does
+    marks += mk(730, 500, "Sierra AirLink", al(MU, "beeped=no", "Sierra AirLink", lat=40.9), lat=40.9)
+    alerts += ja(730, 480, MU, "Sierra AirLink", lat=40.9, extra=" muted=yes")
+    with open(os.path.join(day, "1_drive711_marks.log"), "w") as f:
+        f.write(marks)
+    with open(os.path.join(day, "2_drive711_alerts.log"), "w") as f:
+        f.write(alerts)
+    st = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    st.ingest_all()
+    del os.environ["AIRWATCH_DB"]
+    return st, R, BUS, COP, MU
+_si, _R, _BUS, _COP, _MU = _interim("beeped=no")
+assert [e["mac"] for e in _si.auto_quiet()] == [], _si.auto_quiet()         # alerting at a police press: never quieted
+assert [u["mac"] for u in _si.known_units()] == [], _si.known_units()       # two under the lead: neither led
+_mi = {m["drive"]: m["alert_lines"] for m in _si.marks()}
+assert {l["mac"]: (l["tracked_only"], l["unheard"]) for l in _mi[720]} == {_BUS: (False, False), _COP: (False, True)}, _mi[720]
+assert [(l["tracked_only"], l["unheard"]) for l in _mi[730]] == [(False, True)], _mi[730]
+assert [l["tracked_only"] for l in _mi[711]] == [True], _mi[711]            # no journal line: it cannot be told
+assert [(l["mac"], l["tracked_only"], l["unheard"]) for l in _si.mark(next(m["id"] for m in _si.marks() if m["drive"] == 730))
+        ["lines"]] == [(_MU, False, True)]
+_pi = _si.performance()
+assert (_pi["hit"], _pi["hit_silent"]) == (3, 1) and [e["drive"] for e in _pi["silent_hits"]] == [730], _pi   # muted: unheard
+assert {r["label"]: r["confirmed"] for r in _si.scorecard()} == {"Cradlepoint GW": 1, "Sierra AirLink": 1}, _si.scorecard()
+with _si.db() as c:
+    assert _si._led_police(c) >= {_R, _MU}, _si._led_police(c)             # a guard too: what may have led is kept
+    assert not _si._led_police(c) & {_BUS, _COP}                           # two certainly shown under the lead: neither led
+# the journal's line missing for the second router as well: still two under the lead
+_sj = _interim("beeped=no", journal_cop=False)[0]
+assert [u["mac"] for u in _sj.known_units()] == [] and [e["mac"] for e in _sj.auto_quiet()] == []
+with _sj.db() as c:
+    assert _sj._led_police(c) >= {_BUS, _COP}        # one shown for certain, one that may have been: both are kept from quieting
+# the same drives where the board says the device was only tracked (shown=no): the old
+# answers stand, so the two rules above are what made the difference
+_sk = _interim("beeped=no shown=no")[0]
+assert [e["mac"] for e in _sk.auto_quiet()] == [_R], _sk.auto_quiet()
+assert [u["mac"] for u in _sk.known_units()] == [_BUS], _sk.known_units()
+# ... and where it says it was shown without a sound: as with the journal's line, without needing it
+_sl = _interim("beeped=no shown=yes", journal_cop=False)[0]
+assert [e["mac"] for e in _sl.auto_quiet()] == [] and [u["mac"] for u in _sl.known_units()] == []
+assert [l["tracked_only"] for m in _sl.marks() for l in m["alert_lines"]] == [False] * 4
+# What the journal's row has to be before it turns a bare beeped=no into "shown": an alert
+# (not a quiet-list router's QUIET row), around this press (not one from earlier in the
+# drive), and first heard long enough before the press to be out of its fleet-check wait
+# (the journal's up= is when it was first heard; a router heard 1 s before the press is
+# announced just after it, and was not on the screen when the button was pressed).
+# And a line that may have been shown weighs against a known unit at a "nothing there" press.
+def _interim_edges(tail):
+    d = tempfile.mkdtemp()
+    _idirs.append(d)
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "r5.db")
+    day = os.path.join(d, "2026-12-13")
+    os.makedirs(day)
+    U = "00:30:44:76:50:05"
+    mac = {740: "00:30:44:77:60:06", 741: "00:30:44:78:70:07", 742: "00:30:44:79:80:08", 743: "00:30:44:7A:90:09",
+           744: "00:30:44:7B:A0:0A", 745: "00:30:44:7C:B0:0B", 746: "00:30:44:7D:C0:0C"}
+    def al(m, t, lat):
+        return (f'ALERT {m} tier=LOW src=WIFI rssi=-61 ch=6 ago=300ms seen=2 in_range_for=0s {t} '
+                f'label="Cradlepoint GW" best=-61 at={lat:.5f},-75.50000 mph=30 why=[PRF_LO|]\n')
+    def mk(drv, up, saw, typ, alerting, body, lat):
+        return (f'#MARK drive={drv} mark=1 saw={saw} type={typ} uptime={up}s heard=1 obs_dropped=0 '
+                f'time=2026-12-13T10:10:00Z lat={lat:.5f} lon=-75.50000 mph=30 alerting={alerting}\n' + body)
+    def ja(drv, up, m, lat, tier="LOW", ch=6, dur=20):
+        return (f'A drive={drv} up={up} time=2026-12-13T10:09:00Z tier={tier} src=WIFI mac={m} best=-60 ch={ch} '
+                f'dur={dur} seen=9 label="Cradlepoint GW" at={lat:.5f},-75.50000 mph=30 why=[PRF_LO|]\n')
+    # one police press per drive, nothing alerting, one line each; the journal's row differs
+    rows = {740: ja(740, 599, mac[740], 41.0),                 # first heard 1 s before: still waiting out the fleet check
+            741: ja(741, 598, mac[741], 41.1),                 # 2 s before: out of it
+            742: ja(742, 598, mac[742], 41.2, ch=36),          # 5 GHz, 2 s before: its wait is 1.6 s, may not be over
+            743: ja(743, 597, mac[743], 41.3, ch=36),          # 5 GHz, 3 s before: over
+            744: ja(744, 560, mac[744], 41.4, tier="QUIET"),   # a quiet-list router's row: never on the screen
+            745: ja(745, 100, mac[745], 41.5),                 # ended 480 s before the press: another meeting
+            746: ja(746, 480, mac[746], 41.6)}                 # ended 100 s before: a mark reaches back 90 s
+    marks = "".join(mk(dr, 600, "POLICE", "NO_ALERT", "NONE", al(mac[dr], tail, 41.0 + (dr - 740) / 10), 41.0 + (dr - 740) / 10)
+                    for dr in sorted(rows))
+    alerts = "".join(rows.values())
+    # U: alone under the lead at a police press, met again five miles on: a known unit.
+    # Then it is in a "nothing there" mark, with no journal row on that drive.
+    marks += mk(750, 700, "POLICE", "DURING_ALERT", 'LOW lead="Cradlepoint GW"', al(U, "beeped=yes", 40.7), 40.7)
+    alerts += ja(750, 680, U, 40.7, dur=40) + ja(751, 300, U, 40.78, dur=40)
+    marks += mk(752, 400, "NOTHING", "DURING_ALERT", 'LOW lead="Cradlepoint GW"', al(U, tail, 40.9), 40.9)
+    with open(os.path.join(day, "1_drive740_marks.log"), "w") as f:
+        f.write(marks)
+    with open(os.path.join(day, "2_drive740_alerts.log"), "w") as f:
+        f.write(alerts)
+    st = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    st.ingest_all()
+    del os.environ["AIRWATCH_DB"]
+    return st, U
+_se, _U = _interim_edges("beeped=no")
+_me = {m["drive"]: [(l["tracked_only"], l["unheard"]) for l in m["alert_lines"]] for m in _se.marks()}
+assert {d: _me[d] for d in range(740, 747)} == {740: [(True, False)], 741: [(False, True)], 742: [(True, False)],
+                                                743: [(False, True)], 744: [(True, False)], 745: [(True, False)],
+                                                746: [(True, False)]}, _me
+_pe = _se.performance()["miss_why"]                  # 741 and 743 only: the others are not "an alert ended just before"
+assert sum(n for w, n in _pe.items() if w.startswith("just missed")) == 2, _pe
+assert [u["mac"] for u in _se.known_units()] == [], _se.known_units()       # may have been a false alarm: weighs against
+_sf, _U = _interim_edges("beeped=no shown=no")
+assert [l for d in range(740, 747) for l in {m["drive"]: m["alert_lines"] for m in _sf.marks()}[d] if not l["tracked_only"]] == []
+assert [u["mac"] for u in _sf.known_units()] == [_U], _sf.known_units()     # only tracked at "nothing there": no weight
+for _d in _idirs:
+    shutil.rmtree(_d, ignore_errors=True)
+print("marks: an alert shown without a sound is an alert; only shown=no is 'only tracked'")
+# drives that passed a spot: the cells around it give the same answer as measuring every point
+import store as _stm
+_rnd.seed(3)
+_wh = {}
+for _d in range(40):
+    for _ in range(60):
+        _wh.setdefault((round(40 + _rnd.uniform(-0.02, 0.02), 3), round(-75 + _rnd.uniform(-0.02, 0.02), 3)), set()).add(_d)
+_gr = _stm._Grid(300, 41)
+for (_la, _lo), _ds in _wh.items():
+    _gr.add(_la, _lo, _ds)
+for _i in range(60):
+    _fx = {"mac": "00:30:44:70:00:99", "lat": 40 + _rnd.uniform(-0.02, 0.02), "lon": -75 + _rnd.uniform(-0.02, 0.02),
+           "drives": _rnd.sample(range(40), 5)}
+    _br = {x for (la, lo), ds in _wh.items() if _stm.dist_m(_fx["lat"], _fx["lon"], la, lo) <= 300 for x in ds}
+    assert _stm.Store._heard_of_passed(_fx, (_gr, set(), set()), 300) == (set(_fx["drives"]) & _br, _br), _i
+    # a device only ever heard on 5 GHz: a drive that could not hear 5 GHz did not "pass" it
+    _h5 = set(range(0, 40, 2))
+    _p5 = {x for x in _br if x in _fx["drives"] or x in _h5}
+    assert _stm.Store._heard_of_passed(_fx, (_gr, _h5, {_fx["mac"]}), 300) == (set(_fx["drives"]) & _p5, _p5), _i
+print("review server II: follow-ups, tracked-only lines (also for repeat, fixed, lead and band), weaker EARLIER evidence, unheard detections, "
+      "journal and export by drive (with how the drive ended), finder's own devices with and without a full record, passes")
 # Deleting a drive or a mark from the review page. A drive that ended without
 # a sync is uploaded during the next one, in a file named after that one, so
 # deletion goes by the drive number in each record, not by file name: drive
@@ -1498,6 +1900,30 @@ with tempfile.TemporaryDirectory() as d:
     assert "hunter2" not in _out and "en9" not in _out and "37.12345" not in _out, _out
     assert "<HOME_WIFI_PASSWORD>" in _out and "<UPLOAD_TOKEN>" in _out and "size 1" in _out, _out
     assert _bm.scrub("plain error", b"") == "plain error"
+    # The builder's result for each extra car (status_current-<car>.json) reaches the page and
+    # the MCP overview: a failed build of a second car was written and never read.
+    _bm.OUT = _rx.FIRMWARE
+    _bm.status("failed", "current-accord", build="aaa1111.0001", chip="s3", error="cars/accord.h:2: error: missing quote")
+    _bm.status("failed", "current-civic", build="aaa1111.0002", chip="s3", error="cars/civic.h:1: error: bad define")
+    _bm.status("built", "bt", build="b.1")                       # a helper's result is not a car's
+    _fw = _papi("/api/firmware")
+    assert sorted(_fw["builder_cars"]) == ["accord", "civic"], _fw["builder_cars"]
+    _acc_car = next(c for c in _fw["cars"] if c["key"] == "accord")
+    assert _acc_car["builder"]["result"] == "failed" and "missing quote" in _acc_car["builder"]["error"]
+    assert "builder" not in _fw["cars"][0]                       # the first car: status.json, as before
+    assert _fw["builder_cars"]["civic"]["build"] == "aaa1111.0002"   # a car whose board has never come home
+    _mm.URL = _base                                              # the MCP module loaded above, at this server
+    _bad = _mm.t_overview()["builds_failed"]
+    assert [(b["what"], b["build"]) for b in _bad] == [("car accord", "aaa1111.0001"), ("car civic", "aaa1111.0002")], _bad
+    # ... and that new car's first build can be fetched by hand (it was "no such car" until its first upload)
+    open(os.path.join(_rx.FIRMWARE, "current-civic.bin"), "wb").write(b"CIVIC" * 100)
+    json.dump({"build": "civic.1", "md5": _hl.md5(b"CIVIC" * 100).hexdigest(), "size": 500, "chip": "s3"},
+              open(os.path.join(_rx.FIRMWARE, "current-civic.json"), "w"))
+    assert _dl_fw("/firmware/current-civic.bin") == (200, b"CIVIC" * 100)
+    assert _dl_fw("/firmware/current-nocar.bin")[0] == 404
+    _bm.forget_cars({"accord"})                                  # civic.h was removed from cars/: its result goes
+    assert sorted(_papi("/api/firmware")["builder_cars"]) == ["accord"]
+    assert os.path.exists(os.path.join(_rx.FIRMWARE, "status_bt.json"))
     _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
 print("cars: own drive ranges, renumbered on arrival, per-car drive sync and builds, labels, delete, builder")

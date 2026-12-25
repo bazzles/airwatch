@@ -259,12 +259,17 @@ function toggleAlert(tbody,alerts){tbody.onclick=e=>{const tr=e.target.closest("
   if(nx&&nx.classList.contains("detail")){nx.remove();return}const d=document.createElement("tr");d.className="detail";
   d.innerHTML=`<td colspan="9">${alertDetail(alerts[+tr.dataset.i])}</td>`;tr.after(d)}}
 function markRow(m){return `<tr class="click" data-id="${m.id}"><td>${DNC(m.drive)} · ${m.mark}${m.followup_of?" (follow-up)":""}</td><td>${when(m.time)}</td><td>${kindTag(m.kind)}</td>
-  <td>${m.alert_lines.length?m.alert_lines.map(a=>`${tier(a.tier)} ${esc(a.label||"")}${a.ssid?` "${esc(a.ssid)}"`:""}`).join("<br>"):'<span class="msg">nothing</span>'}</td>
+  <td>${m.alert_lines.length?m.alert_lines.map(a=>`${tier(a.tier)} ${esc(a.label||"")}${a.ssid?` "${esc(a.ssid)}"`:""}${trackedOnly(a)}`).join("<br>"):'<span class="msg">nothing</span>'}</td>
   <td>${m.mph!=null?Math.round(m.mph)+" mph":""}</td><td>${mapLink(m.lat,m.lon)}</td></tr>`}
+// A device the board had matched but not announced when the mark was saved (shown=no in the log): it was
+// still checking it (a fleet's name may follow), and it was neither shown nor heard. Not counted as an alert anywhere.
+// Not the same as an alert that was on the screen without a sound (beeped=no): that one counts, and is said so.
+const trackedOnly=a=>a.tracked_only?' <span class="msg" title="The board had matched it but not announced it yet: not shown, not heard, and not counted as an alert">(not announced yet)</span>'
+  :a.unheard?' <span class="msg" title="It was on the screen, but made no sound: its beep was held back (stopped where it had beeped already), this car sounds only some alerts, or the board was muted">(shown, no sound)</span>':"";
 // A mark inside a drive's timeline (same 9 columns as an alert row).
 function markLine(m){return `<tr class="click" data-id="${m.id}" style="background:#1a2230"><td data-l="" data-v="${esc(m.time||"")}">${clock(m.time)}</td><td data-l=""></td>
   <td data-l="" colspan="4"><b>You pressed</b> ${kindTag(m.kind)} <span class="msg">mark ${m.mark}${m.followup_of?" (follow-up)":""}</span>
-  <div class="msg">${m.alert_lines.length?"alerting: "+m.alert_lines.map(a=>`${tier(a.tier)} ${esc(a.label||"")}${a.ssid?` "${esc(a.ssid)}"`:""}`).join(", "):"nothing alerting"}</div></td>
+  <div class="msg">${m.alert_lines.length?"alerting: "+m.alert_lines.map(a=>`${tier(a.tier)} ${esc(a.label||"")}${a.ssid?` "${esc(a.ssid)}"`:""}${trackedOnly(a)}`).join(", "):"nothing alerting"}</div></td>
   <td data-l="" colspan="2">${m.mph!=null?Math.round(m.mph)+" mph":""}</td><td data-l="">${mapLink(m.lat,m.lon)}</td></tr>`}
 function toggleMark(tbody,cols){tbody.addEventListener("click",async e=>{const tr=e.target.closest("tr.click[data-id]");if(!tr||e.target.tagName==="A")return;
   const next=tr.nextElementSibling;if(next&&next.classList.contains("detail")){next.remove();return}
@@ -327,7 +332,7 @@ async board(){
   const cur=fw.current,b=fw.builder,bd=fw.board;const probs=boardProblems(fw,dr,rs,hl,ar);
   $("#board").innerHTML=`<div class="card"><b>Summary</b>${probs.length?probs.map(p=>`<div class="need"><span class="ic ${p.bad?"bad":"warn"}">${p.bad?"!":"•"}</span><span class="tx">${p.html}</span></div>`).join("")
      :`<div class="need"><span class="ic ok">✓</span><span class="tx">All good: ${fwCurrent(fw)?"firmware current, ":""}no crashes, power dips or lost frames lately.</span></div>`}</div>
-   ${carsCard(fw.cars||[])}
+   ${carsCard(fw.cars||[])}${newCars(fw)?`<div class="card"><b>New cars</b>${newCars(fw)}</div>`:""}
    <div class="card"><b>Firmware</b><p class="msg">${cur
      ?`Newest build: <b>${esc(cur.build)}</b>${cur.message?" &ndash; "+esc(cur.message):""} (built ${esc(cur.built_at?when(cur.built_at):"?")}, ${(cur.size/1024|0)} KB, <a href="firmware/current.bin">download</a>).`
      :"No build yet: add the airwatch-builder service (README: Automatic firmware updates)."}
@@ -424,7 +429,8 @@ async score(){
   const few=n=>n<30?` <span class="msg" title="Too few to be a measured rate: a few more presses can move it a lot">small sample</span>`:"";
   const dl=pf.delay.by_band;
   const perf=`<div class="card"><b>How it did</b> ${help(`Counted against your presses, in encounters (presses within 2 minutes on one drive that say the same are one).
-   <b>Police sightings</b>: an alert at the press (detected) or none (missed). <b>"Nothing there"</b> presses are usually made because something
+   <b>Police sightings</b>: an alert at the press (detected) or none (missed). A device the board was only tracking, not yet announcing,
+   is not an alert; and a detection whose sound was held back for every device alerting there is counted as detected but listed as not heard. <b>"Nothing there"</b> presses are usually made because something
    alerted, so they are not a false-alarm rate: which signatures collect them is (the Scorecard below).
    <b>No helper data</b>: a one-board build, or firmware from before the helper boards reported.
    A miss made 30 s or less after an alert ended is <b>just missed</b>: it was heard and alerting, and gone by the press.
@@ -432,6 +438,8 @@ async score(){
    one more can move a percentage a lot. <b>Time to alert</b> is from the full record: seconds between the first frame the board recorded from a device
    and its alert - not from when it came within range, which nothing can measure.`)}
    <div>Police sightings: detected ${of(pf.hit,pf.police)}${few(pf.police)}${pf.hit?` · on ${Object.entries(pf.hits_by_band).map(([k,v])=>`${esc(k)} ${v}`).join(", ")}`:""}</div>
+   ${pf.hit_silent?`<div class="t-LOW">${pf.hit_silent} of those ${pf.hit} made no sound: the board showed the alert, but its beep was held back (you were stopped where it had beeped already, or this car sounds only some alerts) or the board was muted. Heard: ${pf.hit_heard}.
+    <span class="msg">${(pf.silent_hits||[]).map(e=>`<a href="#drives/${e.drive}">${DN(e.drive)}</a> mark ${e.presses.join(", ")}`).join(" · ")}</span></div>`:""}
    <div>"Nothing there" presses: ${pf.nothing} <span class="msg">(${pf.false} made during an alert: per signature in the Scorecard)</span></div>
    ${pf.miss?`<div>Missed sightings: ${Object.entries(pf.miss_why).map(([k,v])=>`${esc(k)} ${v}`).join(" · ")}</div>`:""}
    <div class="scroll"><table><thead><tr><th>Listening</th><th>Police sightings</th><th>Detected</th><th>"Nothing there"</th><th>False alarms</th></tr></thead><tbody>
@@ -626,13 +634,13 @@ async fixed(){
    ${aq.spots.map(e=>`<tr><td>${e.days.length} <span class="msg">(${e.days.join(", ")})</span></td><td>${e.presses}</td><td>${e.drives.map(DNum).join(", ")}</td><td>${mapLink(e.lat,e.lon)}</td></tr>`).join("")}</tbody></table></div>`
    :'<p class="msg">None yet: it needs presses at the same place on 3 different days.</p>'}</div>
    <div class="card"><b>Known police units</b> <span class="msg">(${(aq.units||[]).length} now)</span>
-   ${help(`One exact device that was the alert when you saw police (it led that encounter, or alerted at two of them), and that has since been
+   ${help(`One exact device that was the alert when you saw police (it led that encounter, or alerted at two of them - at one at least still alerting when you pressed, not ended up to 90 s before), and that has since been
    heard a mile or more away - so it travels, it is not a building's router near where police park. The board alerts on that exact device, and its
    other radios, as <b>POLICE</b> wherever it is heard, even when the signature it matches is only MAYBE. Never a device silenced as Fire/EMS, one
    alerting at as many "nothing there" encounters as police ones (what was alerting when you pressed, not what ended earlier), or a changing address. <b>forget</b> stops it for one; the board gets the list on its next arrival home.`)}
    ${(aq.units||[]).length?`<div class="scroll"><table><thead><tr><th>Device</th><th>Vendor</th><th>Confirmed</th><th>Why it counts</th><th>Heard on drives</th><th>Farthest apart</th><th>Last heard</th><th></th></tr></thead><tbody>
    ${aq.units.map(e=>`<tr><td>${esc(e.label||"")} ${e.ssid?`"${esc(e.ssid)}"`:""}<div class="mac">${esc(e.mac)}</div></td><td>${vend(e.vendor)}</td>
-    <td>${e.confirmed} <span class="msg">(${e.confirmed_drives.map(DNum).join(", ")})</span></td>
+    <td>${e.confirmed} <span class="msg">(${e.confirmed_drives.map(DNum).join(", ")})</span>${e.ended_before?`<div class="msg" title="It had stopped alerting up to 90 s before you pressed: weaker evidence, counted only next to a sighting where it was still alerting">${e.ended_before} of them: ended before the press</div>`:""}</td>
     <td>${esc(e.why||"")}${e.one_press?' <span class="tag k-unsure" title="It rests on one police sighting: if that press was a mistake, forget it">one sighting</span>':""}
      <div class="msg">${(e.presses||[]).map(([d,m])=>`<a href="#drives/${d}">${DN(d)}</a> mark ${m}`).join(", ")}${(e.leads||[]).length?` · alerting on ${e.leads.map(esc).join(", ")}`:""}
      · ${e.against?`alerting at ${e.against} "nothing there" sighting${e.against>1?"s":""}`:'never at a "nothing there" press'}</div></td><td>${e.drives.map(DNum).join(", ")}</td><td>${dist(e.span_m)}</td>
@@ -688,25 +696,32 @@ async export(){
 const KCOL={hit:"#3fb950",miss:"#f85149",false:"#d29922",none:"#6e7681",unsure:"#8957e5",unknown:"#6e7681"},TCOL={HIGH:"#f85149",LOW:"#d29922",ECHO:"#5aa9ff",QUIET:"#5aa9ff",IGNORED_FLEET:"#6e7681"};
 const legend=()=>Object.entries({hit:"confirmed",miss:"missed",false:"false alarm",none:"nothing there",unsure:"unsure"}).map(([k,l])=>`<span><i class="dot" style="background:${KCOL[k]}"></i>${l}</span>`).join("")+
   `<span><i class="dot" style="border:2px solid #f85149"></i>POLICE alert</span><span><i class="dot" style="border:2px solid #d29922"></i>MAYBE alert (dashed: first → last heard)</span><span><i class="dot" style="border:2px solid #a371f7"></i>fixed router</span>`;
-let DRV=null;   // drives, journal and marks, loaded once per refresh
-async function driveData(){if(!DRV||!loaded.drives){loaded.drives=true;const [ds,j,ms,dr]=await Promise.all([get("api/drives"),get("api/journal"),get("api/marks"),get("api/drops")]);DRV={ds,j,ms,dr}}return DRV}
+// The drive list comes with each drive's alert counts and what its marks said (api/drives); one drive's
+// alerts and marks are asked for by drive. (It used to download every alert and mark ever logged to show one drive.)
+let DRV=null;   // drives and capture health, loaded once per refresh; DRV.one = the drive opened last
+async function driveData(){if(!DRV||!loaded.drives){loaded.drives=true;const [ds,dr]=await Promise.all([get("api/drives"),get("api/drops")]);DRV={ds,dr,one:null}}return DRV}
+async function driveOne(n){const D=DRV;if(!D.one||D.one.n!==n){const [j,ms]=await Promise.all([get("api/journal?drive="+n),get("api/marks?drive="+n)]);D.one={n,j,ms}}return D.one}
+// The page waits for the receiver between the tap and the drawing, and answers can come back
+// in another order than they were asked for: tap drive 5, then at once drive 6, and drive 5's
+// slower answer used to replace drive 6's page (its map and its delete button with it) under
+// the address of drive 6. Only the call made last may draw, its error message included.
+let viewSeq=0;
 async function driveView(arg){
-  const el=$("#drives");try{const {ds,j,ms,dr}=await driveData();
-  if(arg){driveOpen=arg;return driveDetail(+arg,ds,j,ms,dr)}
-  driveOpen=null;const newest=ds.length?ds[0].drive:0,sm=seenMap(),seen=Object.keys(sm).length;
-  const by=(arr,k)=>arr.reduce((o,x)=>((o[x[k]]=o[x[k]]||[]).push(x),o),{});
-  const al=by(j.alerts,"drive"),mk=by(ms,"drive");
+  const el=$("#drives"),my=++viewSeq;driveOpen=arg||null;try{const {ds,dr}=await driveData();
+  if(my!==viewSeq)return;
+  if(arg){const {j,ms}=await driveOne(+arg);if(my!==viewSeq)return;return driveDetail(+arg,ds,j,ms,dr)}
+  const newest=ds.length?ds[0].drive:0,sm=seenMap(),seen=Object.keys(sm).length;
   el.innerHTML=`<div class="card"><b>Find a device in the full record</b> <span class="msg">every drive: a whole address, its first bytes (one maker, e.g. 00:30:44), or part of a network / Bluetooth name</span><br>
    <input id="seenq" placeholder="00:30:44 or AA:BB:CC:DD:EE:FF or a name" style="width:320px;max-width:100%;margin-top:6px"> <button class="b" id="seengo">find</button><div id="seenres"></div></div>
    <p class="msg">${ds.length} drives, newest first. Tap one for its map and everything that alerted, in order.
     ${multiCar()?`Car: <select id="carf"><option value="">all</option>${CARS.map(c=>`<option value="${c.index}">${esc(c.label)}${c.owner?" ("+esc(c.owner)+")":""}</option>`).join("")}</select>`:""}</p>
    <div class="scroll"><table><thead><tr><th class="s">Drive</th><th class="s">When</th><th class="s">How long</th><th class="s">POLICE</th><th class="s">MAYBE</th><th class="s" title="Different devices the full record heard (newer boards)">Devices</th><th>Marks</th></tr></thead><tbody>
-   ${ds.map(d=>{const a=al[d.drive]||[],m=mk[d.drive]||[],len=d.first&&d.last?(new Date(d.last)-new Date(d.first))/1000:null;
-     const n=t=>a.filter(x=>x.tier===t).length;
+   ${ds.map(d=>{const m=d.mark_kinds||[],len=d.first&&d.last?(new Date(d.last)-new Date(d.first))/1000:null;
+     const n=t=>(d.tiers||{})[t]||0;
      return `<tr class="click" data-d="${d.drive}"><td data-v="${d.drive}"><b>${DNum(d.drive)}</b>${seen&&isNewDrive(d.drive,sm)?' <span class="tag" style="background:var(--acc)">new</span>':""}</td>
       <td data-v="${esc(d.first||"")}">${d.first?`${day(d.first)}, ${hm(d.first)}${d.last&&d.last!==d.first?"–"+hm(d.last):""}`:'<span class="msg">no GPS time</span>'}</td>
       <td data-v="${len??-1}">${len!=null?dur(len):""}</td><td data-v="${n("HIGH")}" class="${n("HIGH")?"t-HIGH":""}">${n("HIGH")||""}</td><td data-v="${n("LOW")}">${n("LOW")||""}</td>
-      <td data-v="${d.seen_devices??-1}">${d.seen_devices??""}</td><td>${m.map(x=>kindTag(x.kind)).join(" ")}</td></tr>`}).join("")||'<tr><td colspan="7" class="msg">No drives yet.</td></tr>'}</tbody></table></div>`;
+      <td data-v="${d.seen_devices??-1}">${d.seen_devices??""}</td><td>${m.map(k=>kindTag(k)).join(" ")}</td></tr>`}).join("")||'<tr><td colspan="7" class="msg">No drives yet.</td></tr>'}</tbody></table></div>`;
   el.querySelector("tbody").onclick=e=>{const tr=e.target.closest("tr[data-d]");if(tr)show("drives",tr.dataset.d)};
   if($("#carf")){const cf=$("#carf");cf.value=store.get("aw_car")||"";
     const fl=()=>{store.set("aw_car",cf.value);el.querySelectorAll("tr[data-d]").forEach(tr=>tr.style.display=cf.value===""||Math.floor(+tr.dataset.d/CAR_SPAN)===+cf.value?"":"none")};
@@ -717,7 +732,7 @@ async function driveView(arg){
     catch(err){$("#seenres").innerHTML=`<p class="msg">${esc(err.message)}</p>`}};
   $("#seengo").onclick=seenFind;$("#seenq").onkeydown=e=>{if(e.key==="Enter")seenFind()};
   if(newest)markAllSeen(ds);delete loaded.home;applySearch();
-  }catch(e){el.innerHTML=`<p class="msg">${esc(e.message)}</p>`}}
+  }catch(e){if(my===viewSeq)el.innerHTML=`<p class="msg">${esc(e.message)}</p>`}}
 let driveSeq=0;   // the drive page opened last: a slower, older one's map must not land on it
 async function driveDetail(n,ds,j,ms,dr){
   const seq=++driveSeq;
@@ -826,6 +841,9 @@ function boardProblems(fw,dr,rs,hl,ar){
   // ... and each car's newest arrival home: the way in and the uploads are not in any mark
   for(const a of Object.values((ar||[]).reduce((o,x)=>{const c=Math.floor((x.drive||0)/CAR_SPAN);if(!o[c])o[c]=x;return o},{})))
    if(a.loop_stack!=null&&a.loop_stack<STACK_LOW)out.push({bad:1,html:`${DNC(a.drive)}: the board's main task had only ${a.loop_stack} bytes of stack left arriving home: close to a crash (tell Claude).`});
+  // each extra car's build (the builder's status_current-<car>.json): a failed one, also for a car whose board has never come home
+  for(const [k,st] of Object.entries(fw.builder_cars||{})){const c=(fw.cars||[]).find(c=>c.key===k);
+   if(st&&st.result==="failed")out.push({bad:1,html:`${c?esc(c.label):`Car file ${esc(k)}.h`}: its build failed${st.build?` (${esc(st.build)})`:""}: ${esc(st.error||"no reason given")}`})}
   for(const c of (fw.cars||[]).filter(c=>c.key)){const nm=esc(c.label);
    if(c.runs&&c.runs.bad)out.push({bad:1,html:`${nm}: its board went back to its previous firmware (build ${esc(c.runs.bad)}).`});
    if(c.build&&c.runs&&c.runs.have&&c.runs.have!==c.build.build)out.push({html:`${nm}: its board runs ${esc(c.runs.have)}; newest is ${esc(c.build.build)} (installs on its next arrival home).`})}
@@ -835,13 +853,20 @@ function boardProblems(fw,dr,rs,hl,ar){
 
 // Fix a mis-tap or add a note: saved on the server, survives a database rebuild.
 // Cars (one receiver, several boards): names and owners; each car's own build and what its board runs.
+const carBuild=st=>!st?"":st.result==="failed"?`<div class="t-HIGH" title="${esc(st.error||"")}">its build failed (${esc(when(st.at))})${st.build?": "+esc(st.build):""}; the board keeps the previous one</div>`
+  :st.result==="building"?'<div class="msg">building now</div>':"";
+// Cars the builder has a file for whose board has not uploaded yet: their build, or why there is none.
+function newCars(fw){const known=new Set((fw.cars||[]).map(c=>c.key));
+  return Object.entries(fw.builder_cars||{}).filter(([k])=>!known.has(k)).map(([k,st])=>`<p class="msg"><b>${esc(k)}.h</b> (no upload from its board yet): ${
+    st.result==="failed"?`<span class="t-HIGH">its build failed: ${esc(st.error||"no reason given")}</span>`
+    :`${esc(st.result||"?")}${st.build?" "+esc(st.build):""} at ${esc(when(st.at))}${st.result==="built"||st.result==="up to date"?`: flash its board by USB once with <a href="firmware/current-${esc(k)}.bin">its own build</a>; after that it updates itself at home`:""}`}</p>`).join("")}
 function carsCard(cars){
   return `<div class="card"><b>Cars</b> <span class="msg">each board's firmware names its car (a file per extra car in the builder's cars/ folder); its drives are numbered apart here</span>
    <div class="scroll"><table><thead><tr><th>Car</th><th>Owner</th><th>File</th><th>Its drives here</th><th>Board</th><th>Build</th><th></th></tr></thead><tbody>
    ${cars.map(c=>`<tr data-car="${esc(c.key)}"><td><input class="cn" value="${esc(c.name||"")}" placeholder="${esc(c.label)}" style="width:120px"></td>
     <td><input class="co" value="${esc(c.owner||"")}" style="width:120px"></td><td><code>${c.key?esc(c.key)+".h":"secrets.h"}</code></td>
     <td>from ${c.first_drive}</td><td><code>${esc(c.board||"")}</code></td>
-    <td>${c.key?(c.build?`<a href="firmware/current-${esc(c.key)}.bin" title="This car's own build, for a first install by USB or the board's update page">${esc(c.build.build)}</a>${c.runs?` <span class="msg">${c.runs.have===c.build.build?"installed":"board has "+esc(c.runs.have||"?")}</span>`:""}`:'<span class="msg">no build yet</span>'):'<span class="msg">see Firmware</span>'}</td>
+    <td>${c.key?(c.build?`<a href="firmware/current-${esc(c.key)}.bin" title="This car's own build, for a first install by USB or the board's update page">${esc(c.build.build)}</a>${c.runs?` <span class="msg">${c.runs.have===c.build.build?"installed":"board has "+esc(c.runs.have||"?")}</span>`:""}`:'<span class="msg">no build yet</span>')+carBuild(c.builder):'<span class="msg">see Firmware</span>'}</td>
     <td><button class="b" data-carsave="1">save</button></td></tr>`).join("")}</tbody></table></div></div>`}
 document.addEventListener("click",async ev=>{const b=ev.target.closest("[data-carsave]");if(!b)return;const tr=b.closest("tr");
   b.disabled=true;try{CARS=await post("api/cars",{key:tr.dataset.car,name:tr.querySelector(".cn").value,owner:tr.querySelector(".co").value});b.textContent="saved"}
@@ -907,7 +932,7 @@ document.addEventListener("change",e=>{if(!e.target.matches("input.narrow"))retu
 function markDetail(m){
   const al=m.lines.filter(l=>l.kind==="ALERT"||l.kind==="EARLIER"),hd=m.lines.filter(l=>l.kind==="WIFI"||l.kind==="BLE");
   const rel=(at,ms)=>at?`<td data-v="${esc(at)}">${clock(at)}</td>`:`<td data-v="${-(ms??0)}">${ms!=null?Math.round(ms/1000)+" s before":""}</td>`;
-  return `${markFix(m)}${al.length?`<b>Alerting</b><div class="scroll"><table>${al.map(l=>`<tr><td>${esc(l.kind)}</td><td>${tier(l.tier)} ${esc(l.label||"")} ${l.ssid?`"${esc(l.ssid)}"`:""}</td>
+  return `${markFix(m)}${al.length?`<b>Alerting</b><div class="scroll"><table>${al.map(l=>`<tr><td>${esc(l.kind)}</td><td>${tier(l.tier)} ${esc(l.label||"")} ${l.ssid?`"${esc(l.ssid)}"`:""}${trackedOnly(l)}</td>
    <td class="mono">${esc(l.mac)}</td><td>${vend(l.vendor)}</td><td>best ${l.best??l.rssi}</td><td>${spark(l.tl,260,70,true)}</td><td>${mapLink(l.at_lat,l.at_lon)}</td></tr>`).join("")}</table></div>`:""}
    ${msDevices(hd)}<b>Heard in the 30 s before (${hd.length})</b>
    <label class="msg" style="margin-left:8px"><input type="checkbox" class="narrow" ${store.get("narrow")==="1"?"checked":""}> only what's worth reading

@@ -4521,10 +4521,17 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
     if (d.hasRssi) f.printf("rssi=%d ", fp8ToRssi(d.smoothedRssiFp8));
     else           f.print("rssi=-- ");
     if (d.src == SRC_WIFI) f.printf("ch=%u ", d.channel);
-    f.printf("ago=%lums seen=%u in_range_for=%lus beeped=%s label=\"%s\"",
+    // beeped= says a sound really played; shown= that it was on the screen as an alert.
+    // An alert can be shown and not heard (beep held back while stopped, ALERT_SOUND,
+    // muted), and a device listed here can be neither: still in its fleet-check
+    // grace, a quiet-list router, a silenced fleet. The receiver counts only shown
+    // ones as alerts, and without shown= it cannot tell the two "no"s apart.
+    const bool shown = d.announcedTier != TIER_NONE && !d.quietCap && !d.suppressed;
+    f.printf("ago=%lums seen=%u in_range_for=%lus beeped=%s shown=%s label=\"%s\"",
              static_cast<unsigned long>(now - d.lastSeen), static_cast<unsigned>(d.sightings),
              static_cast<unsigned long>((d.lastSeen - d.firstSeen) / 1000UL),
              d.sounded ? "yes" : "no",   // was "announced": said yes for quiet and sound=off alerts too
+             shown ? "yes" : "no",
              d.label ? d.label : "");
     if (d.ssid[0]) f.printf(" ssid=\"%s\"", d.ssid);
     if (d.bestRssi > -127) f.printf(" best=%d", d.bestRssi);
