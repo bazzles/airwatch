@@ -375,6 +375,18 @@ static inline bool ssidIsAName(const char* text) {
   return false;
 }
 
+// Does a network name just heard from a device (made printable, nullptr or ""
+// for none) replace the one kept for it? Not when it is no name and the kept
+// one is. Any name heard was copied over the kept one, so a router that hides
+// its name in beacons (zero bytes, kept as dots) and gives it in probe
+// responses forgot the name at its next beacon. Next to a fleet router by
+// serial number it was then silenced as a nameless neighbour by the beacon
+// after that and let go by its next probe response, round and round, and what
+// used it went round with it.
+static inline bool ssidReplaces(const char* kept, const char* heard) {
+  return heard && heard[0] && (ssidIsAName(heard) || !ssidIsAName(kept));
+}
+
 // What a router silenced as a Fire / EMS / other fleet says about another
 // address heard near it. Silencing went by macsAreSiblings() alone, so a patrol
 // car's router one serial number away from a fire engine's (one order, shared
@@ -461,7 +473,8 @@ static inline bool riderLetGo(uint32_t tiedAgoMs, bool routerStillHeard, uint32_
 
 // The rules above over the device cache. Templates, so the board runs them
 // over its TrackedDevice cache and tools/sig_test.cpp over a small one of its
-// own. A device needs: valid, suppressed (silenced as a fleet), rider,
+// own. A device needs: valid, suppressed (silenced as a fleet), tiedBy (how:
+// a FleetTie, FLEET_TIE_NONE = by what it said itself or surely), rider,
 // riderTiedAt, riderOf[6], mac[6], lastSeen, tier.
 
 // The silenced fleet router this address is, or is another radio of (its
@@ -552,10 +565,25 @@ static inline void fleetMarkSilenced(D* cache, size_t n, D& d, bool ownFleetName
 
 // Is this silenced device a rider whose router has gone (riderLetGo)? Not
 // while a radio of its own router is a silenced fleet router by now.
+// Gone too: the router of a rider silenced on a guess (d.tiedBy: through a
+// router that was itself silenced only as a serial-number neighbour or a
+// derived address) is heard and no longer silenced. The board lets such riders
+// go at the moment their router is let go (fleetLetGoRiders, airwatch_track.h),
+// but the router also comes back without that moment: not heard for gapMs (a
+// radar channel) it starts a new encounter under its name, or its silenced
+// entry was pushed out of a full cache. "Is its router still heard" below then
+// found the fleet router a few serial numbers away, and the rider stayed
+// silenced beside its own alerting router for as long as that one was heard.
 template <class D>
 static inline bool fleetRiderGone(const D* cache, size_t n, const D& d, uint32_t now, uint32_t gapMs) {
   if (!d.valid || !d.suppressed || !d.rider) return false;
   if (fleetRouterSlot(cache, n, d.mac, now, gapMs) >= 0) return false;
+  if (d.tiedBy == FLEET_TIE_NEIGHBOUR || d.tiedBy == FLEET_TIE_DERIVED)
+    for (size_t i = 0; i < n; ++i) {
+      const D& r = cache[i];
+      if (r.valid && !r.suppressed && (now - r.lastSeen) < gapMs &&
+          (memcmp(r.mac, d.riderOf, 6) == 0 || macsSurelySameRouter(r.mac, d.riderOf))) return true;
+    }
   return riderLetGo(now - d.riderTiedAt, fleetRouterSlot(cache, n, d.riderOf, now, gapMs) >= 0, gapMs);
 }
 

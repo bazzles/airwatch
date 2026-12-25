@@ -2468,7 +2468,7 @@ static void suppressDevice(const uint8_t mac[6], const char* reasonLabel, const 
     d->lastDirectSeen = now;
     d->src            = SRC_WIFI;
     d->channel        = event.channel;
-    if (ssidText && ssidText[0]) {
+    if (ssidReplaces(d->ssid, ssidText)) {      // (a hidden name does not replace one it gave: airwatch_sigs.h)
       strncpy(d->ssid, ssidText, sizeof(d->ssid) - 1);
       d->ssid[sizeof(d->ssid) - 1] = '\0';
     }
@@ -2669,10 +2669,12 @@ static const char* ignoredFleetLabel(const uint8_t mac[6], uint32_t now) {
 static bool isIgnoredFleetMac(const uint8_t mac[6], uint32_t now) { return ignoredFleetLabel(mac, now) != nullptr; }
 
 // A router that was silenced on a guess is tracked again: the devices silenced
-// only for using it are let go with it, each as a new encounter (as
-// resolveDevice does for a rider whose router has gone). They stayed silenced
-// for as long as the fleet router next to it was heard (fleetLetGoRiders,
-// airwatch_track.h).
+// only for using it are let go with it. They stayed silenced for as long as
+// the fleet router next to it was heard (fleetLetGoRiders, airwatch_track.h).
+// startEncounter closes the silenced entry (what its last encounter leaves
+// for the beep memory) and clears it; fleetLetGoRiders then frees the slot,
+// so the rider's next frame is a new encounter in resolveDevice, with the
+// wait for a fleet name, the count and the NEW log line that go with one.
 static void letGoRidersOf(const uint8_t router[6], uint32_t now) {
   fleetLetGoRiders(deviceCache, DEVICE_CACHE_SIZE, router, [&](TrackedDevice& o) {
     uint8_t own[6];
@@ -2922,7 +2924,9 @@ static void noteSighting(const Sighting& s, uint32_t now) {
   if (newEncounter && s.src == SRC_WIFI && !s.viaEcho && s.tier >= TIER_LOW && !d->ssid[0] &&
       !(s.ssid && s.ssid[0]) && (s.heardOn ? s.heardOn : s.channel) == currentChannel)
     dwellExtendWanted = true;
-  if (s.ssid && s.ssid[0]) {
+  // (A hidden network's row of dots does not replace a name the device gave
+  // earlier: ssidReplaces, airwatch_sigs.h.)
+  if (ssidReplaces(d->ssid, s.ssid)) {
     strncpy(d->ssid, s.ssid, sizeof(d->ssid) - 1);
     d->ssid[sizeof(d->ssid) - 1] = '\0';
   }

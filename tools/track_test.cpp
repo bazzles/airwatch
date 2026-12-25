@@ -204,7 +204,7 @@ int main() {
     };
     auto alerting = [&](const uint8_t* mac) { const Dev* d = find(mac); return d && !d->suppressed && d->tier == MAYBE; };
     const auto silence = [](Dev& d) { d.suppressed = true; d.tier = NONE; };
-    // (letGoRidersOf: a new encounter for each)
+    // (letGoRidersOf: startEncounter closes the entry, fleetLetGoRiders frees it)
     auto letGoRiders = [&](const uint8_t* router) {
       fleetLetGoRiders(cache, N, router, [&](Dev& o) {
         uint8_t own[6];
@@ -219,7 +219,7 @@ int main() {
                         const char* name, uint8_t how) {
       Dev* d = slot(mac);
       d->lastSeen = now;
-      if (name && memcmp(mac, a2, 6) == 0) snprintf(d->ssid, sizeof(d->ssid), "%s", name);
+      if (memcmp(mac, a2, 6) == 0 && ssidReplaces(d->ssid, name)) snprintf(d->ssid, sizeof(d->ssid), "%s", name);
       fleetMarkSilenced(cache, N, *d, fleetName, a2, a1, a3, now, GAP, POLICE);
       fleetSilence(cache, N, *d, how, now, GAP, POLICE, silence);
     };
@@ -233,7 +233,7 @@ int main() {
       d->tiedBy = FLEET_TIE_NONE;
       if (onGuess) letGoRiders(mac);
       if (tier > d->tier) d->tier = tier;
-      if (name) snprintf(d->ssid, sizeof(d->ssid), "%s", name);
+      if (ssidReplaces(d->ssid, name)) snprintf(d->ssid, sizeof(d->ssid), "%s", name);
     };
     enum { OWN = 0, FLEET = 1, POLICE_NAME = 2 };
     // A frame from addr2 (every test address matches a MAYBE maker) to addr1.
@@ -449,6 +449,7 @@ int main() {
     hear(NEXT, nullptr, "County-Mobile");
     check(lifted, 1, "the router gives its name: let go");
     check(ridersLetGo, 1, "... and the laptop silenced through it with it");
+    check(find(LAPTOP) == nullptr, true, "... its slot freed: it sent nothing, so its next frame starts its encounter");
     hear(LAPTOP, NEXT, nullptr);
     check(alerting(LAPTOP), true, "the laptop alerts at its next frame, the fire engine still heard");
     check(alerting(NEXT), true, "... beside its router: two devices of the patrol car");
@@ -468,6 +469,75 @@ int main() {
     check(ridersLetGo, 1, "a silenced neighbour that gives a police name takes its laptop with it");
     hear(LAPTOP, NEXT, nullptr);
     check(alerting(LAPTOP), true, "... which alerts at its next frame");
+
+    reset();                                 // 3b: ... and when the router is not heard for half a minute first
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);  // (a radar channel), so its name starts a new encounter
+    hear(LAPTOP, NEXT, nullptr);
+    for (int i = 0; i < 7; ++i) {            // 35 s: the fire engine's beacons and the laptop's own scans only
+      now += 5000;
+      hear(FIRE, nullptr, "ENGINE-7", FLEET);
+      answer(LAPTOP, nullptr, nullptr);      // a probe request: a management frame to everybody
+    }
+    check(silencedAs(LAPTOP), NB, "its router unheard for 35 s beside the fire engine: the laptop stays silenced");
+    hear(NEXT, nullptr, "County-Mobile");
+    check(alerting(NEXT), true, "the router comes back under its name as a new encounter: it alerts");
+    check(lifted, 0, "... with nothing lifted: its silenced encounter was over");
+    hear(LAPTOP, NEXT, nullptr);
+    check(alerting(LAPTOP), true, "... and the laptop is let go at its next frame all the same");
+    for (int i = 0; i < 24; ++i) {
+      now += 5000;
+      hear(FIRE, nullptr, "ENGINE-7", FLEET);
+      hear(NEXT, nullptr, "County-Mobile");
+      hear(LAPTOP, NEXT, nullptr);
+    }
+    check(alerting(LAPTOP) && alerting(NEXT), true, "two minutes on, all three still heard: both still alert");
+    check(silencedAs(FIRE), NONE_, "... and the fire engine's router is still silenced");
+
+    reset();                                 // ... or when the router's silenced entry was pushed out of a full cache
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(LAPTOP, NEXT, nullptr);
+    for (Dev& d : cache) if (d.valid && memcmp(d.mac, NEXT, 6) == 0) d.valid = false;
+    hear(LAPTOP, nullptr, nullptr);
+    check(silencedAs(LAPTOP), NB, "its router's entry gone, the router not heard since: still silenced");
+    hear(NEXT, nullptr, "County-Mobile");
+    hear(LAPTOP, NEXT, nullptr);
+    check(alerting(LAPTOP) && alerting(NEXT), true, "the router heard again under its name: both alert");
+
+    reset();                                 // ... but not while that router is still silenced itself
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(LAPTOP, NEXT, nullptr);
+    for (int i = 0; i < 8; ++i) {
+      now += 5000;
+      hear(FIRE, nullptr, "ENGINE-7", FLEET);
+      hear(NEXT, nullptr, nullptr);          // nameless: silenced as a neighbour each time
+      answer(LAPTOP, nullptr, nullptr);
+    }
+    check(silencedAs(NEXT), NB, "a neighbour that never gives a name stays silenced");
+    check(silencedAs(LAPTOP), NB, "... and so does the laptop seen using it");
+
+    reset();                                 // 4: the patrol router hides its name in beacons, gives it in scan answers
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    answer(NEXT, LAPTOP, "County-Mobile");
+    check(alerting(NEXT), true, "a neighbour that answers a scan with its name alerts");
+    for (int k = 0; k < 3; ++k) {
+      hear(NEXT, nullptr, "........");       // a hidden network's zero bytes, kept as dots
+      hear(NEXT, nullptr, "........");
+      check(alerting(NEXT), true, "its beacons with the name hidden do not take the name back: it goes on alerting");
+      hear(LAPTOP, NEXT, nullptr);
+      check(alerting(LAPTOP), true, "... and so does the laptop that uses it");
+      now += 5000;
+      hear(FIRE, nullptr, "ENGINE-7", FLEET);
+      answer(NEXT, LAPTOP, "County-Mobile");
+    }
+    check(lifted, 0, "... never silenced, so never let go");
+    check(ridersLetGo, 0, "... and no laptop sent round with it");
+    check(strcmp(find(NEXT)->ssid, "County-Mobile"), 0, "the name it gave is the one kept");
+    check(ssidReplaces("County-Mobile", "........"), false, "a hidden name does not replace a name");
+    check(ssidReplaces("County-Mobile", ""), false, "... nor does none");
+    check(ssidReplaces("County-Mobile", nullptr), false, "... (or no name field at all)");
+    check(ssidReplaces("County-Mobile", "County-Guest"), true, "another name does");
+    check(ssidReplaces("", "........"), true, "a hidden name is kept where there was none (the log shows it)");
+    check(ssidReplaces("........", "County-Mobile"), true, "... and gives way to a name");
 
     reset();                                 // a fire engine's own laptop is not let go that way
     hear(FIRE, nullptr, "ENGINE-7", FLEET);
@@ -507,9 +577,9 @@ int main() {
       put(3, R4, true, NB, AFTER);           // through some other router
       put(4, NEXT, false, NB, NEXT);         // the router itself
       int gone = 0;
-      fleetLetGoRiders(cache, N, NEXT, [&](Dev& o) { o.suppressed = false; ++gone; });
+      fleetLetGoRiders(cache, N, NEXT, [&](Dev&) { ++gone; });
       check(gone, 2, "let go with a router: its riders on a guess, through it or its extra network");
-      check(cache[0].suppressed || cache[1].suppressed, false, "... those two");
+      check(cache[0].valid || cache[1].valid, false, "... those two, their slots freed");
       check(cache[2].suppressed && cache[3].suppressed && cache[4].suppressed, true,
             "... not a rider silenced surely, another router's, or the router itself");
     }

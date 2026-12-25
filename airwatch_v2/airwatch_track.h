@@ -230,8 +230,8 @@ static inline void fleetLetGo(D& d) {
 }
 
 // A router silenced on a guess is tracked again (it gave its own name, or
-// police evidence): what was silenced only for using it is let go with it.
-// letGo(device) is the caller's part, a new encounter for it. Such a rider
+// police evidence): what was silenced only for using it is let go with it,
+// to be a new encounter at its next frame. Such a rider
 // stayed silenced for as long as the fleet router was heard: "is its router
 // still heard" (fleetRiderGone, airwatch_sigs.h) found the fleet router a few
 // serial numbers from the rider's own, while the rider's traffic to its own,
@@ -240,6 +240,13 @@ static inline void fleetLetGo(D& d) {
 // two.
 // Only riders silenced on a guess themselves: one seen using the fleet's own
 // router since is the fleet's.
+// letGo(device) closes the entry (the caller's part: its log line, what its
+// last encounter leaves behind). The slot is then freed here. The rider sent
+// nothing at this moment, so it is not given an encounter that starts now: one
+// was, and when it was heard a moment later that frame was not its first. It
+// beeped without the wait for a fleet name, was left out of the encounter
+// count and was logged as seen again, not as new. Its next frame claims a slot
+// like any device heard for the first time.
 template <class D, class F>
 static inline void fleetLetGoRiders(D* cache, size_t n, const uint8_t router[6], F letGo) {
   for (size_t i = 0; i < n; ++i) {
@@ -248,5 +255,6 @@ static inline void fleetLetGoRiders(D* cache, size_t n, const uint8_t router[6],
     if (memcmp(o.mac, router, 6) == 0) continue;
     if (memcmp(o.riderOf, router, 6) != 0 && !macsSurelySameRouter(o.riderOf, router)) continue;
     letGo(o);
+    o.valid = false;
   }
 }

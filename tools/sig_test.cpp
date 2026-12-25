@@ -172,7 +172,7 @@ int main(int argc, char** argv) {
     struct Dev {
       bool     valid, suppressed, rider;
       uint32_t riderTiedAt, lastSeen;
-      uint8_t  riderOf[6], mac[6], tier;
+      uint8_t  riderOf[6], mac[6], tier, tiedBy;
       int      beeps;
     };
     constexpr uint32_t GAP = 30000, S = 1000;
