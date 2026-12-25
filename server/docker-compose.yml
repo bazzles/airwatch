@@ -8,12 +8,20 @@ services:
     # Nothing in it can gain privileges it did not start with.
     security_opt:
       - no-new-privileges:true
-    # Tighter still, if ./data is owned by root (or writable by everyone): no
-    # root powers at all and a read-only system. On a NAS share owned by another
-    # user, cap_drop stops it writing its data - test before relying on it.
-    # cap_drop: [ALL]
-    # read_only: true
-    # tmpfs: [/tmp]
+    # It gives up every root power except the two that let it read and write
+    # files it does not own, so ./data works whoever it belongs to: root
+    # (Docker made the folder), you (you made it), or a NAS share's user.
+    # No raw network access, no changing owners or users, no device files.
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+      - FOWNER
+    # Its own system is read-only: it writes to /data (and /db, if you use
+    # that) and nowhere else. /tmp is kept in memory for SQLite's scratch files.
+    read_only: true
+    tmpfs:
+      - /tmp
     ports:
       - "8077:8077"
     environment:
@@ -31,6 +39,10 @@ services:
       # Or, on a network you trust completely, leave the page open: remove the
       # line above and uncomment this one.
       # AIRWATCH_UI_OPEN: "1"
+      # The open page answers only when it is asked for by this machine's
+      # address, "localhost", a name without a dot ("nas") or a .local / .lan
+      # name. If you reach it under another name, list it here (comma separated):
+      # AIRWATCH_HOSTS: "airwatch.example.org"
       # If ./data is on NFS or SMB: keep the database on local disk instead
       # (uncomment this and the airwatch-db lines below).
       # AIRWATCH_DB: "/db/airwatch.db"
@@ -51,6 +63,14 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    # The same as the receiver: only the two file powers, to read your
+    # secrets.h (whoever owns it) and write ./data/firmware. Its system is not
+    # read-only: it fetches the source and compiles inside the container.
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+      - FOWNER
     environment:
       AIRWATCH_INTERVAL_MIN: "30"          # how often to look for new commits
       # AIRWATCH_BT_CHIP: "c3"             # Bluetooth board: s3 / c3 / c6 (default: what the main board reports)
