@@ -238,38 +238,6 @@ with tempfile.TemporaryDirectory() as d:
     assert _bld.bt_chip() == "c6"
     del os.environ["AIRWATCH_BT_CHIP"]
 
-    # The open page (no password) answers only under a name that can be this machine's:
-    # another web site whose name is pointed at this address (DNS rebinding) is refused,
-    # for the page, its data and its buttons. The boards' endpoints (token) are not touched.
-    for _h, _ok in (("192.0.2.10:8077", True), ("[2001:db8::1]:8077", True), ("localhost:8077", True), ("nas", True),
-                    ("nas.local:8077", True), ("airwatch.lan", True), ("", True), ("NAS.Local.", True),
-                    ("evil.example.com:8077", False), ("192.0.2.10.evil.example.com", False),
-                    ("localhost.evil.example.com", False), ("a b", False), ("[nope]:80", False)):
-        assert receiver.host_allowed(_h) is _ok, _h
-    assert receiver.host_allowed("air.example.org:8077", {"air.example.org"})
-    assert receiver.host_allowed("x.example.org", {".example.org"})
-    assert not receiver.host_allowed("example.org.evil.test", {".example.org", "air.example.org"})
-
-    def _as(host, path, data=None, hdr=None):
-        req = urllib.request.Request(base + path, data=data, headers={"Host": host, **(hdr or {})})
-        try:
-            with urllib.request.urlopen(req) as r:
-                return r.status
-        except urllib.error.HTTPError as e:
-            return e.code
-    assert _as("evil.example.com:8077", "/api/summary") == 403 and _as("evil.example.com", "/") == 403
-    assert _as("evil.example.com", "/api/quiet", data=b'{"remove": "D4:13:F8:00:00:01"}', hdr={"X-AirWatch": "1"}) == 403
-    assert _as("nas.local:8077", "/api/summary") == 200 and _as("192.0.2.10:8077", "/api/summary") == 200
-    assert _as("evil.example.com", "/healthz") == 200
-    assert _as("evil.example.com", "/firmware?have=abc1234.beef", hdr={"X-AirWatch-Token": "t0ken"}) == 204
-    receiver.HOSTS.add("air.example.org")                # AIRWATCH_HOSTS
-    assert _as("air.example.org", "/api/summary") == 200
-    receiver.HOSTS.clear()
-    receiver.UI_PASSWORD = "page-pass"                   # with a password the browser has none for the other site
-    _basic = {"Authorization": "Basic " + base64.b64encode(b"x:page-pass").decode()}
-    assert _as("evil.example.com", "/api/summary") == 401 and _as("evil.example.com", "/api/summary", hdr=_basic) == 200
-    receiver.UI_PASSWORD = ""
-
     # quiet list: add, re-add (replaces), remove; refused without the page's header
     def post(body, header=True):
         req = urllib.request.Request(base + "/api/quiet", data=json.dumps(body).encode(), method="POST",
@@ -417,6 +385,38 @@ with tempfile.TemporaryDirectory() as d:
         hc.putheader("X-AirWatch", "1"); hc.putheader("Content-Length", length); hc.endheaders()
         assert hc.getresponse().status == want, length
         hc.close()
+    # The open page (no password) answers only under a name that can be this machine's:
+    # another web site whose name is pointed at this address (DNS rebinding) is refused,
+    # for the page, its data and its buttons. The boards' endpoints (token) are not touched.
+    for _h, _ok in (("192.0.2.10:8077", True), ("[2001:db8::1]:8077", True), ("localhost:8077", True), ("nas", True),
+                    ("nas.local:8077", True), ("airwatch.lan", True), ("", True), ("NAS.Local.", True),
+                    ("evil.example.com:8077", False), ("192.0.2.10.evil.example.com", False),
+                    ("localhost.evil.example.com", False), ("a b", False), ("[nope]:80", False)):
+        assert receiver.host_allowed(_h) is _ok, _h
+    assert receiver.host_allowed("air.example.org:8077", {"air.example.org"})
+    assert receiver.host_allowed("x.example.org", {".example.org"})
+    assert not receiver.host_allowed("example.org.evil.test", {".example.org", "air.example.org"})
+
+    def _as(host, path, data=None, hdr=None):
+        req = urllib.request.Request(base + path, data=data, headers={"Host": host, **(hdr or {})})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+    assert _as("evil.example.com:8077", "/api/summary") == 403 and _as("evil.example.com", "/") == 403
+    assert _as("evil.example.com", "/api/quiet", data=b'{"remove": "D4:13:F8:00:00:01"}', hdr={"X-AirWatch": "1"}) == 403
+    assert _as("nas.local:8077", "/api/summary") == 200 and _as("192.0.2.10:8077", "/api/summary") == 200
+    assert _as("evil.example.com", "/healthz") == 200
+    assert _as("evil.example.com", "/firmware?have=abc1234.beef", hdr={"X-AirWatch-Token": "t0ken"}) == 204
+    receiver.HOSTS.add("air.example.org")                # AIRWATCH_HOSTS
+    assert _as("air.example.org", "/api/summary") == 200
+    receiver.HOSTS.clear()
+    receiver.UI_PASSWORD = "page-pass"                   # with a password the browser has none for the other site
+    _basic = {"Authorization": "Basic " + base64.b64encode(b"x:page-pass").decode()}
+    assert _as("evil.example.com", "/api/summary") == 401 and _as("evil.example.com", "/api/summary", hdr=_basic) == 200
+    receiver.UI_PASSWORD = ""
+
     # without a password the page is not served unless AIRWATCH_UI_OPEN; the board's endpoints still are
     receiver.UI_OPEN = False
     try:
