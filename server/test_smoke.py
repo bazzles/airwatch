@@ -1220,6 +1220,25 @@ eval(body+`
     assert _o.stdout.split("\n")[:2] == ["Tested: Network name, exact: FAST-NET / true"] * 2, (_o.stdout, _o.stderr[-600:])
 print("finder backtest and full-record search: the answer shown is the one asked for last, and says what it is for")
 
+# "Load everything again" loads the car list again too: a car that first uploaded
+# while the page was open otherwise shows as drive 1000001. A list that can't be
+# had leaves the old one, and the page still reloads.
+if shutil.which("node"):
+    _js = r"""
+const src=require("fs").readFileSync(process.argv[1],"utf8");
+const handler=src.match(/^\$\("#refresh"\)\.onclick=.*$/m)[0];
+const el={},$=()=>el,loaded={home:1};let CARS=["one"],fail=false,drawn=[];
+const get=async u=>{if(fail||u!=="api/cars")throw new Error(u);return ["one","two"]};
+const route=()=>drawn.push(CARS.length+" "+Object.keys(loaded).length);
+eval(handler);
+(async()=>{const w=()=>new Promise(r=>setTimeout(r,10));el.onclick();await w();
+  fail=true;loaded.home=1;el.onclick();await w();console.log(drawn.join(","))})();
+"""
+    _o = subprocess.run(["node", "-e", _js, "--", os.path.join(_root, "server", "static", "index.html")],
+                        capture_output=True, text=True, timeout=30)
+    assert _o.stdout.strip() == "2 0,2 0", (_o.stdout, _o.stderr[-400:])
+print("refresh: the car list is loaded again with everything else")
+
 # The vendor lists: a page that is not the list (a maintenance page served with
 # 200) never replaces the working copy.
 import vendors as _vd
@@ -3376,6 +3395,21 @@ with tempfile.TemporaryDirectory() as d:
     _s.ingest_all()
     assert [x["drive"] for x in _s.repeat()["alerting"][0]["drives"]] == [_C3 + 4, 57, 58]
     assert _s.moves(min_places=2)[0]["drives"] == [_C3 + 4, 57, 58]
+    del os.environ["AIRWATCH_DB"]
+# The Marks tab says "newest first" and shows the list as it comes: by time, so
+# the second car's old marks don't sit above today's for their higher numbers. A
+# mark with no GPS time stands just above its car's drive before it.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "newest4.db")
+    os.makedirs(os.path.join(d, "2026-12-24"))
+    for _n, (_drive, _mark, _day) in enumerate(((_C3 + 1, 1, "10-01"), (50, 1, "12-24"), (50, 2, "12-24"), (51, 1, None))):
+        tm = "" if _day is None else f" time=2026-{_day}T12:00:00Z"
+        with open(os.path.join(d, "2026-12-24", f"00000{_n}_drive{_drive}_marks.log"), "w") as f:
+            f.write(f"#MARK drive={_drive} mark={_mark} saw=POLICE type=NO_ALERT uptime=600s heard=0{tm}\n")
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _s.ingest_all()
+    assert [(m["drive"], m["mark"]) for m in _s.marks()] == [(51, 1), (50, 2), (50, 1), (_C3 + 1, 1)], \
+        [(m["drive"], m["mark"]) for m in _s.marks()]
     del os.environ["AIRWATCH_DB"]
 # Known units are cut to the newest: one last alerting on a drive with no GPS time
 # is not thereby the oldest.

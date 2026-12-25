@@ -188,7 +188,8 @@ function show(view,arg){
 function route(){const [v,a]=(location.hash.slice(1)||"home").split("/");show(v,a)}
 $("#nav").onclick=e=>{const t=e.target.closest("[data-t]");if(!t)return;const tab=TABS.find(x=>x.id===t.dataset.t);show(lastView[tab.id]||tab.views[0][0],tab.id==="drives"&&lastView.drives==="drives"?driveOpen:undefined)};
 $("#main").addEventListener("click",e=>{const b=e.target.closest(".subnav [data-v]");if(b)show(b.dataset.v)});
-$("#refresh").onclick=()=>{for(const k in loaded)delete loaded[k];route()};
+// the car list too: a car can first upload while the page is open
+$("#refresh").onclick=()=>get("api/cars").then(c=>{CARS=c}).catch(()=>{}).finally(()=>{for(const k in loaded)delete loaded[k];route()});
 window.addEventListener("hashchange",route);
 
 // ---- one search box for whatever is on screen ----
