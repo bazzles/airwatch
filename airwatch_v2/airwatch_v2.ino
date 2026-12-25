@@ -2502,10 +2502,11 @@ static void letGoRidersOf(const uint8_t router[6], uint32_t now) {
   });
 }
 
-// A router silenced only as a serial-number neighbour of a fleet router has now
-// given its own network name, and nothing surer ties it to the fleet: it is
-// tracked again like any other (and can alert). It used to stay silenced for
-// the whole encounter, whatever it said about itself.
+// A router silenced on a guess (as a serial-number neighbour of a fleet router,
+// or through a frame's other address before it had given a name: fleetLiftable,
+// airwatch_track.h) has now given its own network name, and nothing surer ties
+// it to the fleet: it is tracked again like any other (and can alert). It used
+// to stay silenced for the whole encounter, whatever it said about itself.
 static void liftNeighbourSilence(const uint8_t mac[6], uint32_t now) {
   const int i = fleetLiftable(deviceCache, DEVICE_CACHE_SIZE, mac, now, ENCOUNTER_GAP_MS);
   if (i < 0) return;

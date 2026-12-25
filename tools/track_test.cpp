@@ -869,6 +869,59 @@ int main() {
     check(lifted, 1, "its name lets it go");
     through(LAPTOP, NEXT, GATE);
     check(alerting(NEXT) && alerting(LAPTOP), true, "... and the next frame through the gateway address silences nobody");
+    // 7f: the same two layouts with a frame through the gateway address heard
+    // before the router's first beacon, an ordinary order with traffic running
+    // and the board hopping channels. Nameless, the router is silenced by the
+    // frame's guess, and where that guess was "derived" (the 02: twin) no name
+    // let it go: a silenced device's sightings are ignored before its name is
+    // kept (sight() above, as noteSighting), so it never had one to be asked for.
+    for (int layout = 0; layout < 2; ++layout) {
+      const uint8_t* gate = layout ? NEXT_2 : GATE;
+      for (int own = 0; own < 2; ++own) {
+        reset();
+        hear(FIRE, nullptr, "ENGINE-7", FLEET);
+        if (own) through(NEXT, nullptr, gate); else through(LAPTOP, NEXT, gate);
+        check(silencedAs(NEXT), layout ? DV : NB,
+              layout ? "a frame through its derived twin before its first beacon: the router is silenced as derived"
+                     : "a frame through its gateway address before its first beacon: silenced as a neighbour");
+        if (!own) check(silencedAs(LAPTOP), layout ? DV : NB, "... and its laptop with it");
+        hear(NEXT, nullptr, "County-Mobile");
+        check(lifted, 1, "its first named beacon lets it go, whichever guess silenced it (not the derived one, before)");
+        check(alerting(NEXT), true, "... it alerts");
+        check(strcmp(find(NEXT)->ssid, "County-Mobile"), 0, "... and its name is kept from here on");
+        if (!own) check(ridersLetGo, 1, "... its laptop let go with it");
+        hear(LAPTOP, NEXT, nullptr);
+        bool stayed = alerting(NEXT) && alerting(LAPTOP);
+        int silentSteps = 0;
+        for (int s = 0; s < 300; ++s) {              // ten minutes beside the engine
+          now += 1700;
+          hear(FIRE, nullptr, "ENGINE-7", FLEET);
+          if (own) through(NEXT, nullptr, gate); else through(LAPTOP, NEXT, gate);
+          stayed = stayed && alerting(NEXT) && alerting(LAPTOP);
+          hear(NEXT, nullptr, "County-Mobile");
+          through(NEXT, LAPTOP, gate);
+          stayed = stayed && alerting(NEXT) && alerting(LAPTOP);
+          if (!alerting(NEXT)) ++silentSteps;
+        }
+        check(stayed, true, "... both alert at every frame of the next ten minutes");
+        check(silentSteps, 0, "... (the router was silent for all 300 steps with the derived twin heard first)");
+        check(lifted, 1, "... let go that once only");
+        check(silencedAs(FIRE), NONE_, "... the fire engine's router still silenced");
+      }
+    }
+    // What a name lifts: a guess on a universal address. A derived address
+    // (02:...) is an extra network of the router next to it, whatever its name.
+    reset();
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    through(LAPTOP, NEXT, NEXT_2);
+    check(fleetLiftable(cache, N, NEXT, now, GAP) >= 0, true, "liftable: a universal address silenced as derived");
+    check(fleetLiftable(cache, N, LAPTOP, now, GAP) >= 0, true, "... its rider likewise, should it ever give a name");
+    check(fleetLiftable(cache, N, FIRE, now, GAP), -1, "... not the fleet router, silenced surely");
+    hear(DERIV1, nullptr, "Crew-Guest");
+    check(silencedAs(DERIV1), DV, "the fleet router's extra network on a derived address: silenced as derived");
+    check(fleetLiftable(cache, N, DERIV1, now, GAP), -1, "... and its name does not lift that");
+    now += GAP;
+    check(fleetLiftable(cache, N, NEXT, now, GAP), -1, "an entry not heard for the gap is not lifted");
     reset();                                 // 7d: the fire engine's own second radio keeps its silence
     hear(FIRE, nullptr, "ENGINE-7", FLEET);
     through(LAPTOP, PLUS1, FIRE);
