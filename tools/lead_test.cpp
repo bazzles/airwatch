@@ -1,8 +1,8 @@
 // Tracking a lead, the cruiser cluster and the deaf-radio restart
-// (airwatch_v2/airwatch_track.h) on a PC.
-//   g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/track_test tools/track_test.cpp && /tmp/track_test
+// (airwatch_v2/airwatch_lead.h) on a PC.
+//   g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/lead_test tools/lead_test.cpp && /tmp/lead_test
 #include <cstdio>
-#include "../airwatch_v2/airwatch_track.h"
+#include "../airwatch_v2/airwatch_lead.h"
 
 static int wrong = 0;
 static void check(bool got, bool want, const char* what) {

@@ -471,7 +471,7 @@ constexpr uint32_t DWELL_EXTEND_MS            = 150;   // once per channel stop,
 // grace for a beacon name, every other stop is a TRACK_DWELL_MS visit to its
 // channel (more sightings: the heartbeat, the name, presence), so the sweep
 // keeps about five eighths of the time. At most TRACK_MAX_MS per device, and
-// only while it is heard (TRACK_QUIET_MS): both, and why, in airwatch_track.h.
+// only while it is heard (TRACK_QUIET_MS): both, and why, in airwatch_lead.h.
 constexpr uint32_t TRACK_DWELL_MS             = 150;   // > one beacon interval (102.4 ms), with this board's own
                                                        // Bluetooth scan taking 30-45 ms of every 120
 
@@ -757,7 +757,7 @@ enum SourceRadio : uint8_t {
 #include "airwatch_button.h" // the mark button: what a press means (also tested on a PC)
 #include "airwatch_entry.h"  // going into home / road mode, and restarts on the way (also tested on a PC)
 #include "airwatch_drive.h"  // the drive number: carries on after the receiver's last drive (also tested on a PC)
-#include "airwatch_track.h"  // following a lead, the cruiser cluster, a deaf Wi-Fi radio (also tested on a PC)
+#include "airwatch_lead.h"  // following a lead, the cruiser cluster, a deaf Wi-Fi radio (also tested on a PC)
 #include "airwatch_homespot.h"  // learning where home is from the GPS (also tested on a PC)
 
 
@@ -2816,7 +2816,7 @@ static void alertTick(uint32_t now) {
 
   // Tracking (see TRACK_DWELL_MS): a target waiting for its name first, else
   // the alert lead; each device for at most TRACK_MAX_MS, and not once it has
-  // been silent for TRACK_QUIET_MS (airwatch_track.h). 2.4 GHz targets are
+  // been silent for TRACK_QUIET_MS (airwatch_lead.h). 2.4 GHz targets are
   // revisited by this board, 5 GHz ones by the 5 GHz board (LINK_CONFIG focus5g).
   // The budget is per device and encounter (trackStart), so two devices taking
   // turns as the lead cannot keep tracking on for ever.

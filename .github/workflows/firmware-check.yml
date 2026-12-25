@@ -92,11 +92,11 @@ jobs:
         run: |
           g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/ies_test tools/ies_test.cpp
           /tmp/ies_test
-      - name: Tracking a lead, the cruiser cluster, a deaf Wi-Fi radio (airwatch_track.h against tools/track_test.cpp)
+      - name: Tracking a lead, the cruiser cluster, a deaf Wi-Fi radio (airwatch_lead.h against tools/lead_test.cpp)
         if: matrix.config == 'no-secrets' && !cancelled()
         run: |
-          g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/track_test tools/track_test.cpp
-          /tmp/track_test
+          g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/lead_test tools/lead_test.cpp
+          /tmp/lead_test
       - name: Learning the home spot (airwatch_homespot.h against tools/homespot_test.cpp)
         if: matrix.config == 'no-secrets' && !cancelled()
         run: |

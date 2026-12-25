@@ -1,5 +1,5 @@
 // AirWatch: three small rules of the detection loop, in their own file so the
-// same code runs on the board and on a PC (tools/track_test.cpp): how long a
+// same code runs on the board and on a PC (tools/lead_test.cpp): how long a
 // lead's channel is revisited, what counts as a cruiser cluster, and when a
 // deaf Wi-Fi radio is given up on. Plain C++: no Arduino calls.
 #pragma once
