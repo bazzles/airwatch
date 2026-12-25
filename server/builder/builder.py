@@ -235,6 +235,17 @@ def watched():
 
 
 def check_once():
+    if os.path.isdir(SECRETS):
+        # Docker makes a folder by that name when the file was missing at the
+        # first start. This used to be reported as "no secrets.h", which sent
+        # people to copy their file INTO the folder, where it is never read.
+        status("waiting", error=f"secrets.h at {SECRETS} is a folder, not a file. Docker made it because "
+                                "the file was not there when the container was first started. On the host: "
+                                "delete that folder (it belongs to root), put your secrets.h in its place, "
+                                "then recreate the container (docker compose up -d --force-recreate "
+                                "airwatch-builder); a restart alone keeps the folder")
+        log(f"{SECRETS} is a folder, not a file - nothing to build (delete it, put the file there, recreate the container)")
+        return
     if not os.path.isfile(SECRETS):
         status("waiting", error=f"no secrets.h at {SECRETS}: mount yours there (read-only)")
         log(f"no {SECRETS} yet - nothing to build")

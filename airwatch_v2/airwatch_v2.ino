@@ -89,9 +89,9 @@
  *   (type=DURING_ALERT, with what it was alerting on) or silent
  *   (type=NO_ALERT). Together: POLICE + NO_ALERT = missed, NOTHING +
  *   DURING_ALERT = false alarm, POLICE + DURING_ALERT = confirmed hit.
- *   Pressing again within 10 seconds saves a short follow-up that adds
- *   only what is new or clearly stronger since the previous mark; nothing
- *   already saved is repeated or overwritten. (So a fumbled tap can be
+ *   Pressing again within 10 seconds saves a follow-up: a complete mark
+ *   again (everything heard, not only what is new), tagged followup_of=
+ *   with the previous mark's number. (So a fumbled tap can be
  *   corrected by holding straight after: both are kept, the later one counts.)
  *   To read marks back: plug into a computer, open the serial monitor,
  *   type l and press Enter.
@@ -593,8 +593,8 @@ constexpr uint32_t MARK_LOCKOUT_MS            = 1000;
 // Taps closer together than this belong to one gesture: 1-2 taps = a
 // "police" mark, 3+ taps = mute / unmute.
 constexpr uint32_t MULTI_TAP_GAP_MS           = 400;    // ignore repeat presses this long
-// A press this soon after the previous mark is a follow-up: it saves only
-// transmitters that are new, or this much stronger, since they were last saved.
+// A press this soon after the previous mark is a follow-up: a complete mark
+// again, tagged followup_of= with the previous mark's number.
 constexpr uint32_t MARK_FOLLOWUP_MS           = 10000;
 // A press counts as "during an alert" if one was showing this recently.
 constexpr uint32_t MARK_ALERT_RECENT_MS       = 15000;
@@ -775,8 +775,8 @@ enum SourceRadio : uint8_t {
 // or without a GPS fix, it alerts as usual, so a router that turns out to be
 // in a vehicle is not silenced on the road (one first heard at its spot that
 // then comes along alerts once it is 1.5 radii away: quietMacLeftSpot). A police-specific (HIGH)
-// signature on one always alerts. Format (the log server's Fixed routers tab
-// has a copy button for each):
+// signature on one always alerts. Format (normally use the review page
+// instead: Routers > Fixed routers > Quiet; entries here are extra):
 //   #define QUIET_ROUTERS "00:30:44:12:34:56@37.12345,-77.12345; D4:13:F8:..@.."
 #ifndef QUIET_ROUTERS
   #define QUIET_ROUTERS ""
@@ -3945,9 +3945,9 @@ static void markLogBegin() {
 //   DURING_ALERT or NO_ALERT, from the detector; what was leading the alert)
 //   one WIFI/BLE line per transmitter heard in the last MARK_WINDOW_MS
 //   one ALERT line per device the detector was tracking in that window
-// A follow-up mark (followUp = true) writes only the transmitters that are
-// new, or clearly stronger, since they were last written; "written" is how
-// many lines that was. Returns false if nothing could be written.
+// A follow-up mark (followUp = true) is complete too: it writes every
+// transmitter again and only adds followup_of= to the header. "written" is
+// how many device lines that was. Returns false if nothing could be written.
 // Collects small prints and hands them to the file in 2 KB pieces.
 class BufferedFileWriter : public Print {
  public:
@@ -7166,7 +7166,7 @@ th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertic
  <table><tbody>
  <tr><td><b>Tap</b></td><td>Mark: <b>police are there</b>. One long beep, about half a second after you let go.</td></tr>
  <tr><td><b>Hold ~1 s</b></td><td>Mark: <b>nothing is there</b>. Two long beeps.</td></tr>
- <tr><td><b>Press again within 10 s</b></td><td>A follow-up mark: adds only what is new or clearly closer. Both are kept; on this page you can correct either one.</td></tr>
+ <tr><td><b>Press again within 10 s</b></td><td>A follow-up mark: everything heard is saved again. Both are kept; on this page you can correct either one.</td></tr>
  <tr><td><b>Three quick taps</b></td><td><b>Mute / unmute</b> alert sounds. Falling beeps = muted, rising = sound on. The screen shows a crossed-out speaker. Stays muted until the power is cut; marks still beep.</td></tr>
  <tr><td><b>Hold 3 s in the first 15 s after power-up</b></td><td>(screen shows HOLD=WEB) Road access: the board makes its own Wi-Fi network for this page. Three rising beeps. Press BOOT only after power is on.</td></tr>
  </tbody></table></div>

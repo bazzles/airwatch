@@ -39,8 +39,9 @@
 // router for one (often the slowest part: several seconds). Reserve this
 // address for the board in your router first (UniFi: Client Devices > the
 // board > Settings > Fixed IP Address) so nothing else gets it. Gateway
-// defaults to x.x.x.1, mask to 255.255.255.0, DNS to the gateway.
-// #define HOME_STATIC_IP   "192.168.1.50"
+// defaults to x.x.x.1, mask to 255.255.255.0, DNS to the gateway. This is the
+// board's own address - not the receiver's in UPLOAD_URL above.
+// #define HOME_STATIC_IP   "192.168.1.60"
 // #define HOME_GATEWAY     "192.168.1.1"
 // #define HOME_SUBNET      "255.255.255.0"
 // #define HOME_DNS         "192.168.1.1"
@@ -60,10 +61,13 @@
 // while testing your own builds), uncomment:
 // #define AUTO_UPDATE      0
 
-// Optional: fixed routers you have reviewed (log server, Fixed routers tab,
-// copy button). Silent but still logged - only within 300 m of the spot, with
-// a GPS fix. Separate entries with ';'. Kept here, not in the public sketch,
-// because the spots show where you drive and park.
+// Optional: fixed routers you have reviewed, in addition to the review page's
+// own list. Normally use the page instead: Routers > Fixed routers > Quiet (the
+// board fetches that list on arrival, no rebuild). Entries here are extra, each
+// written MAC@lat,lon (the router's address and where it stands), separated by
+// ';'. Silent but still logged - only within 300 m of the spot, with a GPS fix.
+// Kept here, not in the public sketch, because the spots show where you drive
+// and park.
 // #define QUIET_ROUTERS    "00:30:44:12:34:56@37.12345,-77.12345; D4:13:F8:12:34:56@37.2,-77.3"
 
 // The 0.96" 128x64 screen (the three-board case) instead of the 0.91" 128x32 one:

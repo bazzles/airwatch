@@ -1476,6 +1476,22 @@ with tempfile.TemporaryDirectory() as d:
     assert b"junk" not in _cs
     _cs = _bm.car_secrets(b"", "accord", b'#define HOME_STATIC_IP \\\n  "192.0.2.10"\n')   # a continued #define
     assert re.search(rb'#define HOME_STATIC_IP\s+"192\.0\.2\.10"\n', _cs), _cs
+    # a secrets.h that is a folder (Docker made it: the file was missing at the first start) is
+    # reported as that, with what to do; a missing file still says "no secrets.h". Neither builds anything.
+    _bkeep = (_bm.SECRETS, _bm.OUT)
+    _bm.OUT = os.path.join(d, "bfw")
+    _bm.SECRETS = os.path.join(d, "bstack", "secrets.h")
+    os.makedirs(_bm.SECRETS)
+    open(os.path.join(_bm.SECRETS, "secrets.h"), "w").close()   # the file copied "next to the compose file" lands inside
+    assert _bm.check_once() is None
+    _bst = json.load(open(os.path.join(_bm.OUT, "status.json")))
+    assert _bst["result"] == "waiting" and "is a folder" in _bst["error"] and "--force-recreate" in _bst["error"], _bst
+    assert "no secrets.h" not in _bst["error"]
+    _bm.SECRETS = os.path.join(d, "bstack", "missing.h")
+    assert _bm.check_once() is None
+    _bst = json.load(open(os.path.join(_bm.OUT, "status.json")))
+    assert _bst["result"] == "waiting" and _bst["error"].startswith("no secrets.h at "), _bst
+    _bm.SECRETS, _bm.OUT = _bkeep
     # ... and a failed build's compiler output never carries what secrets.h holds
     _sec = b'#define HOME_WIFI_PASSWORD "hunter2-wifi"\n  #define UPLOAD_TOKEN "tok\\"en9"\n#define OLED_TALL 1\n#define QUIET_ROUTERS "00:30:44:12:34:56@37.12345,-77.12345"\n'
     _out = _bm.scrub('secrets.h:3: error: expected ; in WiFi.begin("home", "hunter2-wifi") / "tok\\"en9" tok"en9 at 37.12345,-77.12345 size 1', _sec)
