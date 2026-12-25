@@ -2628,6 +2628,32 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     _ms.loader.exec_module(_mm)
     assert _mm.t_seen(mac="00:30:44:AA:BB:01")["count"] == 1
     assert _mm.t_device("00:30:44:AA:BB:02")["seen_total"] == 1
+    # more stays than an answer lists: the counts and drives still cover every one
+    _many = "00:0B:A5:00:00:77"
+    with _rx.STORE.db() as c:
+        c.executemany("INSERT INTO seen(drive, kind, mac, start, dur) VALUES(?, 'WIFI', ?, ?, 1)",
+                      [(9000 + i // 3, _many, i) for i in range(1500)])
+    _g, _sf = _mm.t_device(_many), _mm.t_seen(mac="00:0B:A5:00:00:77")
+    assert (_g["seen_total"], _g["seen_drives"][0], _g["seen_drives"][-1], len(_g["seen"])) == (1500, 9000, 9499, 100), _g["seen_total"]
+    assert (_sf["count"], _sf["drives"][0], len(_sf["stays"])) == (1500, 9000, 300) and "1500" in _sf["older_left_out"]
+    assert "older_left_out" not in _mm.t_seen(mac=_many, limit=5000)
+    assert _api("/api/seen_totals")[0] == 400                # filtered, as the rows are
+    # an older receiver (no counts): the answer says that older stays may be missing
+    _real = _mm.get
+    def _old(path, raw=False, **query):
+        if path == "api/seen_totals":
+            raise RuntimeError("review server said 404: not found")
+        out = _real(path, raw, **query)
+        if path == "api/device":
+            del out["seen_total"], out["seen_drives"]
+        return out
+    _mm.get = _old
+    _g, _sf = _mm.t_device(_many), _mm.t_seen(mac=_many)
+    assert _g["seen_total"] == 1000 and "lower bounds" in _g["seen_cut"], _g["seen_total"]
+    assert _sf["count"] == 300 and "lower bounds" in _sf["older_left_out"]
+    _mm.get = _real
+    with _rx.STORE.db() as c:
+        c.execute("DELETE FROM seen WHERE mac=?", (_many,))
     del os.environ["AIRWATCH_URL"]
     # a drive delete takes the full record too
     _dl = urllib.request.Request(_base + "/api/drive/delete", data=json.dumps({"drive": 300, "confirm": 300}).encode(),
@@ -2872,6 +2898,16 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     assert 'secrets=secrets if t["secrets"] else b"")' in open(_bs.origin, encoding="utf-8").read()   # the compile is run that way
     _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
+# the review page, drawn with two cars: no internal drive number anywhere on it
+import shutil as _sh
+if _sh.which("node"):
+    import subprocess as _sp
+    _pt = _sp.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "page_test.js")],
+                  capture_output=True, text=True, timeout=60)
+    assert _pt.returncode == 0, _pt.stdout + _pt.stderr
+    print(_pt.stdout.strip())
+else:
+    print("node not installed: review page check skipped")
 print("cars: own drive ranges, renumbered on arrival, per-car drive sync and builds, labels, delete, builder")
 # A board that had counted two drives before it first reached the receiver (drive 1 out, a join that
 # failed and restarted it, drive 2): both are renumbered, in order, after the last drive here (240).
