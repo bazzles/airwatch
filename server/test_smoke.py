@@ -3547,6 +3547,61 @@ with tempfile.TemporaryDirectory() as d:
     assert [u["mac"][-2:] for u in _s.known_units(max_units=1)] == ["57"]
     del os.environ["AIRWATCH_DB"]
 
+# A time cut off by full storage, or damaged, is no time. A #MARK header cut inside
+# its time= kept "2026-12-25T15:3" as the mark's time: it sorted after the drive's
+# whole times, and every page that asks when a drive was, and the board's quiet
+# list, stopped on it. The line itself is kept as the board wrote it.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "cuttime.db")
+    day = os.path.join(d, "2026-12-25")
+    os.makedirs(day)
+    from store import _epoch
+    _mac = "00:0B:A5:00:00:58"
+    _cuts = ("2026-12-25T15:3", "2", "2026-19-25T15:00:00Z", "2026-12-25")   # cut late, cut early, a damaged digit, cut at the date
+    def _hdr(mark, tm):
+        return f"#MARK drive=5 mark={mark} saw=POLICE type=DURING_ALERT uptime={mark * 600}s heard=1 time={tm}"   # the position comes after the time
+    _line = f'ALERT {_mac} tier=LOW src=WIFI ch=6 rssi=-60 ago=500ms seen=9 in_range_for=40s beeped=yes label="Cradlepoint GW" ssid="CPD-Car7" best=-55 why=[PRF_LO|]\n'
+    with open(os.path.join(day, "120000_drive5_marks.log"), "w") as f:
+        f.write(_hdr(1, "2026-12-25T15:01:00Z") + " lat=37.5 lon=-77.4\n" + _line)
+    for _n, _t in enumerate(_cuts):
+        with open(os.path.join(day, f"12000{_n + 1}_drive5_marks.log"), "w") as f:
+            f.write(_hdr(_n + 2, _t))
+    with open(os.path.join(day, "120006_drive5_alerts.log"), "w") as f:
+        f.write("".join(f"A drive=5 up={100 + _n} time={_t} tier=LOW src=WIFI mac={_mac} best=-70 ch=6 dur=5 at=37.5,-77.4\n"
+                        for _n, _t in enumerate(("2026-12-25T15:00:30Z",) + _cuts)))
+    with open(os.path.join(day, "120007_drive5_seen.log"), "w") as f:
+        f.write("#SEEN drive=5 uptime=100s time=2026-12-25\n"
+                "WIFI 00:0B:A5:00:00:59 frames=B ch=6 rssi=-60 start=10 dur=20\n")
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _s.ingest_all()
+    assert not _s.unread, _s.unread
+    _whole = ("2026-12-25T15:00:30Z", "2026-12-25T15:01:00Z")
+    def _check():
+        assert _s.drive_when()(5) == (_epoch(_whole[0]), _epoch(_whole[1])), _s.drive_when()(5)
+        for _f in (_s.marks, _s.journal, _s.seen, _s.police, _s.repeat, _s.moves, _s.performance,
+                   _s.known_units, _s.police_spots, _s.drives, _s.fixed):
+            _f()
+        _s.device(_mac)
+        _s.track(5)
+    _check()
+    assert sorted(m["time"] or "" for m in _s.marks()) == ["", "", "", "", _whole[1]], [m["time"] for m in _s.marks()]
+    assert sorted(a["time"] or "" for a in _s.journal()["alerts"]) == ["", "", "", "", _whole[0]]
+    assert [r["time"] for r in _s.seen()] == [None]                     # not midnight of the cut date
+    assert _s.police_spots(min_days=1)[0]["days"] == ["2026-12-25"], _s.police_spots(min_days=1)   # no day "2" or "2026-19-25"
+    with _s.db() as _c:                             # the header is kept as it came
+        assert _c.execute("SELECT COUNT(*) FROM marks WHERE header LIKE '%time=2026-12-25T15:3'").fetchone()[0] == 1
+    # a value already in an index (or one of the right shape that is no date) stops nothing either
+    for _t in _cuts:
+        with _s.db() as _c:
+            _c.execute("UPDATE marks SET time = ? WHERE drive=5 AND mark=2", (_t,))
+        _s._gen += 1
+        _span = _s.drive_when()(5)
+        assert _span[0] == _epoch(_whole[0]), (_t, _span)
+        assert _span[1] == _epoch(_whole[1]) or _t == _cuts[2], (_t, _span)    # no date, but the right shape
+        _s.marks(), _s.repeat(), _s.known_units()
+    del os.environ["AIRWATCH_DB"]
+print("a cut or damaged time= is no time: the drive keeps its real span, and every page and the quiet list still work")
+
 # Review fixes in the index: "How it did" knows every drive's capture health,
 # not the Board tab's newest 30; a correction to mark N leaves background
 # sample N of that drive alone; a Bluetooth random address is never a known

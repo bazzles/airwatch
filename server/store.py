@@ -20,7 +20,8 @@ import time
 import fleet
 import logparse
 
-SCHEMA_VERSION = 18   # 18: a position is both halves or neither (rows with half of one are read again)
+SCHEMA_VERSION = 19   # 19: a time is a whole one or none (rows with a cut or damaged one are read again)
+# 18: a position is both halves or neither
 # 17: shown= of a mark's alert lines. 16: their beeped=, hushed= / sound= of the journal; where drives went
 # 15: notes are kept by file and line, not by their text
 # (the full record's table, seen, is new in the same layout: created on start, nothing to rebuild)
@@ -1136,12 +1137,15 @@ class Store:
         spans, uploaded = {}, {}
 
         def add(drive, a, b):
+            a, b = (b if a is None else a), (a if b is None else b)     # whichever end reads
             if drive is not None and a is not None:
                 old = spans.get(drive, (a, b))
                 spans[drive] = (min(old[0], a), max(old[1], b))
         with self.db() as c:
             for r in c.execute("SELECT drive, MIN(time), MAX(time) FROM (SELECT drive, time FROM marks "
-                               "UNION ALL SELECT drive, time FROM alerts) WHERE time != '' GROUP BY drive"):
+                               "UNION ALL SELECT drive, time FROM alerts) "
+                               # whole times only: a cut one would be the MIN or MAX and lose the real one
+                               "WHERE time LIKE '____-__-__T__:__:__Z' GROUP BY drive"):
                 add(r[0], _epoch(r[1]), _epoch(r[2]))
             for r in c.execute("SELECT drive, MIN(t0 + start), MAX(t0 + start) FROM seen "
                                "WHERE t0 IS NOT NULL GROUP BY drive"):
