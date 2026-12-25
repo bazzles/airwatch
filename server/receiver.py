@@ -225,9 +225,10 @@ def arrivals_read():
     return out
 
 
-def _log_lines(kind, limit):
-    """Lines of one uploaded log kind (newest first), times shown in Eastern."""
-    out = []
+def _log_lines(kind, limit, drive=None):
+    """Lines of one uploaded log kind (newest first), times shown in Eastern.
+    drive: only that drive's lines (drive=N in the line), however old."""
+    out, mine = [], re.compile(rf"\bdrive={drive}\b") if drive is not None else None
     for day in sorted((d for d in os.listdir(DATA) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)), reverse=True):
         for fn in sorted(os.listdir(os.path.join(DATA, day)), reverse=True):
             # also <kind>_2.log: the second upload of one second (save_upload). The board
@@ -237,7 +238,7 @@ def _log_lines(kind, limit):
                 continue
             with open(os.path.join(DATA, day, fn), encoding="utf-8", errors="replace") as f:
                 for line in reversed(f.read().splitlines()):
-                    if line.strip():
+                    if line.strip() and (mine is None or mine.search(line)):
                         out.append({"uploaded": f"{day} {fn[:2]}:{fn[2:4]}", "line": eastern_times(line.strip())})
             if len(out) >= limit:
                 return out[:limit]
@@ -253,10 +254,12 @@ def feet_or_miles(m):
     return f"{round(m * 3.28084 / 10) * 10} ft" if m < 322 else f"{m / 1609.34:.1f} mi"
 
 
-def homelog_read():
+def homelog_read(drive=None):
     """The board's home Wi-Fi decisions (newest first): joining, waiting and why, leaving, locks.
-    The board logs metres (home_m=); shown in feet / miles."""
-    out = _log_lines("homelog", 80)
+    The board logs metres (home_m=); shown in feet / miles. The newest 80 lines; or, for one
+    drive, that drive's lines wherever they are: picked out of the newest 80, an older drive
+    had none (the MCP server's get_drive)."""
+    out = _log_lines("homelog", 80) if drive is None else _log_lines("homelog", 400, drive)
     for e in out:
         e["line"] = re.sub(r"home_m=(\d+)", lambda m: "home=" + feet_or_miles(int(m.group(1))).replace(" ", ""), e["line"])
     return out
@@ -329,6 +332,12 @@ def journal_filtered(q):
                          and (not label or label in (a.get("label") or "").lower())
                          and (not tier or (a.get("tier") or "").upper() == tier)]
     return out
+
+
+def drops_filtered(q):
+    """Capture health: the Board tab's list, or one drive's own row whatever its age
+    (drive=N: the drive page and the MCP server's get_drive)."""
+    return STORE.drops(_q_int(q, "drive"))
 
 
 def marks_filtered(q):
@@ -865,6 +874,28 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_image(self, data, what):
+        """A firmware image, in pieces. The 30 s above is the socket's timeout,
+        and Python counts it over the whole of one write: sent in one write,
+        any download that took longer than 30 s in all was cut off, though the
+        board was reading steadily. The main board writes the image to flash as
+        it reads, so a build near the 2 MB slot or a weak link in the driveway
+        takes that long; the board then kept its old firmware and tried again
+        on every arrival, and nothing was logged here. In pieces, the 30 s is
+        the longest wait for one piece: a board that has stopped reading is
+        still dropped, a slow one gets all of it. A send that fails is logged."""
+        sent = 0
+        try:
+            for i in range(0, len(data), 16384):
+                self.wfile.write(data[i:i + 16384])
+                sent = min(i + 16384, len(data))
+        except OSError as e:                # a timeout is one too
+            log(f"{what} to {self.client_address[0]} was cut off after {sent} of {len(data)} bytes "
+                f"({'no progress for %d s' % self.timeout if isinstance(e, TimeoutError) else e})")
+            self.close_connection = True    # nothing more can be read from this connection
+            return False
+        return True
+
     def sent_token(self):
         """X-AirWatch-Token as the bytes that were sent. The header arrives as
         text read one byte per character (Latin-1), so the two bytes the board
@@ -985,7 +1016,7 @@ class Handler(BaseHTTPRequestHandler):
             if key:
                 self.send_header(name, firmware_sig(data, key, what_for))
         self.end_headers()
-        self.wfile.write(data)
+        self.send_image(data, f"update: sending {info['build']} for the {what}")
 
     # ---- upload from the board ----
     def do_POST(self):
@@ -1415,9 +1446,9 @@ class Handler(BaseHTTPRequestHandler):
             "api/summary": STORE.summary, "api/marks": lambda: marks_filtered(q), "api/journal": lambda: journal_filtered(q),
             "api/repeat": STORE.repeat, "api/fixed": STORE.fixed, "api/police": STORE.police,
             "api/map": STORE.map, "api/drives": drives_with_cars, "api/finder": STORE.finder, "api/cars": cars_list,
-            "api/drops": STORE.drops, "api/firmware": firmware_status, "api/quiet": quiet_read,
+            "api/drops": lambda: drops_filtered(q), "api/firmware": firmware_status, "api/quiet": quiet_read,
             "api/autoquiet": auto_quiet_read,
-            "api/resets": resets_read, "api/homelog": homelog_read, "api/scorecard": STORE.scorecard, "api/performance": STORE.performance, "api/arrivals": arrivals_read,
+            "api/resets": resets_read, "api/homelog": lambda: homelog_read(_q_int(q, "drive")), "api/scorecard": STORE.scorecard, "api/performance": STORE.performance, "api/arrivals": arrivals_read,
             "api/moves": STORE.moves, "api/channels": STORE.channels, "api/fleet": STORE.fleet_names,
         }
         if rel in ("", "index.html"):
@@ -1502,7 +1533,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Content-Disposition", f'attachment; filename="airwatch-{target}-{info["build"]}.bin"')
             self.end_headers()
-            return self.wfile.write(data)
+            return self.send_image(data, f"download of {target}.bin ({info['build']})")
         if rel == "files":
             return self.reply(200, self.index(), "text/html; charset=utf-8")
         # the raw uploads (.log files only)

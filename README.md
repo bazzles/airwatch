@@ -660,7 +660,8 @@ network as the receiver, and reaches it over your LAN; nothing on the receiver
 is opened to the internet. It only reads: correcting marks and quieting stay on
 the review page. Standard-library Python 3.8+, nothing to install.
 
-Tools: `overview` (start here), `list_drives`, `get_drive`, `get_mark` (what's
+Tools: `overview` (start here), `list_drives`, `get_drive` (with the drive's
+own capture health and home Wi-Fi lines, however old the drive), `get_mark` (what's
 worth reading by default, or everything), `search_alerts`, `get_device` (one
 address across every drive), `scorecard`, `signature_finder`,
 `police_sightings`, `routers_and_sites`, `moving_devices`, `board_health`,
@@ -1055,6 +1056,10 @@ Add the `airwatch-builder` service (it is already in
    the receiver's `.env` (receiver first): that key is never sent anywhere,
    and the board then takes no update without it. (To change the key later,
    install the build with the new key once through the board's web page.)
+   The download may take as long as it needs (a weak link in the driveway, a
+   large build): the receiver gives up only on a board that has taken nothing
+   for 30 s, and then its log says how far the image got
+   (`update: sending ... was cut off after N of M bytes`).
 4. **If a new build crashes,** it goes back by itself. For its first 5 minutes
    a new build is on probation. If it crashes 3 times in that time, the board
    switches back to the previous firmware, which is still in the other slot.

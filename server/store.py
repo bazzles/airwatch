@@ -1401,8 +1401,14 @@ class Store:
         out.sort(key=lambda e: (not e["silenced"], not e["word_continues"], -e["drives"], e["name"]))
         return out[:300]
 
-    def drops(self):
-        """The newest 30 drives of each car (the Board tab), from _drops_all()."""
+    def drops(self, drive=None):
+        """The newest 30 drives of each car (the Board tab), from _drops_all().
+        drive: that one drive's row (or none), however old it is. The drive page
+        and the MCP server looked a drive up in the Board tab's list, so a drive
+        older than the newest 30 showed no capture health at all: a miss on a
+        drive where Bluetooth never started read as a gap in the signatures."""
+        if drive is not None:
+            return [e for e in self._drops_all() if e["drive"] == drive]
         rows = {}
         for e in self._drops_all():
             rows.setdefault(e["drive"] // CAR_SPAN, []).append(e)

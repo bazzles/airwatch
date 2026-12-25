@@ -698,18 +698,21 @@ const legend=()=>Object.entries({hit:"confirmed",miss:"missed",false:"false alar
   `<span><i class="dot" style="border:2px solid #f85149"></i>POLICE alert</span><span><i class="dot" style="border:2px solid #d29922"></i>MAYBE alert (dashed: first → last heard)</span><span><i class="dot" style="border:2px solid #a371f7"></i>fixed router</span>`;
 // The drive list comes with each drive's alert counts and what its marks said (api/drives); one drive's
 // alerts and marks are asked for by drive. (It used to download every alert and mark ever logged to show one drive.)
-let DRV=null;   // drives and capture health, loaded once per refresh; DRV.one = the drive opened last
-async function driveData(){if(!DRV||!loaded.drives){loaded.drives=true;const [ds,dr]=await Promise.all([get("api/drives"),get("api/drops")]);DRV={ds,dr,one:null}}return DRV}
-async function driveOne(n){const D=DRV;if(!D.one||D.one.n!==n){const [j,ms]=await Promise.all([get("api/journal?drive="+n),get("api/marks?drive="+n)]);D.one={n,j,ms}}return D.one}
+// A drive's capture health is asked for by drive too. It was looked up in the Board tab's list, the
+// newest 30 drives of each car, so an older drive's page had no "board:" part at all: no "Bluetooth OFF",
+// no lost frames, no "incomplete capture", on the very drive where a miss needed explaining.
+let DRV=null;   // drives, loaded once per refresh; DRV.one = the drive opened last (alerts, marks, capture health)
+async function driveData(){if(!DRV||!loaded.drives){loaded.drives=true;const ds=await get("api/drives");DRV={ds,one:null}}return DRV}
+async function driveOne(n){const D=DRV;if(!D.one||D.one.n!==n){const [j,ms,dr]=await Promise.all([get("api/journal?drive="+n),get("api/marks?drive="+n),get("api/drops?drive="+n)]);D.one={n,j,ms,dr}}return D.one}
 // The page waits for the receiver between the tap and the drawing, and answers can come back
 // in another order than they were asked for: tap drive 5, then at once drive 6, and drive 5's
 // slower answer used to replace drive 6's page (its map and its delete button with it) under
 // the address of drive 6. Only the call made last may draw, its error message included.
 let viewSeq=0;
 async function driveView(arg){
-  const el=$("#drives"),my=++viewSeq;driveOpen=arg||null;try{const {ds,dr}=await driveData();
+  const el=$("#drives"),my=++viewSeq;driveOpen=arg||null;try{const {ds}=await driveData();
   if(my!==viewSeq)return;
-  if(arg){const {j,ms}=await driveOne(+arg);if(my!==viewSeq)return;return driveDetail(+arg,ds,j,ms,dr)}
+  if(arg){const {j,ms,dr}=await driveOne(+arg);if(my!==viewSeq)return;return driveDetail(+arg,ds,j,ms,dr)}
   const newest=ds.length?ds[0].drive:0,sm=seenMap(),seen=Object.keys(sm).length;
   el.innerHTML=`<div class="card"><b>Find a device in the full record</b> <span class="msg">every drive: a whole address, its first bytes (one maker, e.g. 00:30:44), or part of a network / Bluetooth name</span><br>
    <input id="seenq" placeholder="00:30:44 or AA:BB:CC:DD:EE:FF or a name" style="width:320px;max-width:100%;margin-top:6px"> <button class="b" id="seengo">find</button><div id="seenres"></div></div>
