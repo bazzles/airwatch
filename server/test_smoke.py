@@ -2679,6 +2679,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # a comment that is never closed stops the build, as it would in secrets.h
     _cs = _bm.car_secrets(b"", "accord", b"#define OLED_TALL 0\n/* not yet:\n#define ALERT_SOUND 2\n")
     assert b"ALERT_SOUND" not in _cs and b'#error "cars/accord.h: a /* comment is never closed"' in _cs, _cs
+    # ... and says so after the scrubbing of compiler output: an #error holds no setting to hide
+    _out = _bm.scrub('secrets.h:4:2: error: #error "cars/accord.h: a /* comment is never closed"', _cs)
+    assert "a /* comment is never closed" in _out and "<secrets.h>" not in _out, _out
     # a secrets.h that is a folder (Docker made it: the file was missing at the first start) is
     # reported as that, with what to do; a missing file still says "no secrets.h". Neither builds anything.
     _bkeep = (_bm.SECRETS, _bm.OUT)

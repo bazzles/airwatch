@@ -208,11 +208,13 @@ def _settings(secrets):
     declared (const char* WEB_PASSWORD = "...) - and failing that any line
     with a quote in it, under the file's name. A line ending in a backslash
     goes on in the next, as it does for the compiler. Lines that are a
-    comment from their start are left out: the compiler never quotes them."""
+    comment from their start are left out: the compiler never quotes them. So
+    are #error lines, which set nothing: hiding the builder's own one would
+    hide why the build failed."""
     out = []
     for line in re.sub(rb"\\\r?\n", b" ", secrets or b"").splitlines():
         line = line.strip()
-        if not line or line.startswith(b"//"):
+        if not line or line.startswith(b"//") or re.match(rb"#[ \t]*error\b", line):
             continue
         m = re.match(rb"#[ \t]*define[ \t]+([A-Za-z_]\w*)(.*)$", line)
         if not m:
