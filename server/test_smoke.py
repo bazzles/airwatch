@@ -1474,6 +1474,25 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     assert _rp == {_C: (["false", "false", "hit"], 1, 2), _A: (["none", "none", "hit"], 1, 0)}, _rp
     del os.environ["AIRWATCH_DB"]
 print("review server: an alert that had ended before a nothing-there press is not a false alarm")
+# The board's own Repeat offenders list, the same rule: a device that had ended before
+# every press has nothing said about it, so it is not put up for the quiet list.
+if shutil.which("node"):
+    _js = r"""
+const src=require("fs").readFileSync(process.argv[1],"utf8");
+const a=src.indexOf("const isPolice=k=>"),b=src.indexOf("// ---- devices ----",a);
+const el=(t,c,x)=>({textContent:x||"",kids:[],append(...k){this.kids.push(...k)}});
+const nodes={};const $=s=>nodes[s]||(nodes[s]=el());
+const KINDS={false:["False","f"],hit:["Hit","h"]};const kindOf=m=>m.k;
+const C="ALERT 00:30:44:68:00:01 tier=LOW",A="EARLIER 00:25:DF:68:00:02 tier=LOW";
+const MARKS=[{id:"60-1",k:"false",lines:[C,A]},{id:"61-1",k:"false",lines:[C,A]}];
+eval(src.slice(a,b)+";repeats()");
+for(const r of $("#repA").kids){const [d,,y]=r.kids;
+  console.log(d.kids[1].textContent.split(" ")[0]+" "+y.kids.filter(k=>k.kids).map(k=>k.textContent).join()+"/"+d.kids[2].textContent)}
+"""
+    _o = subprocess.run(["node", "-e", _js, "--", os.path.join(_root, "airwatch_v2", "airwatch_v2.ino")],
+                        capture_output=True, text=True, timeout=30)
+    assert _o.stdout.splitlines() == ["00:30:44:68:00:01 False 2/Never with police: likely fixed. Quiet-list candidate.",
+                                      "00:25:DF:68:00:02 /Had ended before each press."], (_o.stdout, _o.stderr[-600:])
 # Quiet rows the old firmware labelled "Cradlepoint E-series": they get the
 # device's own label back (from its alerts that were not quiet, and from mark
 # lines), also when that label arrives in a later upload; a real E-series

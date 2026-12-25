@@ -7485,7 +7485,7 @@ function repeats(){const A={},P={};
  rows.forEach(a=>{const r=el('tr'),d=el('td');d.append(el('div',null,a.label+(a.ssid?' · '+a.ssid:'')),el('div','mono meta',a.mac+' · '+[...a.tiers].join('/')));
   const yk=el('td');Object.keys(a.kinds).forEach(k=>yk.append(el('span','tag '+KINDS[k][1],KINDS[k][0]+' '+a.kinds[k]),' '));
   const pol=(a.kinds.hit||0)+(a.kinds.miss||0),not=(a.kinds.false||0)+(a.kinds.none||0);
-  const hint=a.tiers.has('IGNORED_FLEET')?'Silenced fleet':pol==0?'Never with police: likely fixed. Quiet-list candidate.':not==0&&!a.passed?'Only ever with police: strong lead.':'Mixed.';
+  const hint=a.tiers.has('IGNORED_FLEET')?'Silenced fleet':!Object.keys(a.kinds).length?'Had ended before each press.':pol==0?'Never with police: likely fixed. Quiet-list candidate.':not==0&&!a.passed?'Only ever with police: strong lead.':'Mixed.';
   d.append(el('div','meta',hint));r.append(d,el('td',null,a.marks.size+' marks · '+a.drives.size+' drives'),yk);ta.append(r)});
  const tp=$('#repP');tp.textContent='';
  const pr=Object.values(P).filter(p=>p.pol.size>=2).sort((x,y)=>y.pol.size-x.pol.size||x.oth.size-y.oth.size).slice(0,60);
