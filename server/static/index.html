@@ -518,15 +518,17 @@ async finder(){
     <td><code>${esc(c.suggest)}</code> <button class="b" data-copy="${esc(c.suggest)}">copy</button> <button class="b" data-bt="${esc(c.type)}" data-btv="${esc(String(c.value))}">test</button></td></tr>`).join("")
     ||'<tr><td colspan="9" class="msg">Nothing yet: needs marks where you saw police.</td></tr>'};
   ["fq","ft","fn","fm","fc"].forEach(id=>$("#"+id).oninput=draw);draw();
-  const bt=async()=>{const o=$("#btout");o.textContent="testing...";
+  const bt=async()=>{const o=$("#btout"),my=++btSeq;o.textContent="testing...";
    try{const r=await get(`api/backtest?kind=${encodeURIComponent($("#btk").value)}&value=${encodeURIComponent($("#btv").value)}&mode=${$("#btm").value}`);
+    if(my!==btSeq)return;   // a newer test was started meanwhile: this answer is for another signature
     if(r.error){o.textContent=r.error;return}
     const p=r.police,ex=p.examples.slice(0,8).map(e=>`<a href="#drives/${e.drive}">${DN(e.drive)}</a>${e.detected?"":" <b>(new)</b>"}`).join(", ");
-    o.innerHTML=`Police sightings heard at: <b>${p.matched}</b> of ${p.encounters} (already detected ${p.already_detected}, <b>new ${p.new_catches}</b>)${ex?` · ${ex}`:""}<br>
+    o.innerHTML=`Tested: ${esc(r.rule.kind)}, ${esc(r.rule.mode)}: <b>${esc(r.rule.value)}</b><br>
+     Police sightings heard at: <b>${p.matched}</b> of ${p.encounters} (already detected ${p.already_detected}, <b>new ${p.new_catches}</b>)${ex?` · ${ex}`:""}<br>
      Separate police places: <b>${r.places.own}</b> of ${r.places.of}${r.places.own<r.places.matched?` (+ ${r.places.matched-r.places.own} not counted: there without police too, or it came along with you)`:""} · driving past those places without police: ${r.places.here} of ${r.places.here_of}<br>
      "Nothing there" presses heard at: <b>${r.nothing.matched}</b> of ${r.nothing.encounters} · background samples: ${r.samples.matched} of ${r.samples.total}<br>
      Full record: ${r.record.stays} stays of ${r.record.devices} device${r.record.devices===1?"":"s"} on ${r.record.drives_heard} of ${r.record.drives} drives (${r.record.hours} h)${r.record.per_hour!=null?` = <b>${r.record.per_hour} an hour</b>`:""}`}
-   catch(err){o.textContent="Could not test: "+(err.message||err)}};
+   catch(err){if(my===btSeq)o.textContent="Could not test: "+(err.message||err)}};
   $("#btgo").onclick=bt;
   $("#fb").addEventListener("click",e=>{const b=e.target.closest("[data-bt]");if(!b)return;$("#btk").value=b.dataset.bt;$("#btv").value=b.dataset.btv;$("#btm").value="exact";
    $("#btout").scrollIntoView({block:"nearest"});bt()});
@@ -706,6 +708,10 @@ async function driveOne(n){const D=DRV;if(!D.one||D.one.n!==n){const [j,ms]=awai
 // slower answer used to replace drive 6's page (its map and its delete button with it) under
 // the address of drive 6. Only the call made last may draw, its error message included.
 let viewSeq=0;
+// The same for the finder's Backtest and the full-record search: a slower answer for an
+// earlier test used to land under the signature asked for last. The counters live here,
+// not in the functions: those are made again each time their tab is drawn.
+let btSeq=0,seenSeq=0;
 async function driveView(arg){
   const el=$("#drives"),my=++viewSeq;driveOpen=arg||null;try{const {ds,dr}=await driveData();
   if(my!==viewSeq)return;
@@ -727,9 +733,11 @@ async function driveView(arg){
     const fl=()=>{store.set("aw_car",cf.value);el.querySelectorAll("tr[data-d]").forEach(tr=>tr.style.display=cf.value===""||Math.floor(+tr.dataset.d/CAR_SPAN)===+cf.value?"":"none")};
     cf.onchange=fl;fl()}
   const seenFind=async()=>{const v=$("#seenq").value.trim();if(!v)return;const mac=/^[0-9a-f]{2}(:[0-9a-f]{2}){0,5}:?$/i.test(v);
-    $("#seenres").innerHTML='<p class="msg">looking…</p>';
-    try{const rows=await get("api/seen?"+(mac?"mac=":"q=")+encodeURIComponent(mac?v.replace(/:$/,""):v)+"&limit=2000");$("#seenres").innerHTML=seenTable(rows,true)}
-    catch(err){$("#seenres").innerHTML=`<p class="msg">${esc(err.message)}</p>`}};
+    const out=$("#seenres"),my=++seenSeq;   // only the search made last may answer, into the box it was made from
+    out.innerHTML='<p class="msg">looking…</p>';
+    try{const rows=await get("api/seen?"+(mac?"mac=":"q=")+encodeURIComponent(mac?v.replace(/:$/,""):v)+"&limit=2000");
+     if(my===seenSeq)out.innerHTML=`<p class="msg">Found for "${esc(v)}":</p>`+seenTable(rows,true)}
+    catch(err){if(my===seenSeq)out.innerHTML=`<p class="msg">${esc(err.message)}</p>`}};
   $("#seengo").onclick=seenFind;$("#seenq").onkeydown=e=>{if(e.key==="Enter")seenFind()};
   if(newest)markAllSeen(ds);delete loaded.home;applySearch();
   }catch(e){if(my===viewSeq)el.innerHTML=`<p class="msg">${esc(e.message)}</p>`}}

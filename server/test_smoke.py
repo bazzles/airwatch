@@ -633,7 +633,7 @@ with tempfile.TemporaryDirectory() as d:
                                 ("00:30:44:BB:10:50", "Cradlepoint GW", 40.8),
                                 ("00:30:44:BB:10:51", "Cradlepoint GW", 40.9)):   # another radio of the one at 40.8
             al.append(f'A drive={drive} up=100 time={date}T12:00:00Z tier=LOW src=WIFI mac={mac} best=-60 ch=6 dur=3 '
-                      f'seen=3 label="{label}" at={lat:.5f},-75.40000 mph=30')
+                      f'seen=3 label="{label}" at={lat:.5f},-75.40000 mph=30 why=[PRF_LO|]')
     with open(os.path.join(day, "1_drive3_alerts.log"), "w") as f:
         f.write("\n".join(al) + "\n")
     with open(os.path.join(day, "2_drive4_marks.log"), "w") as f:
@@ -948,6 +948,37 @@ eval(grab("driveData")+grab("driveOne")+grab("driveView")+
                             capture_output=True, text=True, timeout=30)
         assert _o.stdout.strip() == "drive 6 6", (_o.stdout, _o.stderr[-400:])
 print("drive page: the drive opened last is the one shown")
+# The same for the finder's Backtest and the full-record search: "test" on one row and then on
+# the next put the first signature's slower answer under the second one's name. Only the test
+# asked for last may answer, and the answer says which signature it is for (as the receiver
+# echoes it, escaped: it can be a network name).
+_bt = re.search(r"^  const bt=async\(\)=>\{.*?^  \$\(\"#btgo\"\)", _page, re.S | re.M).group(0)
+assert "my=++btSeq" in _bt.split("await", 1)[0] and re.search(r"^let btSeq=0,seenSeq=0;", _page, re.M)
+assert re.match(r"\s*get\([^\n]*\);\s*if\(my!==btSeq\)return", _bt.split("await", 1)[1]), "Backtest draws an answer that is not the newest"
+assert "catch(err){if(my===btSeq)" in _bt and "${esc(r.rule.kind)}, ${esc(r.rule.mode)}: <b>${esc(r.rule.value)}</b>" in _bt
+_sf = re.search(r"^  const seenFind=async\(\)=>\{.*?^  \$\(\"#seengo\"\)", _page, re.S | re.M).group(0)
+assert "my=++seenSeq" in _sf.split("await", 1)[0] and _sf.count("if(my===seenSeq)out.innerHTML=") == 2 and '$("#seenres").innerHTML' not in _sf
+if shutil.which("node"):
+    _js = r"""
+const src=require("fs").readFileSync(process.argv[1],"utf8");
+const body=src.match(/^  const bt=async[\s\S]*?\n(?=  \$\("#btgo"\))/m)[0];
+const els={};const $=s=>els[s]||(els[s]={value:"",set textContent(t){this.innerHTML=t},innerHTML:""});
+const esc=s=>String(s),DN=n=>n;let btSeq=0;
+const get=u=>new Promise((ok,no)=>{const v=decodeURIComponent(u.match(/value=([^&]*)/)[1]);
+  setTimeout(()=>v==="GONE"?no(new Error("gone")):ok({rule:{kind:"Network name",value:v,mode:"exact"},
+    police:{matched:v==="SLOW-NET"?9:0,encounters:9,already_detected:0,new_catches:0,examples:[]},
+    places:{own:0,of:5,matched:0,here:0,here_of:0},nothing:{matched:0,encounters:4},samples:{matched:0,total:9},
+    record:{stays:0,devices:0,drives_heard:0,drives:3,hours:2,per_hour:0}}),v==="FAST-NET"?10:80)});
+eval(body+`
+(async()=>{for(const first of ["SLOW-NET","GONE"]){
+  $("#btv").value=first;bt();await new Promise(r=>setTimeout(r,20));$("#btv").value="FAST-NET";bt();
+  await new Promise(r=>setTimeout(r,200));console.log($("#btout").innerHTML.replace(/<[^>]+>/g,"").split("\\n")[0].trim()+" / "+
+    /heard at: 0 of 9/.test($("#btout").innerHTML.replace(/<[^>]+>/g,"")))}})()`);
+"""
+    _o = subprocess.run(["node", "-e", _js, "--", os.path.join(_root, "server", "static", "index.html")],
+                        capture_output=True, text=True, timeout=30)
+    assert _o.stdout.split("\n")[:2] == ["Tested: Network name, exact: FAST-NET / true"] * 2, (_o.stdout, _o.stderr[-600:])
+print("finder backtest and full-record search: the answer shown is the one asked for last, and says what it is for")
 
 # The vendor lists: a page that is not the list (a maintenance page served with
 # 200) never replaces the working copy.
@@ -1061,6 +1092,13 @@ _b = bytes.fromhex("0000FEF300001000800000805F9B34FB")[::-1].hex()            # 
 assert _st2.ble_services128("1107" + _u) == ["6E400001-B5A3-F393-E0A9-E50E24DCCA9E"], _st2.ble_services128("1107" + _u)
 assert _st2.ble_services128("1107" + _b) == [] and _st2.ble_services128("") == []
 assert _st2.ble_services128("1321" + _u + "0102") == ["6E400001-B5A3-F393-E0A9-E50E24DCCA9E"]
+# ... and listed as such: a 16-bit service sent in 128-bit form was in neither list
+# (a second _BT_BASE, 16 bytes long, had replaced the 12 bytes ble_services compares)
+assert len(_st2._BT_BASE) == 12
+assert _st2.ble_services("1107" + _b) == [0xFEF3] == _st2.ble_services("0303F3FE"), _st2.ble_services("1107" + _b)
+assert _st2.ble_services("1107FB349B5F80000080001000006DFE0000") == [0xFE6D]
+assert _st2.ble_services128("1107FB349B5F80000080001000006DFE0000") == []
+assert _st2.ble_services("1321" + _b + "0102") == [0xFEF3] and _st2.ble_services("1107" + _u) == []
 # Bluetooth members' 16-bit service IDs, named in the finder
 with tempfile.TemporaryDirectory() as _vd:
     os.makedirs(os.path.join(_vd, "vendors"))
@@ -1216,10 +1254,27 @@ with tempfile.TemporaryDirectory() as d:
                 f.write(f'A drive={drive} up=100 time={date}T12:00:00Z tier=LOW src=WIFI mac={mac} best=-70 ch=6 dur=3 '
                         f'seen=3 label="Motorola Device HW" ssid="{ssid}" wps="Motorola" at={lat:.5f},-75.40000 mph=30 '
                         f'why={why}\n')
+    # A line that was cut says nothing about what it lost: the modem with one cut before its
+    # why= is still quiet (a missing why= read as "none" kept it alerting for good). One whose
+    # cut why= began with its address is not: that much it did say.
+    _cutw = "1C:49:7B:00:00:81"
+    with open(os.path.join(day, "2_drive73_alerts.log"), "w") as f:
+        for drive, date in ((70, "2026-12-10"), (71, "2026-12-11"), (72, "2026-12-12")):
+            f.write(f'A drive={drive} up=100 time={date}T12:00:00Z tier=LOW src=WIFI mac={_cutw} best=-70 ch=6 dur=3 '
+                    f'seen=3 label="Motorola Device HW" ssid="SBG6700AC-22222" wps="Motorola" at=40.90000,-75.40000 mph=30 '
+                    f'why=[WPS_LO|]\n')
+        for mac, lat, end in ((_ok, 40.70, ""), (_cutw, 40.90, " mph=30 why=[PRF_LO|WP")):
+            f.write(f'A drive=73 up=100 time=2026-12-13T12:00:00Z tier=LOW src=WIFI mac={mac} best=-70 ch=6 dur=3 '
+                    f'seen=3 label="Motorola Device HW" ssid="SBG6700AC-CBA9A" wps="Motorola" at={lat:.5f},-75.40000{end}\n')
     sc = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
     sc.vendors.for_mac = lambda m: "Some Radio Maker" if m.upper() == _maker else "Gemtek Technology Co., Ltd."
     sc.ingest_all()
     assert [e["mac"] for e in sc.auto_quiet()] == [_ok], sc.auto_quiet()
+    with sc.db() as c:
+        c.execute("DELETE FROM alerts WHERE drive = 73 AND mac = ?", (_cutw,))
+    sc = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    sc.vendors.for_mac = lambda m: "Some Radio Maker" if m.upper() == _maker else "Gemtek Technology Co., Ltd."
+    assert [e["mac"] for e in sc.auto_quiet()] == [_ok, _cutw], sc.auto_quiet()     # (it was that cut line alone)
     del os.environ["AIRWATCH_DB"]
 print("automatic quiet: certain Surfboard cable modems only")
 
@@ -1263,6 +1318,28 @@ with tempfile.TemporaryDirectory() as d:
     _st = _ws_store(d, [("alerts", _ws_alert(n, _R)) for n in (1, 2, 3)] + [("alerts", _ws_alert(
         4, _R, extra=" from=37.50000,-77.50000 to=37.54500,-77.50000 moved=5000"))])
     assert _st.auto_quiet() == [], _st.auto_quiet()                     # it came along for 5 km: not a fixed router
+    del os.environ["AIRWATCH_DB"]
+with tempfile.TemporaryDirectory() as d:
+    # ... and still not after a long history: the Moves tab shows 300 rows, and the rule read
+    # that cut list. With 320 other vehicles' routers met along the road before it, the one
+    # that left its spot once (two places: the first to fall off) was quieted as fixed.
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "ws3b.db")
+    _road = "".join(_ws_alert(1, f"00:0A:E4:A0:{i >> 8:02X}:{i & 255:02X}", lat=38 + i * 0.01,
+                              extra=f" from={37.989 + i * 0.01:.5f},-77.50000 to={38.011 + i * 0.01:.5f},-77.50000 moved=2400")
+                    for i in range(320))
+    # (and one more that went by on one drive, heard at three places like those 320: the
+    # journal's note on it is not read from the cut list either)
+    _M = "00:0A:E4:B0:00:01"
+    _st = _ws_store(d, [("alerts", _road)] + [("alerts", _ws_alert(n, _R)) for n in (1, 2, 3)] + [("alerts", _ws_alert(
+        4, _R, extra=" from=37.50000,-77.50000 to=37.54500,-77.50000 moved=5000")), ("alerts", _ws_alert(
+        5, _M, lat=36.5, extra=" from=36.48900,-77.50000 to=36.51100,-77.50000 moved=2400"))])
+    assert len(_st._all_moves()) == 322 and len(_st.moves(min_places=2)) == _st2.MOVES_SHOWN == 300
+    assert len(_st.moves(min_places=3)) == 300 and _M not in {m["mac"] for m in _st.moves(min_places=3)}
+    _sm = next(a["summary"] for a in _st.journal()["alerts"] if a["mac"] == _M)
+    assert (_sm["where"], _sm["where_note"][:20]) == ("moves", "heard in 3 places, w"), _sm
+    assert _R not in {m["mac"] for m in _st.moves(min_places=2)}        # off the page's list ...
+    assert _R in _st._movers() and _st.auto_quiet() == [], _st.auto_quiet()   # ... and still a mover to the rules
+    assert _st.device(_R)["moves"]["with_you"]                         # and its own page still says it moved
     del os.environ["AIRWATCH_DB"]
 # Near a place police were seen: quieted only when heard there on 10+ passes and it
 # (or its other radio) was never what alerted at a police press.
@@ -1326,8 +1403,59 @@ with tempfile.TemporaryDirectory() as d:
     _st = _ws_store(d2, [_pl_snap(1, "POLICE", 37.5, [_H]), ("seen", "#SEEN drive=2 n=1 uptime=400s lines=1 total=1 lost=0\n"
         "WIFI 10:00:00:00:00:01 frames=B ch=6 rssi=-70 secs=3 start=280s dur=5s best_at=282s at=37.50050,-77.50000 mph=30\n")])
     assert _st.backtest("Network name", "HouseNet")["places"]["own"] == 0
+    # A cruiser still parked there when you come back the same way 20 minutes later, no second
+    # press: that sample made it "there without police", part of the place, and three sightings
+    # at three places scored 0. Hearing it again on the press's own drive says nothing ...
+    for _back in (False, True):
+        os.environ["AIRWATCH_DB"] = os.path.join(d, f"place4{_back}.db")
+        _fl = []
+        for n in (1, 2, 3):
+            _cop = (f"00:0B:A5:00:00:0{n}", f"UNIT-{n}{n}{n}")
+            _fl.append(_pl_snap(n, "POLICE", 37.5 + n * 0.1, [_cop], up=600))
+            if _back:
+                _fl.append(_pl_snap(n, None, 37.5 + n * 0.1, [_cop], up=1800))
+            _fl.append(("samples", "".join(_pl_snap(n, None, 38.5 + k * 0.1 + n * 0.01, [(f"10:00:00:00:0{n}:0{k}", "Other")],
+                                                    up=2400 + 180 * k)[1].replace(" n=1 ", f" n={2 + k} ") for k in range(3))))
+        _st = _ws_store(os.path.join(d, f"four{_back}"), _fl)
+        _c = next(c for c in _st.finder()["candidates"] if c["type"] == "Name pattern" and c["value"] == "UNIT-###")
+        assert (_c["own_places"], _c["places"], _c["here_hits"], _c["here_of"]) == (3, 3, 0, 0) and _c["score"] > 10, (_back, _c)
+        _p = _st.backtest("Name pattern", "UNIT-###")["places"]
+        assert _p == {"of": 3, "matched": 3, "own": 3, "here": 0, "here_of": 0}, (_back, _p)
+    # ... but a "nothing there" press on the way back does (there you looked), and so does another drive
+    for _n, (_more, _own) in enumerate(((_pl_snap(1, "NOTHING", 37.5, [_H], up=1800)[1].replace("mark=1", "mark=2"), 0),
+                                        (_pl_snap(1, None, 37.5, [_H], up=1800)[1], 1))):
+        os.environ["AIRWATCH_DB"] = os.path.join(d, f"place5{_n}.db")
+        _st = _ws_store(os.path.join(d, f"five{_n}"), [_pl_snap(1, "POLICE", 37.5, [_H], up=600), ("marks", _more)])
+        assert _st.backtest("Network name", "HouseNet")["places"]["own"] == _own, (_n, _st.backtest("Network name", "HouseNet"))
+    # The way back in the full record instead of a sample: a stay 20 minutes after the press. On
+    # the press's own drive it says nothing; the same stay on another drive makes it part of the place.
+    for _n, _own in ((1, 1), (2, 0)):
+        os.environ["AIRWATCH_DB"] = os.path.join(d, f"place6{_n}.db")
+        _st = _ws_store(os.path.join(d, f"six{_n}"), [_pl_snap(1, "POLICE", 37.5, [_H], up=600), (
+            "seen", f"#SEEN drive={_n} n=1 uptime=1900s lines=1 total=1 lost=0\nWIFI {_H[0]} frames=B ch=6 rssi=-70 secs=3 "
+                    "start=1800s dur=5s best_at=1802s at=37.50000,-77.50000 mph=30\n")])
+        assert _st.backtest("Network name", "HouseNet")["places"]["own"] == _own, (_n, _st.backtest("Network name", "HouseNet"))
+    # The same cruiser at the same speed trap on drives 1 and 2, a press on each, and passed again
+    # on the way back on each. Each drive's return pass was "another drive" for the other's press,
+    # so the trap was a place with nothing heard there without police whose device was part of it.
+    for _back in ((), (1,), (1, 2)):
+        os.environ["AIRWATCH_DB"] = os.path.join(d, f"place7{len(_back)}.db")
+        _fl = []
+        for n, _lat, _unit in ((1, 37.6, 1), (2, 37.6, 1), (3, 37.7, 3), (4, 37.8, 4)):
+            _cop = (f"00:0B:A5:00:00:0{_unit}", f"UNIT-{_unit}{_unit}{_unit}")
+            _fl.append(_pl_snap(n, "POLICE", _lat, [_cop], up=600))
+            if n in _back:
+                _fl.append(_pl_snap(n, None, _lat, [_cop], up=1800))
+            _fl.append(("samples", "".join(_pl_snap(n, None, 38.5 + k * 0.1 + n * 0.01, [(f"10:00:00:00:0{n}:0{k}", "Other")],
+                                                    up=2400 + 180 * k)[1].replace(" n=1 ", f" n={2 + k} ") for k in range(3))))
+        _st = _ws_store(os.path.join(d, f"seven{len(_back)}"), _fl)
+        _c = next(c for c in _st.finder()["candidates"] if c["type"] == "Name pattern" and c["value"] == "UNIT-###")
+        assert (_c["own_places"], _c["places"], _c["here_hits"], _c["here_of"]) == (3, 3, 0, 0) and _c["score"] > 10, (_back, _c)
+        _p = _st.backtest("Name pattern", "UNIT-###")["places"]
+        assert _p == {"of": 3, "matched": 3, "own": 3, "here": 0, "here_of": 0}, (_back, _p)
     del os.environ["AIRWATCH_DB"]
-print("place: a router that is always there is not a candidate; a parked cruiser is")
+print("place: a router that is always there is not a candidate; a parked cruiser is, also when passed again on the way back, "
+      "on one drive or on two at the same spot")
 _V = "00:0A:0B:11:22:33"
 def _ws_press(n, mac, label, ssid, why, kind="ALERT"):
     return (f'#MARK drive={n} mark=1 saw=POLICE type=DURING_ALERT uptime=305s heard=0 lat=37.50010 lon=-77.50000 mph=60 '
@@ -1352,6 +1480,24 @@ with tempfile.TemporaryDirectory() as d:
     _st = _ws_store(d, _site + [("marks", _ws_press(1, _V, "State Police", "VSP-417", "SSID_LO"))])
     assert _st.le_sites() == [], _st.le_sites()
     del os.environ["AIRWATCH_DB"]
+# The same patrol car with a hotspot on two bands: two addresses under the lead, one vehicle.
+# "Two under the lead, which was police can't be told" made neither of them the one that led,
+# and both were listed as a site. And with only one radio alerting at the press, the other was
+# listed: the board silences a site's other radios with it, so the one that led went quiet too.
+_V5 = "00:0A:0B:11:22:34"
+_site2 = _site + [("alerts", _ws_alert(n, _V5, label="State Police", ssid="VSP-417")) for n in (1, 2, 3)]
+_press1 = _ws_press(1, _V, "State Police", "VSP-417", "SSID_LO")
+for _case, _marks, _led in (("no press", "", set()), ("both radios at the press", _press1 + _press1.split("\n")[1].replace(_V, _V5) + "\n", {_V, _V5}),
+                            ("one radio at the press", _press1, {_V})):
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["AIRWATCH_DB"] = os.path.join(d, "ws6b.db")
+        _st = _ws_store(d, _site2 + ([("marks", _marks)] if _marks else []))
+        with _st.db() as c:
+            assert _st._led_police(c) == _led, (_case, _st._led_police(c))
+        assert [e["mac"] for e in _st.le_sites()] == ([] if _led else [_V, _V5]), (_case, _st.le_sites())
+        del os.environ["AIRWATCH_DB"]
+assert [sorted(g) for g in _st2._devices({_V5, "00:30:44:00:00:01", _V, "00:0A:0B:11:22:3A"})] == [
+    [_V, _V5, "00:0A:0B:11:22:3A"], ["00:30:44:00:00:01"]]      # radios of one router, chained, are one device
 with tempfile.TemporaryDirectory() as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "ws7.db")
     _unit = [("marks", _ws_press(1, _R, "Cradlepoint GW", "", "PRF_LO")),
@@ -1366,7 +1512,111 @@ for _how in (" ended=fleet", ' ssid="HENRICOFIRE"'):                    # silenc
         _st = _ws_store(d, _unit + [("alerts", _far.replace(" at=", _how + " at="))])
         assert _st.known_units() == [], (_how, _st.known_units())
         del os.environ["AIRWATCH_DB"]
-print("wrongly silenced: unheard passes count, a router that came along, a confirmed patrol car, a Fire/EMS router")
+print("wrongly silenced: unheard passes count, a router that came along, a confirmed patrol car, a Fire/EMS router, "
+      "a patrol car's two radios, movers past the page's 300")
+# An alert line that was cut (an upload that ended mid-line) is read as far as it is whole, and
+# what it lost is unknown, not "none". Read plainly it gave the router a label of '"Cradlep' or
+# none, and one label that is not a plain router's kept it off the automatic quiet list (and its
+# other radios, and an LE site) for good. Leaving such lines out whole was worse: they also say
+# what was alerting at a police press, and that a router once alerted POLICE, and without them
+# a patrol car's hotspot was silenced at its spot.
+_whole = _ws_alert(4, _R)
+_cut_in, _cut_before = _whole[:_whole.index('label="') + 14], _whole[:_whole.index(" label=")] + "\n"
+assert _cut_in.endswith('label="Cradlep')
+assert not logparse.cut_short(_whole) and not logparse.cut_short(_whole.rstrip("\n") + "\r")
+assert logparse.cut_short(_whole[:-3]) and logparse.cut_short("") and logparse.cut_short(None)
+assert logparse.cut_fields('tier=LOW label="State Pol') == ({"tier": "LOW"}, ("label", "State Pol"))
+assert logparse.cut_fields('tier=LOW label="State Police" at=37.50000,-7') == ({"tier": "LOW", "label": "State Police"}, None)
+assert logparse.cut_fields('label="" at=1,2 why=[PRF_LO|SS') == ({"label": "", "at": "1,2"}, ("why", "PRF_LO|SS"))
+assert logparse.cut_fields("tier=HI") == ({}, None) and logparse.cut_fields(None) == ({}, None)
+assert logparse.cut_fields('ssid="a b" x=[1] ') == ({"ssid": "a b", "x": "[1]"}, None)       # closed at the end: whole
+assert logparse.cut_said(_cut_in) == {"label": None, "label_part": "Cradlep", "why_part": None}
+assert logparse.cut_said(_whole[:-3]) == {"label": "Cradlepoint", "label_part": None, "why_part": "SSID_LO"}
+_pa = logparse.parse_alerts(_whole + _cut_before + _cut_in)
+assert [(a["label"], a["cut"], a["tier"], a["seen"]) for a in _pa] == [
+    ("Cradlepoint", False, "LOW", 9), (None, True, "LOW", None), (None, True, "LOW", 9)], _pa
+assert logparse.parse_alerts(_whole.replace('"Cradlepoint"', '""'))[0]["label"] == ""      # no label, but a whole line
+assert logparse.parse_alerts(_whole[:_whole.index("mac=") + 12]) == []                     # cut in the address: nobody's
+_pm = logparse.parse_marks(_ws_police(20, _R, "10:00:00:00:00:01").replace(' best=-60 why=[PRF_LO|]', ' be'))[0][0]["lines"]
+assert [(l["kind"], l["cut"], l["tier"], l["label"]) for l in _pm] == [
+    ("ALERT", True, "LOW", "Cradlepoint"), ("WIFI", False, None, None)], _pm
+_pm = logparse.parse_marks(_ws_police(20, _R, "10:00:00:00:00:01").replace(f"ALERT {_R} ", f"ALERT {_R[:9]}\nALERT {_R} ti\nX "))
+assert [(l["kind"], l["tier"], l["beeped"]) for l in _pm[0][0]["lines"]] == [("ALERT", None, None), ("WIFI", None, None)], _pm
+_pol = _ws_alert(4, _R, label="State Police", ssid="VSP-417")
+for _case, _last, _want in (
+        ("whole", _whole, [_R]), ("cut inside the label", _cut_in, [_R]), ("cut before it", _cut_before, [_R]),
+        ("cut inside its why=", _whole[:-3], [_R]), ("really no label", _whole.replace('"Cradlepoint"', '""'), []),
+        # ... and what a cut line did say still counts against quieting
+        ("POLICE, cut after at=", _whole.replace("tier=LOW", "tier=HIGH")[:_whole.index(" mph=30") + 1], []),
+        ("a police label, cut after it", _pol[:_pol.index(" mph=30")], []),
+        ("the start of a police label", _pol[:_pol.index('label="') + 16], [])):
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["AIRWATCH_DB"] = os.path.join(d, "cut.db")
+        _st = _ws_store(d, [("alerts", _ws_alert(n, _R)) for n in (1, 2, 3)] + [("alerts", _last)])
+        assert [e["mac"] for e in _st.auto_quiet()] == _want, (_case, _st.auto_quiet())
+        del os.environ["AIRWATCH_DB"]
+assert _pol[:_pol.index('label="') + 16].endswith('label="State Pol')
+# A cut ALERT line at a police press: the device it names was alerting there, whatever the line
+# lost. A patrol car's hotspot at its usual spot is not an LE site, and a router that was the
+# alert at a police press is not quieted, also when the cut came before the tier or in the label.
+_vp = _ws_press(1, _V, "State Police", "VSP-417", "SSID_LO")
+for _case, _cutp in (("after at=", _vp[:_vp.index(" mph=60 why=")]), ("in the label", _vp[:_vp.index('label="') + 16]),
+                     ("before the label", _vp[:_vp.index(" label=")]), ("in the tier", _vp[:_vp.index("tier=") + 6])):
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["AIRWATCH_DB"] = os.path.join(d, "cut3.db")
+        _st = _ws_store(d, _site + [("marks", _cutp + "\n")])
+        assert _st.le_sites() == [], (_case, _st.le_sites())
+        del os.environ["AIRWATCH_DB"]
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "cut4.db")
+    _vs = _ws_alert(4, _V, label="State Police", ssid="VSP-417")
+    # (the site itself is not held back by a cut journal line, nor by a cut line of something else at a press)
+    _st = _ws_store(d, _site + [("alerts", _vs[:_vs.index(" label=")] + "\n"), ("alerts", _vs[:_vs.index('label="') + 16] + "\n"),
+                                ("marks", _ws_press(1, "00:0A:0B:99:99:99", "State Police", "VSP-9", "SSID_LO")
+                                          .split(" mph=60 why=")[0] + "\n")])
+    assert [e["mac"] for e in _st.le_sites()] == [_V], _st.le_sites()
+    del os.environ["AIRWATCH_DB"]
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "cut5.db")
+    _vs = _ws_alert(4, _V, label="State Police", ssid="VSP-417")
+    _st = _ws_store(d, _site + [("alerts", _vs[:_vs.index(" why=")] + " why=[PRF_LO|SS\n")])
+    assert _st.le_sites() == [], _st.le_sites()                # its cut why= began with its address: not name only
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "cut5b.db")
+    _st = _ws_store(os.path.join(d, "b"), _site + [("alerts", _vs[:_vs.index('label="') + 7] + "Cradlep\n")])
+    assert _st.le_sites() == [], _st.le_sites()                # nor one whose cut label began as no agency's
+    del os.environ["AIRWATCH_DB"]
+_rp = _ws_police(20, _R, "10:00:00:00:00:01")
+for _case, _cutp, _want in (("it was the alert, cut after the label", _rp.replace(" best=-60 why=[PRF_LO|]", " be"), []),
+                            ("it was the alert, cut right after its tier", _rp.replace(_rp[_rp.index(" src="):_rp.index("WIFI ")], "\n"), []),
+                            ("a cruiser beside it was, cut the same way", _rp.replace(_R, "00:30:44:99:99:99")
+                             .replace("10:00:00:00:00:01", _R).replace(" best=-60 why=[PRF_LO|]", " be"), [_R])):
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["AIRWATCH_DB"] = os.path.join(d, "cut6.db")
+        _st = _ws_store(d, [("alerts", _ws_alert(n, _R)) for n in range(1, 13)] + [("marks", _cutp)])
+        assert [e["mac"] for e in _st.auto_quiet()] == _want, (_case, _st.auto_quiet())
+        del os.environ["AIRWATCH_DB"]
+with tempfile.TemporaryDirectory() as d:
+    # An index that read such lines the old way (label '"Cradlep'): the rules read the line itself,
+    # so it need not be rebuilt, and nothing is taken out of it
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "cut2.db")
+    _real_cut, logparse.cut_short = logparse.cut_short, lambda line: False       # the parser as it was
+    _st = _ws_store(d, [("alerts", _ws_alert(n, _R)) for n in (1, 2, 3)] + [("alerts", _cut_in)]
+                    + [("alerts", _ws_alert(n, _V, lat=38.9, label="State Police", ssid="VSP-417")) for n in (1, 2, 3)]
+                    + [("marks", _vp[:_vp.index('label="') + 16].replace("lat=37.50010", "lat=38.90010") + "\n")])  # far from the router
+    with _st.db() as c:
+        assert c.execute("SELECT label FROM alerts WHERE drive = 4").fetchone()[0] == '"Cradlep'
+    assert _st.auto_quiet() == []                              # the fault: one cut line, and it alerts for good
+    logparse.cut_short = _real_cut
+    _st = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _st.ingest_all()
+    with _st.db() as c:
+        assert c.execute("SELECT COUNT(*) FROM alerts").fetchone()[0] == 7
+        assert c.execute("SELECT COUNT(*) FROM lines WHERE kind = 'ALERT'").fetchone()[0] == 1
+    assert [e["mac"] for e in _st.auto_quiet()] == [_R]
+    assert _st.le_sites() == [], _st.le_sites()                # and the cut press still protects the patrol car
+    del os.environ["AIRWATCH_DB"]
+print("cut alert lines: read as far as they are whole; what they lost neither blocks a quiet nor "
+      "unprotects what alerted at a police press, also in an index that read them the old way")
 # Something in range since the board started (your own phone, earbuds, the car)
 # says nothing about the place: left out of the finder and the police-sighting
 # rankings, tagged in the mark. Something that turned up near the press stays.
@@ -1423,11 +1673,11 @@ _fe = encounters(_fm)
 assert _fe[3] != _fe[1], _fe                 # "police" following a "nothing": not the sighting an hour before
 assert _fe[4] == _fe[3] and len({_fe[2], _fe[3], _fe[5]}) == 3, _fe   # a follow-up joins what it follows, if both say the same
 _pl = logparse.parse_marks('#MARK drive=1 mark=1 saw=POLICE type=DURING_ALERT uptime=9s\n'
-                           'ALERT 00:30:44:70:00:01 tier=LOW src=WIFI beeped=yes label="x beeped=no y"\n'
-                           'ALERT 00:30:44:70:00:02 tier=LOW src=WIFI beeped=no label="b"\n'
-                           'EARLIER 00:30:44:70:00:03 tier=LOW src=WIFI label="old log"\n'
-                           'ALERT 00:30:44:70:00:04 tier=LOW src=WIFI beeped=no shown=yes label="x shown=no y"\n'
-                           'ALERT 00:30:44:70:00:05 tier=LOW src=WIFI beeped=no shown=no label="held"\n')[0][0]["lines"]
+                           'ALERT 00:30:44:70:00:01 tier=LOW src=WIFI beeped=yes label="x beeped=no y" why=[PRF_LO|]\n'
+                           'ALERT 00:30:44:70:00:02 tier=LOW src=WIFI beeped=no label="b" why=[PRF_LO|]\n'
+                           'EARLIER 00:30:44:70:00:03 tier=LOW src=WIFI label="old log" why=[PRF_LO|]\n'
+                           'ALERT 00:30:44:70:00:04 tier=LOW src=WIFI beeped=no shown=yes label="x shown=no y" why=[PRF_LO|]\n'
+                           'ALERT 00:30:44:70:00:05 tier=LOW src=WIFI beeped=no shown=no label="held" why=[PRF_LO|]\n')[0][0]["lines"]
 assert [l["beeped"] for l in _pl] == [True, False, None, False, False], _pl
 assert [l["shown"] for l in _pl] == [None, None, None, True, False], _pl     # shown=: newer firmware only
 _pa = logparse.parse_alerts('A drive=1 up=5 tier=LOW src=WIFI mac=00:30:44:70:00:01 best=-70 hushed=stopped why=[PRF_LO|]\n'

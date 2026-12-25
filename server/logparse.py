@@ -9,6 +9,8 @@ Mark log:
 Alert journal:
   A drive=.. up=.. time=.. tier=.. src=.. mac=.. best=.. ... at=lat,lon mph=..
     [hushed=stopped] [sound=off] why=[..]
+An alert line (A, ALERT, EARLIER) that does not end in its why=[..] was cut: it is
+read as far as it is whole (cut_fields), and "cut" says so.
 """
 import datetime
 import math
@@ -22,6 +24,55 @@ def kv(text):
     for m in _KV.finditer(text):
         out[m.group(1)] = m.group(3) if m.group(3) is not None else m.group(2)
     return out
+
+
+# The board ends every alert line - an "A" line of the journal, an ALERT or
+# EARLIER line of a mark - with why=[...], and has since its first version.
+_WHOLE_ALERT = re.compile(r"\swhy=\[[^\]]*\]\s*$")
+
+
+def cut_short(line):
+    """True for an alert line that does not end in its why=[...]: it was cut (an
+    upload that ended mid-line, storage that filled). What it says up to the cut
+    still counts: which device was alerting at a police press, that a router once
+    alerted POLICE. What it no longer says is not "none": read plainly, a cut line
+    gave the device a label of '"Cradlep' or no label at all, and one label that
+    is not a plain router's keeps a router off the automatic quiet list for as
+    long as the line is in the index. So the parsers read it with cut_fields(),
+    and the quiet rules ask cut_said() (store.Store._said). An alert that really
+    had no label says label="" on a whole line."""
+    return not _WHOLE_ALERT.search(line or "")
+
+
+def cut_fields(text):
+    """The fields of a cut line that are certainly whole, and the one the cut fell
+    in: (dict, (key, text so far) or None). A quoted or bracketed value that was
+    never closed runs to the end of the line. A bare value at the very end may be
+    half of itself (tier=HI, at=37.50000,-7): left out, since nothing says."""
+    text = (text or "").rstrip()
+    out, part = {}, None
+    for m in _KV.finditer(text):
+        v = m.group(2)
+        if m.group(3) is None and (v[0] == '"' or (v[0] == "[" and not v.endswith("]"))):
+            part = (m.group(1), text[m.start(2) + 1:])
+            break
+        if m.end() == len(text) and m.group(3) is None and v[0] != "[":
+            break
+        out[m.group(1)] = m.group(3) if m.group(3) is not None else v
+    return out, part
+
+
+def cut_said(line):
+    """What a cut alert line says about the device's label and why=, for the rules
+    that silence: {"label": its label if that was whole, else None (unknown, which
+    is not the same as none), "label_part" / "why_part": the start of the one the
+    cut fell in, else None}. Read from the raw line, so an index that stored such
+    a line the old way ('"Cradlep') need not be rebuilt."""
+    d, part = cut_fields(line)
+    key, text = part or (None, None)
+    return {"label": _label(d["label"]) if "label" in d else None,
+            "label_part": text if key == "label" else None,
+            "why_part": text if key == "why" else None}
 
 
 _INT_MAX = 2 ** 63 - 1      # what one SQLite integer column holds
@@ -136,7 +187,10 @@ def parse_marks(text):
             parts = line.split(None, 2)
             if len(parts) < 2 or parts[0] not in ("WIFI", "BLE", "ALERT", "EARLIER"):
                 continue
-            d = kv(parts[2] if len(parts) > 2 else "")
+            cut = parts[0] in ("ALERT", "EARLIER") and cut_short(line)
+            if cut and len(parts) < 3:       # cut in or right after the address: which device, nobody knows
+                continue
+            d = cut_fields(parts[2])[0] if cut else kv(parts[2] if len(parts) > 2 else "")
             lat, lon = _latlon(d.get("at"))
             cur["lines"].append({
                 "kind": parts[0], "mac": parts[1].upper(),
@@ -162,7 +216,7 @@ def parse_marks(text):
                 "joined": [x for x in (d.get("joined") or "").split("|") if x] or None,
                 "fp": (d.get("fp") or "").upper() or None, "net": d.get("net"),
                 "apch": _int(d.get("apch")), "hidden": d.get("hidden") == "yes",
-                "raw": line,
+                "raw": line, "cut": cut,
             })
     return marks, notes
 
@@ -240,7 +294,8 @@ def parse_alerts(text):
         line = raw.rstrip("\r")
         if not line.startswith("A "):
             continue
-        d = kv(line[2:])
+        cut = cut_short(line)
+        d = cut_fields(line[2:])[0] if cut else kv(line[2:])
         if _int(d.get("drive")) is None or not d.get("mac"):   # damaged: no drive or device to file it under
             continue
         lat, lon = _latlon(d.get("at"))
@@ -257,6 +312,6 @@ def parse_alerts(text):
             "asked": d.get("asked"), "wps": d.get("wps"), "raw": line,
             # shown and logged, but its sound was held back: stopped where it had beeped
             # already (hushed=stopped), or this car sounds only some alerts (sound=off)
-            "hushed": d.get("hushed") == "stopped", "sound_off": d.get("sound") == "off",
+            "hushed": d.get("hushed") == "stopped", "sound_off": d.get("sound") == "off", "cut": cut,
         })
     return out
