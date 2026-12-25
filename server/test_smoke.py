@@ -3286,6 +3286,137 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     assert _s.backtest("Vendor", "x", "sideways").get("error")
     del os.environ["AIRWATCH_DB"]
 print("performance: hits, misses and why, false alarms, time to alert; equipment family and known-unit evidence")
+# "Newest" across cars. A later car's drive numbers start at 1,000,001, so they say
+# nothing about which car's drive was later; and a drive the board had no clock on
+# has no time at all. Such a drive counts as when the one before it in its own car
+# did (or the one after it; a car never given a time: when it was uploaded).
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "newest.db")
+    import receiver as _rxn
+    import importlib.util as _ilu3
+    _day = os.path.join(d, "2026-12-10")
+    os.makedirs(_day)
+    from store import CAR_SPAN as _C2
+    _mac = "00:0B:A5:00:00:55"
+    def _tm(day, clock="12:00:00"):
+        return "" if day is None else f" time=2026-{day}T{clock}Z"
+    def _press(drive, mark, day, saw="POLICE", typ="NO_ALERT"):
+        return (f"#MARK drive={drive} mark={mark} saw={saw} type={typ} uptime={mark * 600}s heard=0"
+                f"{_tm(day)} lat=40.5 lon=-75.5 mph=30\n")
+    def _jline(drive, day):
+        return f'A drive={drive} up=100{_tm(day)} tier=LOW src=WIFI mac={_mac} best=-70 ch=6 dur=5 seen=2 label="X"\n'
+    def _stays(drive, day, n):
+        return (f"#SEEN drive={drive} n=1 uptime=900s lines={n} total={n} lost=0{_tm(day)}\n" + "".join(
+            f"WIFI {_mac} frames=B ch=6 rssi=-70 secs=1 start={i}s dur=1s best_at={i}s\n" for i in range(n)))
+    def _file(at, drive, kind, text):
+        with open(os.path.join(_day, f"{at}_drive{drive}_{kind}.log"), "w") as f:
+            f.write(text)
+    # the second car: 40 misses and 40 false alarms, 120 stays and alerts, all in November
+    _file("000001", _C2 + 1, "marks", "".join(_press(_C2 + 1, i, "11-01") for i in range(1, 41))
+          + "".join(_press(_C2 + 2, i, "11-02", "NOTHING", "DURING_ALERT") for i in range(1, 41)))
+    _file("000002", _C2 + 1, "seen", _stays(_C2 + 1, "11-01", 120))
+    _file("000003", _C2 + 1, "alerts", _jline(_C2 + 1, "11-01") * 1
+          + "".join(_jline(_C2 + 1, "11-01").replace("up=100", f"up={200 + i}") for i in range(119)))
+    # the first car: drive 57 in December, then drive 58 with no GPS time at all
+    _file("000004", 57, "marks", _press(57, 1, "12-09") + _press(57, 2, "12-09", "NOTHING", "DURING_ALERT"))
+    _file("000005", 57, "seen", _stays(57, "12-09", 3))
+    _file("000006", 57, "alerts", _jline(57, "12-09"))
+    _file("000007", 58, "marks", _press(58, 1, None) + _press(58, 2, None, "NOTHING", "DURING_ALERT"))
+    _file("000008", 58, "seen", _stays(58, None, 2))
+    _file("000009", 58, "alerts", _jline(58, None))
+    # a third car that never had the time: its upload (10 December) places it
+    _file("000010", 2 * _C2 + 1, "marks", _press(2 * _C2 + 1, 1, None))
+    with open(os.path.join(d, "cars.json"), "w") as f:
+        json.dump({"cars": [{"key": "", "index": 0, "name": ""}, {"key": "two", "index": 1, "name": "Two"},
+                            {"key": "three", "index": 2, "name": "Three"}]}, f)
+    _was = _rxn.DATA, _rxn.STORE
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _s.ingest_all()
+    _rxn.DATA, _rxn.STORE = d, _s
+    # How it did: each car's 40 newest, listed newest first
+    _pf = _s.performance()
+    for _k in ("misses", "false_alarms"):
+        _got = [e["drive"] for e in _pf[_k]]
+        assert 57 in _got and 58 in _got and _got.index(58) < _got.index(57) < _got.index(_got[-1]), (_k, _got[:5])
+        assert sum(n // _C2 == 1 for n in _got) == 40, (_k, len(_got))
+    # the full record: the newest stays of all cars, not the highest car's
+    _got = [r["drive"] for r in _s.seen(mac=_mac, limit=10)]
+    assert _got == [58] * 2 + [57] * 3 + [_C2 + 1] * 5, _got
+    assert [r["start"] for r in _s.seen(drive=58)] == [1, 0]
+    # ... the journal (the MCP server reads the first 100), the police view (its first 10)
+    # and the backtester's examples (the page shows 8)
+    _got = [a["drive"] for a in _s.journal()["alerts"][:3]]
+    assert _got == [58, 57, _C2 + 1], _got
+    _got = [s["drive"] for s in _s.police()["sightings"]]
+    assert _got[:3] == [2 * _C2 + 1, 58, 57], _got[:5]
+    # the drive list, here and in the MCP server, which keeps this order when it cuts it
+    _rows = _rxn.drives_with_cars()
+    assert [r["drive"] for r in _rows] == [2 * _C2 + 1, 58, 57, _C2 + 2, _C2 + 1], [r["drive"] for r in _rows]
+    _spec = _ilu3.spec_from_file_location("aw_mcp_newest", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mcp", "airwatch_mcp.py"))
+    _mn = _ilu3.module_from_spec(_spec)
+    _spec.loader.exec_module(_mn)
+    _mn.get = lambda path, raw=False, **q: _rows
+    assert [r["drive"] for r in _mn.t_drives(3)] == [2 * _C2 + 1, 58, 57]
+    _rxn.DATA, _rxn.STORE = _was
+    del os.environ["AIRWATCH_DB"]
+print("newest across cars: How it did, full record, journal, police view and drive list go by time, not drive number")
+# ... a car never given a time: one upload carries every drive not yet sent and is
+# named after the drive the board is on by then, so the earlier ones have no file
+# name of their own and counted as newer than everything. And the lists the page
+# cuts to the last few drives, or to the newest units, go by time too.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "newest2.db")
+    from store import CAR_SPAN as _C3
+    def _file(day, at, drive, kind, text):
+        os.makedirs(os.path.join(d, f"2026-{day}"), exist_ok=True)
+        with open(os.path.join(d, f"2026-{day}", f"{at}_drive{drive}_{kind}.log"), "w") as f:
+            f.write(text)
+    def _al(drive, day, mac="00:0B:A5:00:00:55", lat=40.5):
+        tm = "" if day is None else f" time=2026-{day}T12:00:00Z"
+        return (f'A drive={drive} up=100{tm} tier=LOW src=WIFI mac={mac} best=-70 ch=6 dur=5 seen=2 label="X" '
+                f"at={lat},-75.5 mph=30\n")
+    # the second car: drives 1 and 2 arrive on 1 December in files named after drive 3 ...
+    _file("12-01", "000001", _C3 + 3, "seen", "".join(
+        f"#SEEN drive={_C3 + n} n=1 uptime=900s lines=1 total=1 lost=0\n"
+        f"WIFI 00:0B:A5:00:00:55 frames=B ch=6 rssi=-70 secs=1 start=1s dur=1s best_at=1s\n" for n in (1, 2)))
+    # ... and drive 4, after the last file name of the car, is still of that car
+    _file("12-01", "000002", _C3 + 3, "alerts", _al(_C3 + 4, None))
+    # the first car: 25 December
+    _file("12-25", "120000", 57, "alerts", _al(57, "12-25"))
+    with open(os.path.join(d, "cars.json"), "w") as f:
+        json.dump({"cars": [{"key": "", "index": 0, "name": ""}, {"key": "two", "index": 1, "name": "Two"}]}, f)
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _s.ingest_all()
+    _w = _s.drive_when()
+    assert all(_w(_C3 + n)[1] < _w(57)[0] for n in (1, 2, 3, 4)), [_w(_C3 + n) for n in (1, 2, 3, 4)]
+    assert [r["drive"] for r in _s.seen(limit=2)] == [_C3 + 2, _C3 + 1]
+    assert [a["drive"] for a in _s.journal()["alerts"]] == [57, _C3 + 4]
+    # "Alerted on more than one drive" and the Moves tab list the latest drive last
+    _file("12-26", "120000", 58, "alerts", _al(58, "12-26", lat=40.6))
+    _s.ingest_all()
+    assert [x["drive"] for x in _s.repeat()["alerting"][0]["drives"]] == [_C3 + 4, 57, 58]
+    assert _s.moves(min_places=2)[0]["drives"] == [_C3 + 4, 57, 58]
+    del os.environ["AIRWATCH_DB"]
+# Known units are cut to the newest: one last alerting on a drive with no GPS time
+# is not thereby the oldest.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "newest3.db")
+    os.makedirs(os.path.join(d, "2026-12-10"))
+    for _n, (_drive, _day, _mac) in enumerate(((57, "12-09", "00:0B:A5:00:00:56"), (58, None, "00:0B:A5:00:00:57"))):
+        tm = "" if _day is None else f" time=2026-{_day}T12:00:00Z"
+        with open(os.path.join(d, "2026-12-10", f"00000{_n}_drive{_drive}_marks.log"), "w") as f:
+            f.write(f"#MARK drive={_drive} mark=1 saw=POLICE type=DURING_ALERT uptime=600s heard=1{tm} "
+                    f'lat=40.5 lon=-75.5 mph=30 lead="Cradlepoint GW"\n'
+                    f'ALERT {_mac} tier=LOW src=WIFI ch=6 rssi=-60 ago=500ms seen=9 in_range_for=40s beeped=yes '
+                    f'label="Cradlepoint GW" best=-55 why=[PRF_LO|]\n')
+        with open(os.path.join(d, "2026-12-10", f"00001{_n}_drive{_drive}_alerts.log"), "w") as f:
+            f.write(f'A drive={_drive} up=100{tm} tier=LOW src=WIFI mac={_mac} best=-70 ch=6 dur=5 seen=2 label="Cradlepoint GW" '
+                    f"at=40.6,-75.5 mph=30 from=40.5,-75.5 to=40.6,-75.5\n")
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _s.ingest_all()
+    assert [u["mac"][-2:] for u in _s.known_units()] == ["57", "56"], _s.known_units()
+    assert [u["mac"][-2:] for u in _s.known_units(max_units=1)] == ["57"]
+    del os.environ["AIRWATCH_DB"]
 
 # Review fixes in the index: "How it did" knows every drive's capture health,
 # not the Board tab's newest 30; a correction to mark N leaves background

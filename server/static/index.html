@@ -740,8 +740,10 @@ async function driveView(arg){
   const seenFind=async()=>{const v=$("#seenq").value.trim();if(!v)return;const mac=/^[0-9a-f]{2}(:[0-9a-f]{2}){0,5}:?$/i.test(v);
     const out=$("#seenres"),my=++seenSeq;   // only the search made last may answer, into the box it was made from
     out.innerHTML='<p class="msg">looking…</p>';
-    try{const rows=await get("api/seen?"+(mac?"mac=":"q=")+encodeURIComponent(mac?v.replace(/:$/,""):v)+"&limit=2000");
-     if(my===seenSeq)out.innerHTML=`<p class="msg">Found for "${esc(v)}":</p>`+seenTable(rows,true)}
+    try{const by=(mac?"mac=":"q=")+encodeURIComponent(mac?v.replace(/:$/,""):v),rows=await get("api/seen?"+by+"&limit=2000");
+     // the answer stops at 2000: then ask how many there are, so the list is not taken for all of them
+     const total=rows.length>=2000?(await get("api/seen_totals?"+by)).total:rows.length;
+     if(my===seenSeq)out.innerHTML=`<p class="msg">Found for "${esc(v)}":</p>`+seenTable(rows,true,total)}
     catch(err){if(my===seenSeq)out.innerHTML=`<p class="msg">${esc(err.message)}</p>`}};
   $("#seengo").onclick=seenFind;$("#seenq").onkeydown=e=>{if(e.key==="Enter")seenFind()};
   if(newest)markAllSeen(ds);delete loaded.home;applySearch();
@@ -885,10 +887,10 @@ document.addEventListener("click",async ev=>{const b=ev.target.closest("[data-ca
   b.disabled=true;try{CARS=await post("api/cars",{key:tr.dataset.car,name:tr.querySelector(".cn").value,owner:tr.querySelector(".co").value});b.textContent="saved"}
   catch(err){alert("Not saved: "+err.message)}finally{setTimeout(()=>{b.disabled=false;b.textContent="save"},1500)}});
 // The full record: one row per device per stay in range (api/seen).
-function seenTable(rows,showDrive){
+function seenTable(rows,showDrive,total){
   if(!rows.length)return '<p class="msg">Nothing in the full record matches.</p>';
-  const shown=rows.slice(0,3000),mi=s=>s>=60?Math.round(s/60)+" min":s+" s";
-  return `<p class="msg">${rows.length} stay${rows.length===1?"":"s"}${rows.length>shown.length?`, the newest ${shown.length} shown`:""}. Strongest = closest; "still there" = in range when it was written.</p>
+  const shown=rows.slice(0,3000),mi=s=>s>=60?Math.round(s/60)+" min":s+" s",all=Math.max(total||0,rows.length);
+  return `<p class="msg">${all} stay${all===1?"":"s"}${all>shown.length?`, the newest ${shown.length} shown`:""}. Strongest = closest; "still there" = in range when it was written.</p>
    <div class="scroll"><table><thead><tr>${showDrive?"<th>Drive</th>":""}<th>When</th><th>For</th><th>Strongest</th><th>Radio</th><th>Address</th><th>Maker</th><th>Name / network</th></tr></thead><tbody>
    ${shown.map(r=>`<tr>${showDrive?`<td><a href="#drives/${r.drive}">${DNum(r.drive)}</a></td>`:""}<td>${r.time?`${day(r.time)}, ${hm(r.time)}`:`${mi(r.start)} in`}</td>
     <td>${mi(r.dur||0)}${r.ongoing?' <span class="msg">still there</span>':""}${r.cut?' <span class="msg" title="Pushed out of the board\'s recent table by a crowd">cut short</span>':""}</td>
