@@ -9577,7 +9577,10 @@ static bool updateProbation = false;
 // start then stayed. The note says who wrote it ("from", airwatch_guard.h),
 // so if the power goes before the new build is in place, this build does not
 // put itself on trial at its next start (updateGuardBoot drops the note).
-static struct { bool pending, unproven; uint8_t crashes, arrivals; uint16_t boots; } updWas;
+// "img" is the note of which image the trial notes belong to, where a build
+// keeps one: it is put back with the rest, or a failed install would leave a
+// trial with no owner for the next image started (one flashed over USB) to inherit.
+static struct { bool pending, unproven, hadImg; uint8_t crashes, arrivals; uint16_t boots; char img[24]; } updWas;
 static bool updMarked = false;
 
 // The chip's two counters of "which slot starts" (the first four bytes of each
@@ -9603,6 +9606,9 @@ static UpdateSwitches updateSwitchesNow() {
     updWas.unproven = p.getBool("unproven", false);
     updWas.arrivals = p.getUChar("arrivals", 0);
     updWas.boots    = p.getUShort("boots", 0);
+    updWas.hadImg   = p.isKey("img");
+    updWas.img[0]   = '\0';
+    if (updWas.hadImg) p.getString("img", updWas.img, sizeof(updWas.img));
     updMarked = true;
   }
   p.putBool("pending", true);
@@ -9629,6 +9635,7 @@ static UpdateSwitches updateSwitchesNow() {
   p.putBool("pending", updWas.pending);
   p.putUChar("crashes", updWas.crashes);
   p.remove("from");
+  if (updWas.hadImg && updWas.img[0]) p.putString("img", updWas.img);
 #if AUTO_UPLOAD
   p.putBool("unproven", updWas.unproven);
   p.putUChar("arrivals", updWas.arrivals);
