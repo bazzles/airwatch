@@ -9909,10 +9909,10 @@ void setup() {
   // (With the board's usual USB mode, an attached computer keeps its port
   // open over those restarts, so it still sees these lines.)
   const esp_reset_reason_t startedBy = esp_reset_reason();
-  const bool ownRestart = startedBy == ESP_RST_SW || startedBy == ESP_RST_BROWNOUT || startedBy == ESP_RST_PANIC ||
+  const bool noSerialWait = startedBy == ESP_RST_SW || startedBy == ESP_RST_BROWNOUT || startedBy == ESP_RST_PANIC ||
                           startedBy == ESP_RST_INT_WDT || startedBy == ESP_RST_TASK_WDT || startedBy == ESP_RST_WDT;
   const uint32_t serialWaitStart = millis();
-  while (!ownRestart && !Serial && (millis() - serialWaitStart) < 1200) {
+  while (!noSerialWait && !Serial && (millis() - serialWaitStart) < 1200) {
     delay(10);
   }
 
