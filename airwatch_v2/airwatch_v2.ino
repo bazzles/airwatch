@@ -775,8 +775,8 @@ enum SourceRadio : uint8_t {
 // or without a GPS fix, it alerts as usual, so a router that turns out to be
 // in a vehicle is not silenced on the road (one first heard at its spot that
 // then comes along alerts once it is 1.5 radii away: quietMacLeftSpot). A police-specific (HIGH)
-// signature on one always alerts. Format (the log server's Fixed routers tab
-// has a copy button for each):
+// signature on one always alerts. Format (normally use the review page
+// instead: Routers > Fixed routers > Quiet; entries here are extra):
 //   #define QUIET_ROUTERS "00:30:44:12:34:56@37.12345,-77.12345; D4:13:F8:..@.."
 #ifndef QUIET_ROUTERS
   #define QUIET_ROUTERS ""
