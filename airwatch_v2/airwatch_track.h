@@ -88,7 +88,8 @@ static inline bool heldBackAsk(bool heldBack, bool refused, bool checkDue, uint3
 // valid, suppressed (silenced as a fleet), tiedBy (how: a FleetTie, FLEET_TIE_NONE
 // = by what it said itself or surely), rider and riderOf[6] (silenced for using
 // a fleet router, and which: airwatch_sigs.h), mac[6], lastSeen, tier, ssid
-// (the network name it broadcast, "" for none).
+// (the network name it broadcast, "" for none), guessTiedAt (silenced on a
+// guess: when something silenced surely last stood behind that, below).
 
 static inline bool fleetTieIsSure(uint8_t how) { return how != FLEET_TIE_NEIGHBOUR && how != FLEET_TIE_DERIVED; }
 // surer first: SURE, then DERIVED, then NEIGHBOUR
@@ -194,19 +195,62 @@ static inline void fleetSilence(D* cache, size_t n, D& d, uint8_t how, uint32_t 
     // silenced on a guess before, and now by something surer (its own fleet
     // name, traffic through a fleet router): no longer let go for a name
     if (fleetTieIsSure(how)) d.tiedBy = FLEET_TIE_NONE;
+    else d.guessTiedAt = now;                 // the guess still has a fleet router behind it (fleetGuessOver)
     return;
   }
   if (d.tier >= policeTier) return;
   silence(d);
-  d.tiedBy = fleetTieIsSure(how) ? static_cast<uint8_t>(FLEET_TIE_NONE) : how;
+  d.tiedBy      = fleetTieIsSure(how) ? static_cast<uint8_t>(FLEET_TIE_NONE) : how;
+  d.guessTiedAt = now;
   for (size_t i = 0; i < n; ++i) {
     D& o = cache[i];
     if (&o == &d || !o.valid || o.suppressed || o.tier >= policeTier || (now - o.lastSeen) >= gapMs) continue;
     const FleetTie t = fleetTie(d.mac, d.tiedBy, o.mac, ssidIsAName(o.ssid));
     if (t == FLEET_TIE_NONE) continue;
     silence(o);
-    o.tiedBy = fleetTieIsSure(t) ? static_cast<uint8_t>(FLEET_TIE_NONE) : static_cast<uint8_t>(t);
+    o.tiedBy      = fleetTieIsSure(t) ? static_cast<uint8_t>(FLEET_TIE_NONE) : static_cast<uint8_t>(t);
+    o.guessTiedAt = now;
   }
+}
+
+// A router silenced on a guess (as a serial-number neighbour of a fleet
+// router, or as a derived address near one) and the fleet router has gone: is
+// the guess over? Nothing ended it. The router's own name does (fleetLiftable
+// below), but one that hides its name never gives it in a beacon, and a
+// derived address is silenced whatever its name. Its sightings are ignored
+// but still count as heard, so the encounter never ended either: a patrol
+// car's router with a hidden name, first heard beside a fire engine's at the
+// station, stayed silent for as long as it then followed the car, and its
+// laptop with it.
+// Each frame that silences it again says a device silenced surely is behind
+// the guess at that moment (only those make a tie: fleetSilencer's sureOnly),
+// and fleetSilence() above notes the time in guessTiedAt. The guess is over
+// when that time is holdMs old. The router then starts a new encounter at its
+// next frame (resolveDevice), and what was silenced for using it follows
+// (fleetRiderGone, airwatch_sigs.h).
+// holdMs is minutes, not the half minute a rider gets (riderLetGo). The case
+// the neighbour rule is there for is a fire engine's nameless second radio,
+// and its named radio may be on a radar channel, which is visited so rarely
+// that a router next to the car is heard in 10 s only four times out of ten
+// (tools/sched_sim.py), or it is a 5 GHz radio at the edge of range. Half a
+// minute without it comes about one time in five on such a channel, and the
+// second radio would beep each time. Three minutes without it comes about one
+// time in ten thousand (0.6 to the 18th), while a patrol car that left the
+// station behind is still told of within the first few minutes of a follow.
+constexpr uint32_t FLEET_GUESS_HOLD_MS = 3UL * 60UL * 1000UL;
+static inline bool fleetGuessOver(bool silenced, bool rider, uint8_t tiedBy, uint32_t sureAgoMs, uint32_t holdMs) {
+  return silenced && !rider && !fleetTieIsSure(tiedBy) && sureAgoMs >= holdMs;
+}
+
+// Does this entry's silence end here, so that the frame being heard starts a
+// new encounter (resolveDevice)? A rider whose router has gone, or a router
+// silenced on a guess with nothing sure behind it any more.
+template <class D>
+static inline bool fleetSilenceOver(const D* cache, size_t n, const D& d, uint32_t now, uint32_t gapMs,
+                                    uint32_t holdMs) {
+  if (!d.valid || !d.suppressed) return false;
+  return fleetRiderGone(cache, n, d, now, gapMs) ||
+         fleetGuessOver(d.suppressed, d.rider, d.tiedBy, now - d.guessTiedAt, holdMs);
 }
 
 // A router silenced only as a serial-number neighbour of a fleet router has now

@@ -491,6 +491,25 @@ static inline int fleetRouterSlot(const D* cache, size_t n, const uint8_t mac[6]
   return -1;
 }
 
+// The entry of the fleet's own router that this address is (the same address,
+// or surely a network of the same router), -1: none. Not one silenced on a
+// guess, and not one a small step away: fleetRouterSlot() above takes those
+// too, and gives the first it finds.
+template <class D>
+static inline int fleetOwnRouterSlot(const D* cache, size_t n, const uint8_t mac[6], uint32_t now, uint32_t gapMs) {
+  if (!mac || (mac[0] & 0x01)) return -1;
+  int network = -1;
+  for (size_t i = 0; i < n; ++i) {
+    const D& d = cache[i];
+    if (!d.valid || !d.suppressed || d.rider) continue;
+    if (d.tiedBy == FLEET_TIE_NEIGHBOUR || d.tiedBy == FLEET_TIE_DERIVED) continue;
+    if ((now - d.lastSeen) >= gapMs) continue;
+    if (memcmp(d.mac, mac, 6) == 0) return static_cast<int>(i);
+    if (network < 0 && macsSurelySameRouter(d.mac, mac)) network = static_cast<int>(i);
+  }
+  return network;
+}
+
 // What a frame from addr2 to addr1 through addr3 silences (nothing police in
 // it): nobody, its sender only (the fleet router's own beacon or scan answer),
 // or everything in it that has a signature (traffic through a fleet router).
@@ -499,6 +518,14 @@ static inline int fleetRouterSlot(const D* cache, size_t n, const uint8_t mac[6]
 // that hides its name and has no signature was forgotten half a minute after
 // a laptop joined it, however much the two talked, and the laptop was then
 // let go and beeped next to the engine.
+// Heard is the fleet's own router only, found by a walk of its own
+// (fleetOwnRouterSlot). The slot fleetRouterSlot() gives was marked heard, and
+// that is the first entry a small step away. So traffic through a patrol
+// car's router that was silenced only as a serial-number neighbour kept the
+// fire engine's router "heard" long after the engine was left behind, and the
+// engine went on silencing the patrol car for as long as that one was heard.
+// (And with the neighbour's entry first in the cache, traffic through the
+// fleet's own hidden router marked the neighbour, not the router.)
 // senderTie: what ties the sender, by its own address alone, to a silenced
 // fleet router (fleetFrame in airwatch_track.h works it out; FLEET_TIE_NONE:
 // nothing). The sender counts as the fleet's router, or a radio of it, only
@@ -520,7 +547,10 @@ static inline FleetFrame fleetFrameRule(D* cache, size_t n, const uint8_t addr2[
   if (router < 0 && !addr3IsSender) router = fleetRouterSlot(cache, n, addr3, now, gapMs);
   if (router < 0 || !fleetFrameSilencesSender(tieFrame, sender >= 0)) return FLEET_FRAME_NONE;
   if (!fleetFrameSilencesOthers(tieFrame)) return FLEET_FRAME_SENDER;
-  cache[router].lastSeen = now;
+  int own = fleetOwnRouterSlot(cache, n, addr1, now, gapMs);
+  if (own < 0 && !addr3IsSender) own = fleetOwnRouterSlot(cache, n, addr3, now, gapMs);
+  if (own < 0 && senderTie == FLEET_TIE_SURE) own = fleetOwnRouterSlot(cache, n, addr2, now, gapMs);
+  if (own >= 0) cache[own].lastSeen = now;
   return FLEET_FRAME_ALL;
 }
 
@@ -574,16 +604,33 @@ static inline void fleetMarkSilenced(D* cache, size_t n, D& d, bool ownFleetName
 // entry was pushed out of a full cache. "Is its router still heard" below then
 // found the fleet router a few serial numbers away, and the rider stayed
 // silenced beside its own alerting router for as long as that one was heard.
+// Heard and not silenced has to be the address the rider used (riderOf). If it
+// is only another network of that router, the rider stays while the one it
+// used is still silenced and heard. A router's extra network on a derived
+// address stays silenced whatever its name (fleetTie) while the router's own
+// address alerts under its name. A laptop on that extra network was "gone" at
+// every frame, by the router's own address, and silenced again by its next
+// data frame, by the extra network: a new encounter each time, with a beep
+// whenever a scan of its own came in between.
 template <class D>
 static inline bool fleetRiderGone(const D* cache, size_t n, const D& d, uint32_t now, uint32_t gapMs) {
   if (!d.valid || !d.suppressed || !d.rider) return false;
   if (fleetRouterSlot(cache, n, d.mac, now, gapMs) >= 0) return false;
   if (d.tiedBy == FLEET_TIE_NEIGHBOUR || d.tiedBy == FLEET_TIE_DERIVED)
+  {
+    bool usedStillSilenced = false, otherNetworkBack = false;
     for (size_t i = 0; i < n; ++i) {
       const D& r = cache[i];
-      if (r.valid && !r.suppressed && (now - r.lastSeen) < gapMs &&
-          (memcmp(r.mac, d.riderOf, 6) == 0 || macsSurelySameRouter(r.mac, d.riderOf))) return true;
+      if (!r.valid || (now - r.lastSeen) >= gapMs) continue;
+      if (memcmp(r.mac, d.riderOf, 6) == 0) {
+        if (!r.suppressed) return true;
+        usedStillSilenced = true;
+      } else if (!r.suppressed && macsSurelySameRouter(r.mac, d.riderOf)) {
+        otherNetworkBack = true;
+      }
     }
+    if (otherNetworkBack && !usedStillSilenced) return true;
+  }
   return riderLetGo(now - d.riderTiedAt, fleetRouterSlot(cache, n, d.riderOf, now, gapMs) >= 0, gapMs);
 }
 

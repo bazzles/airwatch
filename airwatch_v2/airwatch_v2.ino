@@ -1055,6 +1055,7 @@ struct TrackedDevice {
   bool        rider;           // silenced, and not as a fleet's router: it was seen using one (airwatch_sigs.h)
   uint32_t    riderTiedAt;     // ... last seen using it then
   uint8_t     riderOf[6];      // ... and this is that router
+  uint32_t    guessTiedAt;     // silenced on a guess (tiedBy): a device silenced surely last stood behind it then (airwatch_track.h)
   uint16_t    sightings;
   uint16_t    reasonMask;
   const char* label;
@@ -2374,7 +2375,12 @@ static TrackedDevice* resolveDevice(const uint8_t mac[6], uint32_t now, bool& ne
       // when that router has gone (fleetRiderGone, airwatch_sigs.h). It stayed
       // silenced for as long as it was heard itself, with the label and the
       // announced tier from before.
-      const bool letGo = fleetRiderGone(deviceCache, DEVICE_CACHE_SIZE, d, now, ENCOUNTER_GAP_MS);
+      // And a router silenced only on a guess (a serial-number neighbour of a
+      // fleet router, a derived address near one), when no fleet router has
+      // stood behind the guess for some minutes: it stayed silenced for as
+      // long as it was heard (fleetSilenceOver, airwatch_track.h).
+      const bool letGo = fleetSilenceOver(deviceCache, DEVICE_CACHE_SIZE, d, now, ENCOUNTER_GAP_MS,
+                                          FLEET_GUESS_HOLD_MS);
       if ((now - d.lastSeen) >= ENCOUNTER_GAP_MS || letGo) {
         startEncounter(d, mac, now);
         newEncounter = true;
