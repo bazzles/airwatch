@@ -1168,8 +1168,10 @@ assert re.search(r"const \{j,ms,dr\}=await driveOne\(\+arg\);if\(my!==viewSeq\)r
 # that answers drive 5 after drive 6) where node is installed.
 _dv = re.search(r"^async function driveView\(arg\)\{.*?^let driveSeq", _page, re.S | re.M).group(0)
 assert "my=++viewSeq" in _dv.split("await", 1)[0], "driveView must take its number before it first waits"
-assert all(re.match(r"\s*(driveData\(\)|driveOne\(\+arg\));\s*if\(my!==viewSeq\)return", part)
-           for part in _dv.split("await ")[1:3]), "driveView draws without checking it is still the newest call"
+_waits = _dv.split("const newest=")[0].split("await ")[1:]     # every wait before it draws anything
+assert len(_waits) == 4 and all(re.match(
+    r'(driveData\(\)\)?|driveOne\(\+arg\)|get\("api/cars"\)[^;]*\.catch\(\(\)=>\{\}\));\s*if\(my!==viewSeq\)return', part)
+    for part in _waits), "driveView draws without checking it is still the newest call"
 assert "catch(e){if(my===viewSeq)" in _dv
 import shutil, subprocess
 if shutil.which("node"):
@@ -1188,6 +1190,38 @@ eval(grab("driveData")+grab("driveOne")+grab("driveView")+
                             capture_output=True, text=True, timeout=30)
         assert _o.stdout.strip() == "drive 6 6", (_o.stdout, _o.stderr[-400:])
 print("drive page: the drive opened last is the one shown")
+# A page left open holds the drive list it fetched first, while Home and the other views
+# fetch afresh and link to drives that came in since: "Drive 57 not found" until refresh.
+# A drive the list lacks has it fetched again, once, and the car list with it (that drive
+# can be a new car's first). A drive that really is not there still says so.
+if shutil.which("node"):
+    _js = r"""
+const src=require("fs").readFileSync(process.argv[1],"utf8");
+const grab=n=>src.match(new RegExp("^async function "+n+"\\([\\s\\S]*?\\n(?=//|let |async function |const |function )","m"))[0];
+const loaded={};let DRV=null,viewSeq=0,driveOpen=null,CARS=["a"];const el={innerHTML:""};const $=()=>el,esc=s=>s;
+let drives=[56],cars=["a"],noCars=false,slow=0,asked=[];
+const get=async u=>{asked.push(u);
+  if(u==="api/cars"){if(noCars)throw new Error(u);return cars.slice()}
+  if(u==="api/drives"){const a=drives.map(d=>({drive:d}));if(slow)await new Promise(r=>setTimeout(r,slow));return a}
+  return []};
+const driveDetail=(n,ds)=>{el.innerHTML=(ds.some(d=>d.drive===n)?"drew ":"no ")+n+" cars "+CARS.length};
+const tap=async n=>{asked=[];await driveView(n);
+  console.log(el.innerHTML+" / "+["api/drives","api/cars"].map(u=>asked.filter(a=>a===u).length).join(" "))};
+eval(grab("driveData")+grab("driveOne")+grab("driveView")+`
+(async()=>{await tap("56");
+  drives=[57,56];await tap("57");await tap("56");
+  drives=[1000001,57,56];cars=["a","b"];await tap("1000001");
+  await tap("99");
+  noCars=true;drives.unshift(58);await tap("58");
+  slow=100;drives.unshift(59);const old=driveView("59");await new Promise(r=>setTimeout(r,20));
+  slow=0;await tap("56");await old;console.log(el.innerHTML+" "+driveOpen)})()`);
+"""
+    _o = subprocess.run(["node", "-e", _js, "--", os.path.join(_root, "server", "static", "index.html")],
+                        capture_output=True, text=True, timeout=30)
+    assert _o.stdout.split("\n")[:7] == ["drew 56 cars 1 / 1 0", "drew 57 cars 1 / 1 1", "drew 56 cars 1 / 0 0",
+        "drew 1000001 cars 2 / 1 1", "no 99 cars 2 / 1 1", "drew 58 cars 2 / 1 1", "drew 56 cars 2 / 1 0"], (_o.stdout, _o.stderr[-600:])
+    assert _o.stdout.split("\n")[7] == "drew 56 cars 2 56", (_o.stdout, _o.stderr[-600:])
+print("drive page: a drive newer than the list is looked for again before 'not found'")
 # The same for the finder's Backtest and the full-record search: "test" on one row and then on
 # the next put the first signature's slower answer under the second one's name. Only the test
 # asked for last may answer, and the answer says which signature it is for (as the receiver
