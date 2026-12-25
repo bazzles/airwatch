@@ -248,6 +248,10 @@ int main() {
       const uint8_t BROADCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
       const uint8_t* a1 = addr1 ? addr1 : BROADCAST;
       const uint8_t* a3 = (addr1 && data) ? addr1 : addr2;
+      // A router's extra network on a derived address (02:...) gets an entry only
+      // for a beacon or scan answer of its own: named in somebody else's frame it
+      // has no signature (prefixMatch1 looks at the makers' own prefixes only).
+      const bool tracked1 = addr1 && !(addr1[0] & 0x02);
       if (name && kind == FLEET) {                               // its own fleet name
         suppress(addr2, true, addr2, a1, a3, name, FLEET_TIE_NONE);
         return;
@@ -268,12 +272,12 @@ int main() {
         }
         if (rides == FLEET_FRAME_ALL) {
           suppress(addr2, false, addr2, a1, a3, name, tie);
-          if (addr1) suppress(addr1, false, addr2, a1, a3, nullptr, tie);
+          if (tracked1) suppress(addr1, false, addr2, a1, a3, nullptr, tie);
           return;
         }
       }
       sight(addr2, kind == POLICE_NAME ? POLICE : MAYBE, name);
-      if (addr1) sight(addr1, MINOR, nullptr);                   // named in somebody else's frame
+      if (tracked1) sight(addr1, MINOR, nullptr);                // named in somebody else's frame
     };
     auto hear = [&](const uint8_t* addr2, const uint8_t* addr1, const char* name, int kind = OWN) {
       frame(addr2, addr1, name, kind, addr1 != nullptr);
@@ -719,15 +723,88 @@ int main() {
       check(restarts, 0, "... and its entry is not started afresh once (it was, at every frame)");
     }
     check(alerting(NEXT), true, "... while the router goes on alerting under its name");
-    restarts = 0;                            // 6b: the extra network no longer heard: its old entry holds nobody
-    for (int s = 0; s < 7; ++s) {
-      now += 5000;
-      hear(FIRE, nullptr, "ENGINE-7", FLEET);
-      hear(NEXT, nullptr, "County-Mobile");
-      answer(LAPTOP, nullptr, nullptr);
+    restarts = 0;                            // 6b: the extra network unheard for a while, the laptop still scanning
+    {
+      bool held = true;
+      for (int s = 0; s < 33; ++s) {         // (175 s: under the hold)
+        now += 5000;
+        hear(FIRE, nullptr, "ENGINE-7", FLEET);
+        hear(NEXT, nullptr, "County-Mobile");
+        answer(LAPTOP, nullptr, nullptr);
+        held = held && silencedAs(LAPTOP) == DV;
+      }
+      check(held, true, "the extra network unheard for under three minutes: the laptop stays silenced (it was let go at 30 s)");
+      check(restarts, 0, "... and is not started afresh");
+      for (int s = 0; s < 4; ++s) {
+        now += 5000;
+        hear(FIRE, nullptr, "ENGINE-7", FLEET);
+        hear(NEXT, nullptr, "County-Mobile");
+        answer(LAPTOP, nullptr, nullptr);
+      }
+      check(alerting(LAPTOP), true, "unheard for longer than the hold, the router alerting: the laptop is let go");
+      check(restarts, 1, "... once");
     }
-    check(alerting(LAPTOP), true, "the extra network unheard for 35 s, the router alerting: the laptop is let go");
-    check(restarts, 1, "... once");
+
+    reset();                                 // 6c: the extra network on another radio, on a channel visited rarely:
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);  // heard for a moment every 40 s, everything else every second
+    hear(NEXT, nullptr, "County-Mobile");
+    hear(NEXT_2, nullptr, "County-MDT");
+    hear(LAPTOP, NEXT_2, nullptr);
+    restarts = 0;
+    {
+      bool held = true;
+      for (int s = 1; s <= 600; ++s) {
+        now += 900;
+        hear(FIRE, nullptr, "ENGINE-7", FLEET);
+        hear(NEXT, nullptr, "County-Mobile");
+        if (s % 40 == 0) { hear(NEXT_2, nullptr, "County-MDT"); hear(LAPTOP, NEXT_2, nullptr); }
+        answer(LAPTOP, nullptr, nullptr);
+        held = held && silencedAs(LAPTOP) == DV;
+      }
+      check(held, true, "the extra network heard every 40 s only: the laptop stays silenced between (it alerted 15 times in 10 min)");
+      check(restarts, 15, "... its entry never started afresh (the 15 new encounters are the extra network's own, one per return)");
+      check(alerting(NEXT), true, "... beside its router alerting under its name");
+    }
+
+    reset();                                 // 6d: no beacon of the extra network heard at all, so it has no entry:
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);  // the laptop's own traffic through it holds
+    hear(NEXT, nullptr, "County-Mobile");
+    hear(LAPTOP, NEXT_2, nullptr);
+    check(silencedAs(LAPTOP), DV, "traffic through an extra network that was never heard itself: silenced as derived");
+    check(find(NEXT_2) == nullptr, true, "... and that network has no entry (the board gives one for its own beacon only)");
+    restarts = 0;
+    {
+      bool held = true;
+      for (int s = 0; s < 100; ++s) {
+        now += 800;
+        hear(FIRE, nullptr, "ENGINE-7", FLEET);
+        hear(NEXT, nullptr, "County-Mobile");
+        answer(LAPTOP, nullptr, nullptr);
+        held = held && silencedAs(LAPTOP) == DV;
+        hear(LAPTOP, NEXT_2, nullptr);
+        held = held && silencedAs(LAPTOP) == DV;
+      }
+      check(held, true, "... it stays silenced from frame to frame");
+      check(restarts, 0, "... and is not started afresh once (it was, at every frame: 100 times in 100 s)");
+      for (int s = 0; s < 250; ++s) {        // its traffic stops, its scans go on
+        now += 800;
+        hear(FIRE, nullptr, "ENGINE-7", FLEET);
+        hear(NEXT, nullptr, "County-Mobile");
+        answer(LAPTOP, nullptr, nullptr);
+      }
+      check(alerting(LAPTOP), true, "no traffic through it for longer than the hold: let go beside its alerting router");
+      check(restarts, 1, "... once");
+    }
+
+    reset();                                 // 6e: the address it used comes back alerting: let go at once, as before
+    hear(FIRE, nullptr, "ENGINE-7", FLEET);
+    hear(NEXT, nullptr, nullptr);
+    hear(LAPTOP, NEXT, nullptr);
+    check(silencedAs(LAPTOP), NB, "a laptop on a nameless neighbour of the fleet router: silenced with it");
+    for (Dev& d : cache) if (d.valid && memcmp(d.mac, NEXT, 6) == 0) d.valid = false;   // pushed out of a full cache
+    hear(NEXT, nullptr, "County-Mobile");
+    answer(LAPTOP, nullptr, nullptr);
+    check(alerting(LAPTOP), true, "its router back under its own name: the hold does not keep the laptop silenced");
 
     reset();                                 // the fleet router out of range for half a minute
     hear(FIRE, nullptr, "ENGINE-7", FLEET);

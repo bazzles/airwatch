@@ -249,7 +249,7 @@ template <class D>
 static inline bool fleetSilenceOver(const D* cache, size_t n, const D& d, uint32_t now, uint32_t gapMs,
                                     uint32_t holdMs) {
   if (!d.valid || !d.suppressed) return false;
-  return fleetRiderGone(cache, n, d, now, gapMs) ||
+  return fleetRiderGone(cache, n, d, now, gapMs, holdMs) ||
          fleetGuessOver(d.suppressed, d.rider, d.tiedBy, now - d.guessTiedAt, holdMs);
 }
 

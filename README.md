@@ -120,7 +120,9 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
   is not a fleet's, is not, and neither are the devices that use it: it may be
   the patrol car bought in the same order; one that hides its name, or is an
   extra network on a derived address, is let go about three minutes after the
-  fleet router was last heard), and so
+  fleet router was last heard, and a device using that extra network stays
+  silenced with it for the same three minutes after either was last heard
+  there), and so
   are a few local fleets named from the owner's drives (ambulance reports,
   commercial vehicle fleets, and restaurant backup routers next to a place
   police were seen), labelled "Commercial fleet" or "Business router". A

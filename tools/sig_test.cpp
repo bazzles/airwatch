@@ -188,7 +188,7 @@ int main(int argc, char** argv) {
       const bool known = d != nullptr;
       for (Dev& c : cache)
         if (!d && !c.valid) d = &c;
-      if (!known || (now - d->lastSeen) >= GAP || fleetRiderGone(cache, N, *d, now, GAP)) {
+      if (!known || (now - d->lastSeen) >= GAP || fleetRiderGone(cache, N, *d, now, GAP, 6 * GAP)) {
         const int beeps = known ? d->beeps : 0;
         memset(d, 0, sizeof(*d));
         d->valid = true;

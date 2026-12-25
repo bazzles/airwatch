@@ -605,31 +605,54 @@ static inline void fleetMarkSilenced(D* cache, size_t n, D& d, bool ownFleetName
 // found the fleet router a few serial numbers away, and the rider stayed
 // silenced beside its own alerting router for as long as that one was heard.
 // Heard and not silenced has to be the address the rider used (riderOf). If it
-// is only another network of that router, the rider stays while the one it
-// used is still silenced and heard. A router's extra network on a derived
-// address stays silenced whatever its name (fleetTie) while the router's own
-// address alerts under its name. A laptop on that extra network was "gone" at
-// every frame, by the router's own address, and silenced again by its next
-// data frame, by the extra network: a new encounter each time, with a beep
-// whenever a scan of its own came in between.
+// is only another network of that router, the rider stays while the network
+// it used still holds it. A router's extra network on a derived address stays
+// silenced whatever its name (fleetTie) while the router's own address alerts
+// under its name. A laptop on that extra network was "gone" at every frame, by
+// the router's own address, and silenced again by its next data frame, by the
+// extra network: a new encounter each time, with a beep whenever a scan of its
+// own came in between.
+// The network it used holds it for holdMs (the minutes a guess is held for,
+// FLEET_GUESS_HOLD_MS in airwatch_track.h), counted from the later of two
+// moments: that network's silenced entry was last heard, or the rider last
+// sent traffic through it (riderTiedAt). It was held only while that entry
+// had been heard within gapMs. Two things made that too short:
+//  - the extra network is often on another radio than the router's named
+//    address, on a 5 GHz radar channel that is heard in 10 s only four times
+//    out of ten. Its entry was half a minute old about once a minute, and the
+//    laptop was let go, alerted on its next scan and was silenced again by
+//    its next data frame, time after time.
+//  - the board gives a derived address an entry only for its own beacon or
+//    scan answer, not for being named in a laptop's frame. With no beacon
+//    heard there was no entry, and the laptop was let go at every frame as
+//    before.
+// So the rider's own traffic counts too, and both are given the minutes: the
+// same silence, on the same guess, should not end sooner for the laptop than
+// for the network it uses. It is still let go at once when the address it
+// used is heard and not silenced, and by riderLetGo when the fleet router has
+// gone.
 template <class D>
-static inline bool fleetRiderGone(const D* cache, size_t n, const D& d, uint32_t now, uint32_t gapMs) {
+static inline bool fleetRiderGone(const D* cache, size_t n, const D& d, uint32_t now, uint32_t gapMs,
+                                  uint32_t holdMs) {
   if (!d.valid || !d.suppressed || !d.rider) return false;
   if (fleetRouterSlot(cache, n, d.mac, now, gapMs) >= 0) return false;
-  if (d.tiedBy == FLEET_TIE_NEIGHBOUR || d.tiedBy == FLEET_TIE_DERIVED)
-  {
-    bool usedStillSilenced = false, otherNetworkBack = false;
+  if (d.tiedBy == FLEET_TIE_NEIGHBOUR || d.tiedBy == FLEET_TIE_DERIVED) {
+    bool usedHolds = (now - d.riderTiedAt) < holdMs, otherNetworkBack = false;
     for (size_t i = 0; i < n; ++i) {
       const D& r = cache[i];
-      if (!r.valid || (now - r.lastSeen) >= gapMs) continue;
+      if (!r.valid) continue;
+      const uint32_t unheardMs = now - r.lastSeen;
       if (memcmp(r.mac, d.riderOf, 6) == 0) {
-        if (!r.suppressed) return true;
-        usedStillSilenced = true;
-      } else if (!r.suppressed && macsSurelySameRouter(r.mac, d.riderOf)) {
+        if (r.suppressed) {
+          if (unheardMs < holdMs) usedHolds = true;
+        } else if (unheardMs < gapMs) {
+          return true;
+        }
+      } else if (!r.suppressed && unheardMs < gapMs && macsSurelySameRouter(r.mac, d.riderOf)) {
         otherNetworkBack = true;
       }
     }
-    if (otherNetworkBack && !usedStillSilenced) return true;
+    if (otherNetworkBack && !usedHolds) return true;
   }
   return riderLetGo(now - d.riderTiedAt, fleetRouterSlot(cache, n, d.riderOf, now, gapMs) >= 0, gapMs);
 }
