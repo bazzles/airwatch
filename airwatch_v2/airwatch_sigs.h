@@ -761,6 +761,6 @@ static inline bool watchedOnlyCoalesces(bool joinToTracked) { return !joinToTrac
 // a second for the same sender. Not a join request (association 0x00 /
 // reassociation 0x02): a fire department's laptop searches for its network just
 // before it joins, that search took the slot, and the join, which silences a
-// router that hides its name, was dropped as a repeat (seen with a router on a
+// router that hides its name, was dropped as a repeat (it happens to a router on a
 // derived address, which no static prefix lets through). One per join.
 static inline bool fleetNameCoalesces(uint8_t subtype) { return subtype != 0x00 && subtype != 0x02; }
