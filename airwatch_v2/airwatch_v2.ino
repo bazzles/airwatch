@@ -5296,15 +5296,23 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
       // Rides on a silenced router: not its own fleet name, so no FLEET_SSID.
       const bool ownName = (event.frameType == WIFI_PKT_MGMT &&
                             (event.subtype == 0x08 || event.subtype == 0x05));
-      if (prefixMatch2 || ssidMatch || wpsMatch)
+      // Each address by the frame's tie, but one that has given its own name
+      // by its own tie only, which may be none (fleetRideTie, airwatch_track.h):
+      // a guess about one address of the frame does not silence a named router
+      // at another.
+      const FleetTie tie2 = fleetRideTie(deviceCache, DEVICE_CACHE_SIZE, event.addr2, riderTie, namesItself, now,
+                                         ENCOUNTER_GAP_MS);
+      if ((prefixMatch2 || ssidMatch || wpsMatch) && tie2 != FLEET_TIE_NONE)
         suppressDevice(event.addr2, riderLabel, event, ownName ? ssidText : nullptr,
-                       prefixMatch2 ? REASON_PREFIX_LOW : 0, now, riderTie);
-      if (prefixMatch1) suppressDevice(event.addr1, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now,
-                                       riderTie);
-      if (prefixMatch3) suppressDevice(event.addr3, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now,
-                                       riderTie);
-      if (prefixMatch4) suppressDevice(event.addr4, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now,
-                                       riderTie);
+                       prefixMatch2 ? REASON_PREFIX_LOW : 0, now, tie2);
+      const auto rideAlong = [&](const uint8_t* mac) {
+        const FleetTie t = fleetRideTie(deviceCache, DEVICE_CACHE_SIZE, mac, riderTie, false, now, ENCOUNTER_GAP_MS);
+        if (t != FLEET_TIE_NONE)
+          suppressDevice(mac, riderLabel, event, nullptr, REASON_PREFIX_LOW | REASON_ECHO, now, t);
+      };
+      if (prefixMatch1) rideAlong(event.addr1);
+      if (prefixMatch3) rideAlong(event.addr3);
+      if (prefixMatch4) rideAlong(event.addr4);
       return;
     }
   }

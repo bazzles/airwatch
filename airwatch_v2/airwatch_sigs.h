@@ -565,6 +565,28 @@ static inline FleetFrame fleetFrameRule(D* cache, size_t n, const uint8_t addr2[
   return FLEET_FRAME_ALL;
 }
 
+// A rider goes quiet: does this other entry of the cache go quiet with it?
+// A rider is silenced on its router's word and passes nothing on, so not for
+// a serial number next to its own. Every address a small step away was taken,
+// at the moment the rider went quiet and only then: a patrol car's modem three
+// serial numbers from a fire engine's (one order, shared out) was silenced
+// with it and held for as long as the fire engine's router was heard, beside
+// its own alerting router, if it happened to be heard first. Heard a second
+// later it alerted throughout.
+// Taken along is what is surely the rider's own: its extra network (the same
+// address but for a locally administered first byte). And an address a small
+// step away that has been heard as an access point hiding its name (a beacon
+// or a scan answer with no name in it: the hidden name is kept for it): that
+// is a router whose client radio is the rider, not somebody's laptop, and it
+// has said nothing for itself. One that gave a name of its own is left alone,
+// as it always was (fleetTie).
+// A device needs mac[6] and ssid (what it broadcast, "" for nothing).
+template <class D>
+static inline bool fleetRiderTakesAlong(const D& rider, const D& other) {
+  return macsSurelySameRouter(rider.mac, other.mac) ||
+         (other.ssid[0] != '\0' && !ssidIsAName(other.ssid) && macsAreSiblings(rider.mac, other.mac));
+}
+
 // d is being silenced (or silenced again) on a frame from addr2 to addr1
 // through addr3: is it the fleet's router or a rider, and which router does a
 // rider ride on? ownFleetName: it gave the fleet name, or was joined under it.
@@ -598,6 +620,7 @@ static inline void fleetMarkSilenced(D* cache, size_t n, D& d, bool ownFleetName
     D& o = cache[i];
     if (&o == &d || !o.valid || o.suppressed || o.tier >= policeTier || (now - o.lastSeen) >= gapMs) continue;
     if (!macsAreSiblings(o.mac, d.mac)) continue;
+    if (d.rider && !fleetRiderTakesAlong(d, o)) continue;   // (it stays as it is: not silenced, so not marked)
     o.rider       = d.rider;
     o.riderTiedAt = d.riderTiedAt;
     memcpy(o.riderOf, d.riderOf, 6);
