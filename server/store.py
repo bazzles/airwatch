@@ -210,10 +210,18 @@ BEEP_SQL = "('HIGH','LOW','ECHO')"     # the same, for queries: alerts that made
 # neither led.
 JOURNALED_SQL = ("EXISTS (SELECT 1 FROM alerts a JOIN marks k ON k.id = lines.mark_id "
                  "WHERE a.drive = k.drive AND a.mac = lines.mac AND a.tier IN ('HIGH','LOW','ECHO') AND (k.uptime IS NULL OR a.up IS NULL OR "
-                 "(a.up - 5 <= k.uptime AND (a.ongoing = 'yes' OR k.uptime <= a.up + COALESCE(a.dur, 0) + 90))))")
+                 "(a.up + CASE WHEN a.ch > 14 THEN 3 ELSE 2 END <= k.uptime "
+                 "AND (a.ongoing = 'yes' OR k.uptime <= a.up + COALESCE(a.dur, 0) + 90))))")
 # (90 = MARK_REACH_S: a mark lists what alerted up to that long before it. ongoing: the
 # journal's last word was "still in range", so nothing says when it ended. Not a QUIET
-# row: a quiet-list router is journaled too, and was never on the screen.)
+# row: a quiet-list router is journaled too, and was never on the screen.
+# The 2 and 3: the journal's up= is when the device was first heard, not when it was
+# announced, and a new MAYBE waits out the fleet check first (FLEET_CHECK_GRACE_MS 1 s,
+# 1.6 s on 5 GHz). One first heard inside that wait at the press was not on the screen
+# yet, though it is announced and journaled a moment later; both times are whole
+# seconds, so 2 (3) apart is the least that proves the wait was over. Inside it the line
+# stays "only tracked" for credit, as the newer firmware's shown=no says of the same
+# event, and still counts for the guards.)
 SHOWN_SQL = f"(shown = 1 OR (shown IS NULL AND (beeped IS NOT 0 OR {JOURNALED_SQL})))"
 MAYBE_SHOWN_SQL = "shown IS NOT 0"
 # Strongest first. SQL MAX(tier) compares the words alphabetically ("QUIET" >

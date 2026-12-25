@@ -1419,8 +1419,10 @@ with tempfile.TemporaryDirectory() as d:
 # because the cruiser's own router beside it "was not there". Such a line counts as an
 # alert when the journal has that device's alert around the press; and where a mistake
 # would silence the board or promote the wrong device it counts even without.
+_idirs = []                                # removed when the block is done
 def _interim(tail_cop, journal_cop=True):
     d = tempfile.mkdtemp()
+    _idirs.append(d)
     os.environ["AIRWATCH_DB"] = os.path.join(d, "r4.db")
     day = os.path.join(d, "2026-12-12")
     os.makedirs(day)
@@ -1470,9 +1472,12 @@ assert (_pi["hit"], _pi["hit_silent"]) == (3, 1) and [e["drive"] for e in _pi["s
 assert {r["label"]: r["confirmed"] for r in _si.scorecard()} == {"Cradlepoint GW": 1, "Sierra AirLink": 1}, _si.scorecard()
 with _si.db() as c:
     assert _si._led_police(c) >= {_R, _MU}, _si._led_police(c)             # a guard too: what may have led is kept
+    assert not _si._led_police(c) & {_BUS, _COP}                           # two certainly shown under the lead: neither led
 # the journal's line missing for the second router as well: still two under the lead
 _sj = _interim("beeped=no", journal_cop=False)[0]
 assert [u["mac"] for u in _sj.known_units()] == [] and [e["mac"] for e in _sj.auto_quiet()] == []
+with _sj.db() as c:
+    assert _sj._led_police(c) >= {_BUS, _COP}        # one shown for certain, one that may have been: both are kept from quieting
 # the same drives where the board says the device was only tracked (shown=no): the old
 # answers stand, so the two rules above are what made the difference
 _sk = _interim("beeped=no shown=no")[0]
@@ -1482,6 +1487,67 @@ assert [u["mac"] for u in _sk.known_units()] == [_BUS], _sk.known_units()
 _sl = _interim("beeped=no shown=yes", journal_cop=False)[0]
 assert [e["mac"] for e in _sl.auto_quiet()] == [] and [u["mac"] for u in _sl.known_units()] == []
 assert [l["tracked_only"] for m in _sl.marks() for l in m["alert_lines"]] == [False] * 4
+# What the journal's row has to be before it turns a bare beeped=no into "shown": an alert
+# (not a quiet-list router's QUIET row), around this press (not one from earlier in the
+# drive), and first heard long enough before the press to be out of its fleet-check wait
+# (the journal's up= is when it was first heard; a router heard 1 s before the press is
+# announced just after it, and was not on the screen when the button was pressed).
+# And a line that may have been shown weighs against a known unit at a "nothing there" press.
+def _interim_edges(tail):
+    d = tempfile.mkdtemp()
+    _idirs.append(d)
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "r5.db")
+    day = os.path.join(d, "2026-12-13")
+    os.makedirs(day)
+    U = "00:30:44:76:50:05"
+    mac = {740: "00:30:44:77:60:06", 741: "00:30:44:78:70:07", 742: "00:30:44:79:80:08", 743: "00:30:44:7A:90:09",
+           744: "00:30:44:7B:A0:0A", 745: "00:30:44:7C:B0:0B", 746: "00:30:44:7D:C0:0C"}
+    def al(m, t, lat):
+        return (f'ALERT {m} tier=LOW src=WIFI rssi=-61 ch=6 ago=300ms seen=2 in_range_for=0s {t} '
+                f'label="Cradlepoint GW" best=-61 at={lat:.5f},-75.50000 mph=30 why=[PRF_LO|]\n')
+    def mk(drv, up, saw, typ, alerting, body, lat):
+        return (f'#MARK drive={drv} mark=1 saw={saw} type={typ} uptime={up}s heard=1 obs_dropped=0 '
+                f'time=2026-12-13T10:10:00Z lat={lat:.5f} lon=-75.50000 mph=30 alerting={alerting}\n' + body)
+    def ja(drv, up, m, lat, tier="LOW", ch=6, dur=20):
+        return (f'A drive={drv} up={up} time=2026-12-13T10:09:00Z tier={tier} src=WIFI mac={m} best=-60 ch={ch} '
+                f'dur={dur} seen=9 label="Cradlepoint GW" at={lat:.5f},-75.50000 mph=30 why=[PRF_LO|]\n')
+    # one police press per drive, nothing alerting, one line each; the journal's row differs
+    rows = {740: ja(740, 599, mac[740], 41.0),                 # first heard 1 s before: still waiting out the fleet check
+            741: ja(741, 598, mac[741], 41.1),                 # 2 s before: out of it
+            742: ja(742, 598, mac[742], 41.2, ch=36),          # 5 GHz, 2 s before: its wait is 1.6 s, may not be over
+            743: ja(743, 597, mac[743], 41.3, ch=36),          # 5 GHz, 3 s before: over
+            744: ja(744, 560, mac[744], 41.4, tier="QUIET"),   # a quiet-list router's row: never on the screen
+            745: ja(745, 100, mac[745], 41.5),                 # ended 480 s before the press: another meeting
+            746: ja(746, 480, mac[746], 41.6)}                 # ended 100 s before: a mark reaches back 90 s
+    marks = "".join(mk(dr, 600, "POLICE", "NO_ALERT", "NONE", al(mac[dr], tail, 41.0 + (dr - 740) / 10), 41.0 + (dr - 740) / 10)
+                    for dr in sorted(rows))
+    alerts = "".join(rows.values())
+    # U: alone under the lead at a police press, met again five miles on: a known unit.
+    # Then it is in a "nothing there" mark, with no journal row on that drive.
+    marks += mk(750, 700, "POLICE", "DURING_ALERT", 'LOW lead="Cradlepoint GW"', al(U, "beeped=yes", 40.7), 40.7)
+    alerts += ja(750, 680, U, 40.7, dur=40) + ja(751, 300, U, 40.78, dur=40)
+    marks += mk(752, 400, "NOTHING", "DURING_ALERT", 'LOW lead="Cradlepoint GW"', al(U, tail, 40.9), 40.9)
+    with open(os.path.join(day, "1_drive740_marks.log"), "w") as f:
+        f.write(marks)
+    with open(os.path.join(day, "2_drive740_alerts.log"), "w") as f:
+        f.write(alerts)
+    st = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    st.ingest_all()
+    del os.environ["AIRWATCH_DB"]
+    return st, U
+_se, _U = _interim_edges("beeped=no")
+_me = {m["drive"]: [(l["tracked_only"], l["unheard"]) for l in m["alert_lines"]] for m in _se.marks()}
+assert {d: _me[d] for d in range(740, 747)} == {740: [(True, False)], 741: [(False, True)], 742: [(True, False)],
+                                                743: [(False, True)], 744: [(True, False)], 745: [(True, False)],
+                                                746: [(True, False)]}, _me
+_pe = _se.performance()["miss_why"]                  # 741 and 743 only: the others are not "an alert ended just before"
+assert sum(n for w, n in _pe.items() if w.startswith("just missed")) == 2, _pe
+assert [u["mac"] for u in _se.known_units()] == [], _se.known_units()       # may have been a false alarm: weighs against
+_sf, _U = _interim_edges("beeped=no shown=no")
+assert [l for d in range(740, 747) for l in {m["drive"]: m["alert_lines"] for m in _sf.marks()}[d] if not l["tracked_only"]] == []
+assert [u["mac"] for u in _sf.known_units()] == [_U], _sf.known_units()     # only tracked at "nothing there": no weight
+for _d in _idirs:
+    shutil.rmtree(_d, ignore_errors=True)
 print("marks: an alert shown without a sound is an alert; only shown=no is 'only tracked'")
 # drives that passed a spot: the cells around it give the same answer as measuring every point
 import store as _stm
