@@ -432,6 +432,34 @@ int main(int argc, char** argv) {
     std::printf("capture filter: a join request to a router's extra network passes, nothing else by this rule\n");
   }
 
+  // Capture filter: frames with a fleet's name and nothing else are coalesced,
+  // one a second for the same sender. Not a join request: a fire department's
+  // laptop searches for its network, broadcast, and joins a hidden router on a
+  // derived address 40 ms later.
+  {
+    struct Stamp { uint32_t at = 0; bool used = false; } last;               // one sender's fleet-name slot
+    constexpr uint32_t WINDOW = 1000;                                        // FLEET_COALESCE_MS
+    const auto throttlePass = [&](uint32_t now) {
+      if (last.used && (now - last.at) < WINDOW) return false;
+      last.at   = now;
+      last.used = true;
+      return true;
+    };
+    // the fleet-only branch of the capture filter
+    const auto queued = [&](uint8_t subtype, uint32_t now) {
+      if (!fleetNameFrameWanted(subtype, "HENRICOFIRE")) return false;
+      return !fleetNameCoalesces(subtype) || throttlePass(now);
+    };
+    if (!queued(0x04, 100000)) fail(0, "search for a fire department's network", "queued", "dropped");
+    if (!queued(0x00, 100040)) fail(0, "join request 40 ms after the search", "queued", "coalesced away");
+    if (!queued(0x02, 100080)) fail(0, "rejoin request 80 ms after it", "queued", "coalesced away");
+    if (queued(0x08, 100500)) fail(0, "a beacon within a second of the search", "coalesced", "queued");
+    if (queued(0x05, 100600)) fail(0, "a scan answer within that second", "coalesced", "queued");
+    if (queued(0x04, 100700)) fail(0, "a second search within that second", "coalesced", "queued");
+    if (!queued(0x08, 101100)) fail(0, "... and after a second", "queued", "dropped");
+    std::printf("capture filter: a join request is not coalesced behind a fleet-name search\n");
+  }
+
   // Random locally administered addresses (phones' private addresses, most
   // virtual networks): how often a derived-BSSID match fires. It must stay
   // rare - before match-1's fix the Cradlepoint rule alone matched ~1 in 3,100.
