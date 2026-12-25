@@ -1276,6 +1276,7 @@ assert [(p, _mode[m], _flab[l]) for p, m, l in re.findall(r'\{"([^"]*)",\s*(MATC
     [tuple(t) for t in _fl.FLEET_RULES], "server/fleet.py FLEET_RULES differs from airwatch_match.h"
 assert re.findall(r'"([^"]*)"', _tab("const char* const ignoredSsidExceptions[]").split("{", 1)[1]) == _fl.FLEET_EXCEPTIONS
 assert re.findall(r'"([^"]*)"', _tab("const char* const fleetProofSsidPatterns[]").split("{", 1)[1]) == _fl.FLEET_PROOF
+assert re.findall(r'"([^"]*)"', _tab("const char* const fireSearchPrefixes[]").split("{", 1)[1]) == _fl.FIRE_SEARCH
 _n = 0
 for _line in _read("tools", "fleet_cases.txt").decode().splitlines():
     if not _line.strip() or _line.lstrip().startswith("#"):
@@ -1816,6 +1817,36 @@ for _how in (" ended=fleet", ' ssid="HENRICOFIRE"'):                    # silenc
         os.environ["AIRWATCH_DB"] = os.path.join(d, "ws8.db")
         _st = _ws_store(d, _unit + [("alerts", _far.replace(" at=", _how + " at="))])
         assert _st.known_units() == [], (_how, _st.known_units())
+        del os.environ["AIRWATCH_DB"]
+# A device that searches for a fire department's network is the fire department's: the board
+# logs its MAYBE as QUIET (quiet=fire), and it is no unit either (a unit is announced as POLICE,
+# which lifts that silence). Unless it also searches for a police agency's network, as on the board.
+def _fire_row(names="HenricoFire", quiet=" quiet=fire", mac=_R):
+    _asked = f' asked="{names}"' if names else ""
+    return ("alerts", _ws_alert(3, mac, lat=37.55, label="Govt laptop", ssid="", extra=_asked + quiet)
+            .replace(' ssid=""', "").replace("tier=LOW", "tier=QUIET" if quiet else "tier=LOW"))
+def _fire_seen(probes, mac=_R):
+    return ("seen", "#SEEN drive=3 n=1 uptime=400s lines=1 total=1 lost=0\n"
+            f'WIFI {mac} frames=P ch=6 rssi=-60 secs=3 start=100s dur=10s best_at=105s probes="{probes}"\n')
+def _fire_line(field):
+    return ("marks", "#MARK drive=3 mark=1 saw=AUTO uptime=305s heard=1 phone_shed=0 time=2026-12-03T15:00:05Z\n"
+            f'WIFI {_R} frames=P ch=6 rssi=-60 {field} first=5000ms ago=100ms\n')
+for _case, _more, _want in (
+        ("silenced as a fire department's in the journal", [_fire_row()], []),
+        ("the journal's quiet=fire alone", [_fire_row(names="")], []),
+        ("it asked for HenricoFire (older journal row, no token)", [_fire_row(quiet="")], []),
+        ("HenricoFire the second name it searched for, full record", [_fire_seen("govt|HenricoFire")], []),
+        ("... in a mark's device line", [_fire_line('probes="govt|HenricoFire"')], []),
+        ("... joined", [_fire_line('joined="HenricoFire"')], []),
+        ("fire and a Sheriff's network: still a unit", [_fire_row(), _fire_seen("HenricoFire|Sheriff-Net")], [_R]),
+        ("fire and State Police, asked in the journal", [_fire_row(), _fire_row("VSP-417", quiet="")], [_R]),
+        ("a maker's name is no agency's", [_fire_row(), _fire_seen("IBR900-abc")], []),
+        ("another radio of it is the fire laptop: its silence is its own", [_fire_row(mac="00:30:44:11:22:34")], [_R]),
+        ("quiet=fire only inside a searched name", [_fire_row("x quiet=fire", quiet="")], [_R])):
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        os.environ["AIRWATCH_DB"] = os.path.join(d, "ws8a.db")
+        _st = _ws_store(d, _unit + [("alerts", _far)] + _more)
+        assert [u["mac"] for u in _st.known_units()] == _want, (_case, _st.known_units())
         del os.environ["AIRWATCH_DB"]
 # Known units, per router as well. A patrol car's two radios under the lead are one device that
 # led (they were two that "cannot be told apart", so a dual-band hotspot never became a unit from
