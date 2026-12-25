@@ -4713,13 +4713,17 @@ static void journalAlert(const TrackedDevice& d, uint32_t now, bool ongoing, con
 // Before a deliberate reboot: alerts still in range would otherwise never
 // reach the journal (they are written once they have gone quiet).
 [[maybe_unused]] static void journalFlushOngoing() {
+  if (!maintActive) seenFlushAll(millis(), "reboot");   // home / road mode closed it on the way in
+  // The time is read after that write, not before: the write runs the detector
+  // between its pieces, and a device heard there has a lastSeen after an
+  // earlier now (inRangeAtRestart, airwatch_checkpoint.h). Nothing below runs
+  // the detector.
   const uint32_t now = millis();
-  if (!maintActive) seenFlushAll(now, "reboot");   // home / road mode closed it on the way in
   for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
     TrackedDevice& d = deviceCache[i];
     if (d.valid && !d.journaled && !d.suppressed && d.announcedTier != TIER_NONE) {
       d.journaled = true;
-      journalAlert(d, now, (now - d.lastSeen) < PRESENCE_TIMEOUT_MS);
+      journalAlert(d, now, inRangeAtRestart(now, d.lastSeen, PRESENCE_TIMEOUT_MS));
     }
   }
 }

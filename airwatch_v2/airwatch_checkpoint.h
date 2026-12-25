@@ -76,6 +76,17 @@ static inline bool comebackLineDue(uint32_t now, uint32_t firstSeen, uint32_t la
   return since >= gap;
 }
 
+// Before a restart the board asks for itself, every alert not yet in the journal
+// gets its line: was this one still in range (ongoing=yes) or had it gone quiet?
+// now must be read after the full record's last block is written, and the
+// comparison is signed all the same: that write runs the detector between its
+// pieces, which stamps a device it hears with a time after a now read before
+// the write. Unsigned, that read as 49 days of silence, and the body camera
+// still next to the car was written as an alert that had ended.
+static inline bool inRangeAtRestart(uint32_t now, uint32_t lastSeen, uint32_t presenceMs) {
+  return static_cast<int32_t>(now - lastSeen) < static_cast<int32_t>(presenceMs);
+}
+
 // The full record: write the devices still in range and the waiting block now?
 // lastAt: the last time this was done (0 = not yet this drive).
 static inline bool seenStopDue(uint32_t now, uint32_t stopSince, uint32_t lastAt) {

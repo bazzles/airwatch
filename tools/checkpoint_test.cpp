@@ -120,6 +120,22 @@ int main() {
     check(n >= 12 && n <= 21, true, "an hour of comebacks while parked: still a dozen or so lines");
   }
 
+  // before a restart: still in range, or gone quiet? (8 s is the board's PRESENCE_TIMEOUT_MS)
+  {
+    constexpr uint32_t P = 8 * S, W = 0xFFFFFFFFu;
+    check(inRangeAtRestart(T, T - 2 * S, P), true, "restart: heard 2 s ago is still in range");
+    check(inRangeAtRestart(T, T - P + 1, P), true, "restart: just inside the 8 s");
+    check(inRangeAtRestart(T, T - P, P), false, "restart: silent for 8 s has gone quiet");
+    check(inRangeAtRestart(T, T - 600 * S, P), false, "restart: silent for ten minutes");
+    // the full record's block is written first, with the detector running in
+    // between: a device heard then has a lastSeen after a now read before it
+    check(inRangeAtRestart(T, T + 350, P), true, "restart: heard during the block write is in range, not 49 days silent");
+    check(inRangeAtRestart(T, T + 20 * S, P), true, "restart: ... however long that write took");
+    check(inRangeAtRestart(W - 100, 250, P), true, "restart: heard during the write, across the wrap");
+    check(inRangeAtRestart(3 * S, W - 2 * S, P), true, "restart: heard 5 s ago across the wrap");
+    check(inRangeAtRestart(7 * S, W - 2 * S, P), false, "restart: silent 9 s across the wrap");
+  }
+
   // the full record
   check(seenStopDue(T + 4 * S, T, 0), false, "full record: stopped 4 s");
   check(seenStopDue(T + 5 * S, T, 0), true, "full record: stopped 5 s");
