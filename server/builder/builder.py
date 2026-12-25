@@ -252,19 +252,16 @@ def scrub(text, secrets):
     return text
 
 
-class Failed(RuntimeError):
-    """A command that failed. Reads as before, with the end of what it printed;
-    .whole has all of it, for build_target to take the secrets out of before
-    cutting: a password lying across the cut kept its second half."""
-    def __init__(self, what, output):
-        super().__init__(f"{what} failed:\n{output[-1500:]}")
-        self.whole = f"{what} failed:\n{output}"
-
-
-def run(*cmd, cwd=None, timeout=1800):
+def run(*cmd, cwd=None, timeout=1800, secrets=None):
+    """secrets: the secrets.h the command was given. Its values are taken out of
+    what the command printed BEFORE that is cut to its last 1,500 characters: a
+    password lying across the cut kept its second half."""
     p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
     if p.returncode != 0:
-        raise Failed(" ".join(cmd[:3]), p.stdout + p.stderr)
+        output = p.stdout + p.stderr
+        if secrets is not None:
+            output = scrub(output, secrets)
+        raise RuntimeError(f"{' '.join(cmd[:3])} failed:\n{output[-1500:]}")
     return p.stdout.strip()
 
 
@@ -417,14 +414,14 @@ def build_target(t, secrets):
     with open(os.path.join(sketch, "build_id.h"), "w", encoding="utf-8") as f:
         f.write(f'#define AIRWATCH_BUILD "{build}"\n')
     try:
-        run("arduino-cli", "compile", "--fqbn", t["fqbn"], *t["flags"], "--output-dir", out_dir, sketch)
+        run("arduino-cli", "compile", "--fqbn", t["fqbn"], *t["flags"], "--output-dir", out_dir, sketch,
+            secrets=secrets if t["secrets"] else b"")
         with open(os.path.join(out_dir, f"{sketch_dir}.ino.bin"), "rb") as f:
             image = f.read()
         if not image or len(image) > t["slot"]:
             raise RuntimeError(f"firmware is {len(image)} bytes; a slot holds {t['slot']}")
     except Exception as e:
-        # the whole output, cut only once the secrets are out of it
-        why = scrub(getattr(e, "whole", str(e)), secrets if t["secrets"] else b"")[-1500:]
+        why = scrub(str(e), secrets if t["secrets"] else b"")[-1500:]
         status("failed", out, build=build, chip=t["chip"], error=why)
         log(f"{t['name']}: build {build} FAILED - it keeps the previous one\n{why}")
         return False

@@ -1966,10 +1966,13 @@ with tempfile.TemporaryDirectory() as d:
         _bm.run("sh", os.path.join(d, "fails.sh"))
         raise AssertionError("the command should have failed")
     except RuntimeError as _e:
-        assert _tok not in str(_e) and _tok[-20:] in str(_e) and len(str(_e)) < 1600      # as read elsewhere: its end
-        _why = _bm.scrub(getattr(_e, "whole", str(_e)), f'#define UPLOAD_TOKEN "{_tok}"\n'.encode())[-1500:]
-        assert _tok[-20:] not in _why and "abcdef" not in _why, _why[:80]
-    assert 'getattr(e, "whole", str(e))' in open(_bs.origin, encoding="utf-8").read()    # build_target reads all of it
+        assert _tok not in str(_e) and _tok[-20:] in str(_e) and len(str(_e)) < 1600      # without the secrets: its end, as before
+    try:
+        _bm.run("sh", os.path.join(d, "fails.sh"), secrets=f'#define UPLOAD_TOKEN "{_tok}"\n'.encode())
+        raise AssertionError("the command should have failed")
+    except RuntimeError as _e:
+        assert _tok[-20:] not in str(_e) and "abcdef" not in str(_e) and len(str(_e)) < 1600, str(_e)[:80]
+    assert 'secrets=secrets if t["secrets"] else b"")' in open(_bs.origin, encoding="utf-8").read()   # the compile is run that way
     _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
 print("cars: own drive ranges, renumbered on arrival, per-car drive sync and builds, labels, delete, builder")
