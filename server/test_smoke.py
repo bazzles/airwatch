@@ -264,8 +264,10 @@ with tempfile.TemporaryDirectory() as d:
             got += piece
             if rate and b"\r\n\r\n" in got and len(got.split(b"\r\n\r\n", 1)[1]) >= len(_big):
                 break
-            if rate and len(got) / rate > _ti.time() - t0:
-                _ti.sleep(len(got) / rate - (_ti.time() - t0))
+            if rate:                            # the clock is read once: a second reading could make the wait negative
+                ahead = len(got) / rate - (_ti.time() - t0)
+                if ahead > 0:
+                    _ti.sleep(ahead)
         c.close()
         return got.split(b"\r\n\r\n", 1)[1], _ti.time() - t0
     _body, _took = _slow_get("/firmware?board=c5&have=old1.0c0c", 400_000)
