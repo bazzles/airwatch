@@ -127,30 +127,82 @@ def log(msg):
     print(f"{now().replace('T', ' ')} {msg}", flush=True)
 
 
+# Bare words in a #define that are no secret: replacing "true" or "default"
+# all through the compiler's output would leave it unreadable.
+_PLAIN_WORDS = frozenset(
+    "true false nullptr NULL HIGH LOW auto bool break case char class const continue default define "
+    "delete double else enum error extern float inline long namespace note operator private protected "
+    "public return short signed sizeof static struct switch template this throw typedef typename "
+    "union unsigned using virtual void volatile warning while".split())
+_NUMBER = re.compile(r"[-+]?(0[xX][0-9a-fA-F]+|(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?)[uUlLfF]*")
+
+
+def _plain(value, names):
+    """A bare value that gives nothing away: a number, a keyword, another
+    setting's name or a constant written in capitals (LED_BUILTIN)."""
+    return bool(_NUMBER.fullmatch(value) or value in _PLAIN_WORDS or value in names
+                or re.fullmatch(r"[A-Z_][A-Z0-9_]*", value))
+
+
 def scrub(text, secrets):
     """Compiler output without what secrets.h holds: an error in a line that
     uses a setting quotes that line, or the macro's expansion, and this text
     goes to status.json, the review page, the MCP server and the container's
     log. Every quoted value of 4 characters or more is replaced by its name,
-    and so is each entry of a list (6 or more)."""
-    for m in re.finditer(rb'^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)[ \t]+(.*)$', secrets or b"", re.M):
-        name = m.group(1).decode("ascii", "replace")
-        for v in re.findall(rb'"((?:[^"\\]|\\.)*)"', m.group(2)):
-            for value in {v, v.replace(b'\\"', b'"').replace(b"\\\\", b"\\")}:
-                value = value.decode("utf-8", "replace")
-                if len(value) >= 4:
-                    text = text.replace(value, f"<{name}>")
-                # a list (QUIET_ROUTERS: address@place; ...) may be quoted in part
-                for part in re.split(r"[;@\s]+", value):
-                    if len(part) >= 6 and part != value:
-                        text = text.replace(part, f"<{name}>")
+    and so is each entry of a list (6 or more).
+
+    A value written wrongly is a value all the same, and it is the one the
+    compiler quotes, because the mistake is what stops the build: a password
+    with its closing quote left off, in single quotes, or with no quotes at
+    all. So what is left of a #define once its well-formed "..." are taken out
+    is replaced as well, without its stray quote. Call this with the whole
+    output and cut it afterwards: a value cut in two no longer matches."""
+    defines = list(re.finditer(rb'^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)[ \t]+(.*)$', secrets or b"", re.M))
+    names = {m.group(1).decode("ascii", "replace") for m in defines}
+    hide = []                                  # (value, name, a bare word?)
+    for m in defines:
+        name, rest = m.group(1).decode("ascii", "replace"), m.group(2).rstrip(b"\r")
+        hide += [(v, name, False) for v in re.findall(rb'"((?:[^"\\]|\\.)*)"', rest)]
+        left = re.sub(rb'"(?:[^"\\]|\\.)*"', b" ", rest).strip()
+        head = re.split(rb"//|/\*", left, maxsplit=1)[0].strip()
+        if b'"' in head or b"'" in head:
+            # A quote with no partner (or single quotes): to the compiler the text
+            # runs to the end of the line, through anything that looks like a
+            # comment ("http://...), so that is taken too; and the part before
+            # the comment by itself, for a short password with a real comment after.
+            for v in (left, head):
+                v = v[1:] if v[:1] in b"\"'" else v
+                v = v[:-1] if v[-1:] in b"\"'" else v
+                hide.append((v.strip(), name, False))
+        else:
+            hide.append((head, name, True))
+    hide.sort(key=lambda h: -len(h[0]))        # the longest first: a shorter one may be part of it
+    for raw, name, bare in hide:
+        for value in {raw, raw.replace(b'\\"', b'"').replace(b"\\\\", b"\\")}:
+            value = value.decode("utf-8", "replace")
+            if len(value) >= 4 and not (bare and _plain(value, names)):
+                text = text.replace(value, f"<{name}>")
+            # a list (QUIET_ROUTERS: address@place; ...) may be quoted in part
+            for part in re.split(r"[;@\s]+", value):
+                part = part.strip("\"'") if bare else part
+                if len(part) >= 6 and part != value and not (bare and _plain(part, names)):
+                    text = text.replace(part, f"<{name}>")
     return text
+
+
+class Failed(RuntimeError):
+    """A command that failed. Reads as before, with the end of what it printed;
+    .whole has all of it, for build_target to take the secrets out of before
+    cutting: a password lying across the cut kept its second half."""
+    def __init__(self, what, output):
+        super().__init__(f"{what} failed:\n{output[-1500:]}")
+        self.whole = f"{what} failed:\n{output}"
 
 
 def run(*cmd, cwd=None, timeout=1800):
     p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
     if p.returncode != 0:
-        raise RuntimeError(f"{' '.join(cmd[:3])} failed:\n{(p.stdout + p.stderr)[-1500:]}")
+        raise Failed(" ".join(cmd[:3]), p.stdout + p.stderr)
     return p.stdout.strip()
 
 
@@ -289,7 +341,8 @@ def build_target(t, secrets):
         if not image or len(image) > t["slot"]:
             raise RuntimeError(f"firmware is {len(image)} bytes; a slot holds {t['slot']}")
     except Exception as e:
-        why = scrub(str(e), secrets if t["secrets"] else b"")[-1500:]
+        # the whole output, cut only once the secrets are out of it
+        why = scrub(getattr(e, "whole", str(e)), secrets if t["secrets"] else b"")[-1500:]
         status("failed", out, build=build, chip=t["chip"], error=why)
         log(f"{t['name']}: build {build} FAILED - it keeps the previous one\n{why}")
         return False

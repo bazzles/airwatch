@@ -726,16 +726,23 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def sent_token(self):
+        """X-AirWatch-Token as the bytes that were sent. The header arrives as
+        text read one byte per character (Latin-1), so the two bytes the board
+        sends for an "é" in the token are two characters here; written out as
+        UTF-8 they became four, and a token with such a letter was refused on
+        every request. Back to the bytes, and those are compared."""
+        return self.headers.get("X-AirWatch-Token", "").encode("latin-1", "replace")
+
     def token_ok(self, what):
-        got = self.headers.get("X-AirWatch-Token", "")
-        # as bytes: compare_digest() raises on a str with a non-ASCII letter, and a
-        # token or password with one ("é") answered every request with an error
-        if TOKEN and hmac.compare_digest(got.encode("utf-8", "surrogateescape"), TOKEN.encode("utf-8")):
+        got, want = self.sent_token(), TOKEN.encode("utf-8")
+        # as bytes: compare_digest() raises on a str with a non-ASCII letter
+        if TOKEN and hmac.compare_digest(got, want):
             return True
         # Lengths only, never the tokens. A shorter token here usually means
         # docker compose ate a "$..." part: write $ as $$ in the compose file.
         log(f"refused {what} from {self.client_address[0]}: bad token "
-            f"(got {len(got)} characters, expected {len(TOKEN)})")
+            f"(got {len(got)} bytes, expected {len(want)})")
         self.reply(403, "bad token")
         return False
 
@@ -1214,7 +1221,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(403, "the image holds the passwords: not served without a token set (AIRWATCH_TOKEN)")
             return False
         want = TOKEN.encode("utf-8")
-        got = [self.headers.get("X-AirWatch-Token", "").encode("utf-8", "surrogateescape")]
+        got = [self.sent_token()]
         h = self.headers.get("Authorization", "")
         if h.startswith("Basic "):
             try:

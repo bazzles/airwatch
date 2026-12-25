@@ -531,7 +531,9 @@ How it works underneath:
   the receiver downloads into `data/vendors/` and refreshes monthly.
 - Everything is indexed in `data/airwatch.db` (SQLite). The raw uploads stay the
   source of truth: delete the database and it is rebuilt from them on the next
-  start.
+  start. A damaged one is rebuilt the same way without being asked, when the
+  receiver starts or when an upload runs into the damage (once per run; if the
+  new one is damaged too, the log says so and the uploads are still kept).
 - The raw files are listed at `/files`.
 - A firmware download from the page always needs a credential, also on an
   open page: the image holds your Wi-Fi passwords and the upload token. With a

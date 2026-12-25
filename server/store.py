@@ -20,7 +20,8 @@ import time
 import fleet
 import logparse
 
-SCHEMA_VERSION = 15   # 15: notes are kept by file and line, not by their text
+SCHEMA_VERSION = 16   # 16: a position is both halves or neither (rows with half of one are read again)
+# 15: notes are kept by file and line, not by their text
 # (the full record's table, seen, is new in the same layout: created on start, nothing to rebuild)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -827,11 +828,24 @@ class Store:
         self.vendors = vendors
         self.log = log
         self.lock = threading.Lock()
+        self._conn_cv = threading.Condition()
+        self._open = 0                    # connections open right now (db)
+        self._rebuilding = False          # the index file is being replaced: db() waits
+        self._rebuilt = False             # ... which happens once per run (_rebuild)
         v, damaged = None, ""
         if os.path.exists(self.path):
             c = sqlite3.connect(self.path)
             try:
                 v = c.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
+                # The first page being readable says nothing about the rest: one
+                # damaged page in a table further in passed the line above and
+                # stopped the start a moment later. This reads every page once
+                # (a second or so per gigabyte), and what it cannot see - damage
+                # that arrives later, or inside an index - is caught where the
+                # index is written (_rebuild).
+                bad = c.execute("PRAGMA quick_check(1)").fetchone()
+                if not bad or bad[0] != "ok":
+                    damaged = " ".join(str(bad[0] if bad else "no answer to the check").split())[:200]
             except sqlite3.OperationalError:
                 pass
             except sqlite3.DatabaseError as e:
@@ -844,31 +858,88 @@ class Store:
             finally:
                 c.close()
             if damaged:
-                for suffix in ("", "-wal", "-shm"):
-                    if os.path.exists(self.path + suffix):
-                        os.remove(self.path + suffix)
+                self._remove()
                 log(f"index: {os.path.basename(self.path)} is damaged ({damaged}), rebuilding from the uploads")
-            if v and int(v[0]) != SCHEMA_VERSION:   # older layout: rebuild from the raw files
-                for suffix in ("", "-wal", "-shm"):   # WAL sidecars must go with it
-                    if os.path.exists(self.path + suffix):
-                        os.remove(self.path + suffix)
+            elif v and int(v[0]) != SCHEMA_VERSION:   # older layout: rebuild from the raw files
+                self._remove()
                 log(f"index: format changed (v{v[0]} -> v{SCHEMA_VERSION}), rebuilding from the uploads")
-        with self.db() as c:
-            c.execute("PRAGMA journal_mode=WAL")      # readers don't wait for an upload being indexed
-            c.execute("PRAGMA synchronous=NORMAL")
-            c.executescript(SCHEMA)
-            c.execute("INSERT OR REPLACE INTO meta VALUES('schema', ?)", (str(SCHEMA_VERSION),))
+        self._create()
+
+    def _remove(self):
+        for suffix in ("", "-wal", "-shm"):       # WAL sidecars must go with it
+            if os.path.exists(self.path + suffix):
+                os.remove(self.path + suffix)
+
+    def _create(self):
+        """The tables, in a new file or one that has them. Its own connection,
+        not db(): this also runs while db() is holding everyone else back."""
+        c = sqlite3.connect(self.path, timeout=30)
+        try:
+            with c:
+                c.execute("PRAGMA journal_mode=WAL")      # readers don't wait for an upload being indexed
+                c.execute("PRAGMA synchronous=NORMAL")
+                c.executescript(SCHEMA)
+                c.execute("INSERT OR REPLACE INTO meta VALUES('schema', ?)", (str(SCHEMA_VERSION),))
+        finally:
+            c.close()
 
     @contextlib.contextmanager
     def db(self):
         """A connection that commits (or rolls back) and is always closed."""
-        c = sqlite3.connect(self.path, timeout=30)
-        c.row_factory = sqlite3.Row
+        with self._conn_cv:
+            self._conn_cv.wait_for(lambda: not self._rebuilding)
+            self._open += 1
         try:
-            with c:
-                yield c
+            c = sqlite3.connect(self.path, timeout=30)
+            c.row_factory = sqlite3.Row
+            try:
+                with c:
+                    yield c
+            finally:
+                c.close()
         finally:
-            c.close()
+            with self._conn_cv:
+                self._open -= 1
+                self._conn_cv.notify_all()
+
+    @staticmethod
+    def _is_damage(e):
+        """SQLite saying the file itself is broken ("database disk image is
+        malformed", "file is not a database"). Exactly this class: locked, full
+        or a disk error is an OperationalError and a broken rule an
+        IntegrityError - both are kinds of DatabaseError, and after either the
+        index may be healthy and is kept."""
+        return type(e) is sqlite3.DatabaseError
+
+    def _rebuild(self, why):
+        """The index turned out damaged while running: a new one from the
+        uploads, as at a start. Once per run - a disk that damages the new one
+        too is not mended by building a third - and True when it was done now.
+        The old file goes only when no connection is left on it: one closing
+        afterwards would tidy away the write-ahead file by its name, which by
+        then is the new index's."""
+        with self.lock:                       # nothing is being written
+            if self._rebuilt:
+                return False
+            self._rebuilt = True
+            with self._conn_cv:
+                self._rebuilding = True       # nobody new comes in; those inside finish
+                self._conn_cv.wait_for(lambda: self._open == 0, 30)
+            try:
+                self.log(f"index: {os.path.basename(self.path)} is damaged ({why}), rebuilding from the uploads")
+                self._remove()
+                self._create()
+            except (OSError, sqlite3.Error) as e:
+                self.log(f"index: could not rebuild it: {type(e).__name__}: {e}")
+            finally:
+                with self._conn_cv:
+                    self._rebuilding = False
+                    self._conn_cv.notify_all()
+        with self._cache_lock:                # every cached answer came from the old one
+            self._gen += 1
+        n = sum(self.ingest(path) for path in self._uploads())
+        self.log(f"index: rebuilt from {n} upload file(s)")
+        return True
 
     # ---------------- ingest ----------------
     @staticmethod
@@ -906,14 +977,28 @@ class Store:
         with self._cache_lock:
             return (self._gen, getattr(self.vendors, "version", 0))
 
+    def _uploads(self):
+        return sorted(glob.glob(os.path.join(self.data, "*", "*.log")), key=self._file_time)
+
     def ingest_all(self):
         n = 0
-        for path in sorted(glob.glob(os.path.join(self.data, "*", "*.log")), key=self._file_time):
+        for path in self._uploads():
             n += self.ingest(path)             # never raises: one unreadable file must not stop the start
         if n:
             self.log(f"index: read {n} new upload file(s)")
-        with self.lock, self.db() as c:          # an index built before the repair existed
-            fixed = self.repair_quiet_labels(c)
+        try:
+            with self.lock, self.db() as c:      # an index built before the repair existed
+                fixed = self.repair_quiet_labels(c)
+        except sqlite3.DatabaseError as e:
+            # Damage the check at the start did not see, on a page this reads:
+            # it used to end the start here, at every start. The new index
+            # needs no repair (each file's labels were put right as it was read);
+            # if it could not be made, the receiver still runs and takes uploads.
+            if not self._is_damage(e):
+                raise
+            fixed = 0
+            if not self._rebuild(str(e)):
+                self.log(f"index: still damaged after rebuilding it ({e}): is the disk it is on failing?")
         if fixed:
             self.log(f"index: {fixed} quiet alert(s) given their own label back (was \"{QUIET_PLACEHOLDER}\")")
             with self._cache_lock:
@@ -991,9 +1076,21 @@ class Store:
         """Reads one upload file into the index. Returns 1 if it was new. A file
         that cannot be read is logged and listed in self.unread (the board has
         already deleted its copy, so this must be seen), and is tried again at
-        the next start: the file itself is kept either way."""
+        the next start: the file itself is kept either way. If it is the index
+        that is damaged, not the file, the index is rebuilt and the file read
+        again: it used to be acknowledged to the board and left out, with
+        every later one."""
         try:
-            n = self._ingest(path)
+            try:
+                n = self._ingest(path)
+            except sqlite3.DatabaseError as e:
+                if not self._is_damage(e):
+                    raise
+                # True: this file went in with all the others, and the line
+                # below finds it there. False: someone else rebuilt it, perhaps
+                # just now and before this file was on the list - once more.
+                self._rebuild(str(e))
+                n = self._ingest(path)
         except Exception as e:
             first = path not in self.unread
             self.unread[path] = f"{type(e).__name__}: {e}"

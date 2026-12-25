@@ -10,6 +10,7 @@ Alert journal:
   A drive=.. up=.. time=.. tier=.. src=.. mac=.. best=.. ... at=lat,lon mph=.. why=[..]
 """
 import datetime
+import math
 import re
 
 _KV = re.compile(r'(\w+)=("([^"]*)"|\[[^\]]*\]|\S+)')
@@ -36,10 +37,13 @@ def _int(v, default=None):
 
 
 def _float(v, default=None):
+    """A finite number, or default: float() also reads "nan" and "inf", and
+    neither is a speed or half of a position."""
     try:
-        return float(v)
+        f = float(v)
     except (TypeError, ValueError):
         return default
+    return f if math.isfinite(f) else default
 
 
 def _ms(v):
@@ -49,11 +53,24 @@ def _ms(v):
     return _int(str(v).rstrip("ms"))
 
 
+def _pos(lat, lon):
+    """A position is both halves or nothing. A line cut inside its position
+    ("at=40.64222," or a header ending "lat=40.64214 lon=-") used to be stored
+    as a latitude with no longitude; every analysis asks only whether there is
+    a latitude, so that one row stopped the journal, the map and the quiet list
+    for good. A half that is no place on earth is damage of the same kind. (A
+    cut that leaves a shorter number that still reads, "at=40.64222,-7", puts
+    one point in the wrong place: one damaged line, as anywhere else.)"""
+    lat, lon = _float(lat), _float(lon)
+    if lat is None or lon is None or abs(lat) > 90 or abs(lon) > 180:
+        return None, None
+    return lat, lon
+
+
 def _latlon(at):
     if not at or "," not in at:
         return None, None
-    a, b = at.split(",", 1)
-    return _float(a), _float(b)
+    return _pos(*at.split(",", 1))
 
 
 def _timeline(v):
@@ -93,12 +110,13 @@ def parse_marks(text):
         if line.startswith("#MARK") or line.startswith("#SAMPLE"):
             d = kv(line)
             sample = line.startswith("#SAMPLE")   # background sample: no button, saw=AUTO
+            lat, lon = _pos(d.get("lat"), d.get("lon"))
             cur = {
                 "drive": _int(d.get("drive")), "mark": _int(d.get("n" if sample else "mark")),
                 "saw": "AUTO" if sample else d.get("saw"), "type": d.get("type"),
                 "uptime": _int(str(d.get("uptime", "")).rstrip("s")),
                 "heard": _int(d.get("heard")), "time": d.get("time"),
-                "lat": _float(d.get("lat")), "lon": _float(d.get("lon")), "mph": _speed(d),
+                "lat": lat, "lon": lon, "mph": _speed(d),
                 "alerting": d.get("alerting"), "lead": d.get("lead") or d.get("last_lead"),
                 "last_alert": d.get("last_alert"), "followup_of": _int(d.get("followup_of")),
                 "header": line, "lines": [],
