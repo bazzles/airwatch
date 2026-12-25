@@ -1200,6 +1200,11 @@ with tempfile.TemporaryDirectory() as d:
                 'WIFI 00:11:22:70:00:02 frames=B ch=6 rssi=-66 secs=5 start=1500s dur=10s best_at=1504s ssid="PatrolNet-7" at=40.58000,-75.50000 mph=30\n')
     with open(os.path.join(day, "4_drive500_homelog.log"), "w") as f:
         f.write("drive=500 joined\ndrive=501 joined\ndrive=502 waiting\ndrive=503 joined\ndrive=505 left\ndrive=1000500 joined\n")
+    with open(os.path.join(day, "5_drive501_resets.log"), "w") as f:
+        f.write("drive=501 time=2026-12-10T11:00:00Z panic (crash) | task=loopTask\n"
+                "drive=502 time=2026-12-10T11:30:00Z brownout (power dipped)\n"
+                "drive=1000501 time=2026-12-10T11:00:00Z panic (crash) | task=other car\n"
+                "drive=1000000 time=2026-12-10T11:00:00Z watchdog | the next car's first boot\n")
     sx = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
     sx.ingest_all()
     # known police units: U was the only ANNOUNCED alert under the lead (T was only tracked); F was
@@ -1238,8 +1243,13 @@ with tempfile.TemporaryDirectory() as d:
     # not the ones between (501, 503), a boot after one of those (502) or another car's
     _ex = sx.export([500, 504])
     assert "drive=500 joined" in _ex and "drive=505 left" in _ex, _ex[-300:]
-    assert not any(x in _ex for x in ("drive=501", "drive=502", "drive=503", "drive=1000500")), _ex[-300:]
+    assert not any(x in _ex for x in ("drive=501 joined", "drive=502", "drive=503", "drive=1000500", "drive=1000501")), _ex[-300:]
     assert "drive=501 joined" in sx.export([501]) and "drive=502 waiting" in sx.export([501])
+    # ... but how drive 500 ended is written by the boot after it (501), which drove on after the
+    # crash and is a drive of its own: that one line comes along, 501's home Wi-Fi lines do not
+    assert "drive=501 time=2026-12-10T11:00:00Z panic (crash)" in _ex and "drive=502 time=" not in _ex, _ex[-300:]
+    assert "brownout" in sx.export([501]) and "panic" in sx.export([501])
+    assert "watchdog" not in sx.export([999999]) and "panic" not in sx.export([503])  # the next car's range is not "the boot after"
     # finder: the device heard at the police press of drive 500 passed again 15 minutes later on
     # that drive is not "elsewhere"; the same name on another drive is
     _f = {(c["type"], c["value"]): c for c in sx.finder()["candidates"]}
@@ -1253,6 +1263,45 @@ with tempfile.TemporaryDirectory() as d:
     sx.forget_drive(501)
     with sx.db() as c:
         assert c.execute("SELECT COUNT(*) FROM seen_track WHERE drive = 501").fetchone()[0] == 0
+    del os.environ["AIRWATCH_DB"]
+# The same two rules in the places the store above does not reach. A device only ever
+# tracked (beeped=no) at presses on two drives: not a repeat device, not a fixed one
+# to quiet, not the device that "led" a police press, not the band a detection is
+# counted under. And drives WITHOUT a full record: the police press's own device in
+# a later 3-minute sample of that drive is not "elsewhere"; on another drive it is.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "r3.db")
+    day = os.path.join(d, "2026-12-11")
+    os.makedirs(day)
+    _T, _A = "00:30:44:71:00:01", "00:30:44:71:00:02"
+    def _hd(tag, drv, mark, up, rest):
+        return (f'{tag} drive={drv} {"n" if tag == "#SAMPLE" else "mark"}={mark} {rest} uptime={up}s heard=1 obs_dropped=0 '
+                f'time=2026-12-11T{drv - 590:02d}:{up // 60:02d}:00Z lat=40.60000 lon=-75.60000 mph=30 ')
+    def _tl(mac, beeped, label="Cradlepoint R1900"):
+        return (f'ALERT {mac} tier=LOW src=WIFI rssi=-61 ch=6 ago=500ms seen=9 in_range_for=40s beeped={beeped} '
+                f'label="{label}" best=-61 at=40.60000,-75.60000 mph=30 why=[PRF_LO|]\n')
+    def _wl(mac):
+        return f'WIFI {mac} frames=B ch=6 rssi=-60 secs=8 ago=500ms first=9000ms ssid="PatrolNet-8"\n'
+    with open(os.path.join(day, "1_drive600_marks.log"), "w") as f:
+        f.write(_hd("#MARK", 600, 1, 600, "saw=POLICE type=DURING_ALERT") + 'alerting=LOW lead="Cradlepoint R1900"\n'
+                + _wl("00:11:22:71:00:01") + _tl(_T, "no")
+                + _hd("#MARK", 601, 1, 600, "saw=POLICE type=DURING_ALERT") + 'alerting=LOW lead="Sierra AirLink"\n'
+                + _tl(_T, "no") + _tl(_A, "yes", "Sierra AirLink")
+                + _hd("#MARK", 602, 1, 600, "saw=POLICE type=DURING_ALERT") + 'alerting=LOW lead="Sierra AirLink"\n'
+                + _tl(_A, "yes", "Sierra AirLink"))
+    with open(os.path.join(day, "2_drive600_samples.log"), "w") as f:
+        f.write(_hd("#SAMPLE", 600, 1, 1800, "type=NO_ALERT") + "alerting=NONE\n" + _wl("00:11:22:71:00:01")
+                + _hd("#SAMPLE", 601, 1, 1800, "type=NO_ALERT") + "alerting=NONE\n" + _wl("00:11:22:71:00:02"))
+    sy = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    sy.ingest_all()
+    assert [e["mac"] for e in sy.repeat()["alerting"]] == [_A], sy.repeat()["alerting"]
+    assert [f["mac"] for f in sy.fixed()] == [_A], sy.fixed()
+    with sy.db() as c:
+        assert sy._led_police(c) == {_A}                 # at drive 600 the lead's only line was the tracked one
+    _py = sy.performance()
+    assert (_py["hit"], _py["hits_by_band"]) == (3, {"2.4 GHz": 2}), _py     # 600: detected by the mark's type, no device to count
+    _fy = {(c["type"], c["value"]): c for c in sy.finder()["candidates"]}[("Network name", "PatrolNet-8")]
+    assert (_fy["police_marks"], _fy["base_hits"]) == (1, 1), _fy
     del os.environ["AIRWATCH_DB"]
 # drives that passed a spot: the cells around it give the same answer as measuring every point
 import store as _stm
@@ -1273,7 +1322,8 @@ for _i in range(60):
     _h5 = set(range(0, 40, 2))
     _p5 = {x for x in _br if x in _fx["drives"] or x in _h5}
     assert _stm.Store._heard_of_passed(_fx, (_gr, _h5, {_fx["mac"]}), 300) == (set(_fx["drives"]) & _p5, _p5), _i
-print("review server II: follow-ups, tracked-only lines, weaker EARLIER evidence, unheard detections, journal and export by drive, finder's own devices, passes")
+print("review server II: follow-ups, tracked-only lines (also for repeat, fixed, lead and band), weaker EARLIER evidence, unheard detections, "
+      "journal and export by drive (with how the drive ended), finder's own devices with and without a full record, passes")
 # Deleting a drive or a mark from the review page. A drive that ended without
 # a sync is uploaded during the next one, in a file named after that one, so
 # deletion goes by the drive number in each record, not by file name: drive

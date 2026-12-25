@@ -2937,12 +2937,19 @@ class Store:
         # 3 and 40 came with the home Wi-Fi lines of the 36 drives between them,
         # and the five after a drive were included even when they were drives of
         # their own that nobody asked for.
+        # The crash / power-dip line is different: the board writes it in the boot
+        # AFTER the one that ended badly, under that boot's number. After a crash on
+        # the road that boot carries on driving and is a drive of its own, so
+        # stopping at the next real drive dropped the one line that says why the
+        # drive asked for ended. That next number's restart lines are taken as well
+        # (only those: its home Wi-Fi and arrival lines are its own).
         wanted = set(drives)
         for d in drives:
             for n in range(d + 1, d + 6):
                 if n in real or n // CAR_SPAN != d // CAR_SPAN:      # the next real drive, or another car's range
                     break
                 wanted.add(n)
+        ended = wanted | {d + 1 for d in drives if (d + 1) // CAR_SPAN == d // CAR_SPAN}
         extra = []
         for kind, title in (("homelog", "home Wi-Fi log (why it joined / waited / left)"),
                             ("arrival", "arrivals home (timing)"), ("resets", "crashes / power dips")):
@@ -2953,7 +2960,7 @@ class Store:
                         with open(os.path.join(self.data, day, fn), encoding="utf-8", errors="replace") as f:
                             for line in f.read().splitlines():
                                 m = re.match(r"drive=(\d+)", line)
-                                if m and int(m.group(1)) in wanted and line not in had:
+                                if m and int(m.group(1)) in (ended if kind == "resets" else wanted) and line not in had:
                                     had.add(line)
                                     rows.append(line)
             if rows:

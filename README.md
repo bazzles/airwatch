@@ -561,6 +561,12 @@ How it works underneath:
   with commas; `.example.org` for every name under it). With a password set
   none of this applies: the other site has no password to send. The boards'
   uploads, updates and quiet list use the token and are not checked.
+  **When updating an open install:** if you open the page under a name with a
+  dot that is not one of the above (your own domain, a reverse proxy that
+  passes its public name on, a VPN's `host.tailnet.example` name), it answers
+  "403" until that name is in `AIRWATCH_HOSTS`. The same goes for the MCP
+  server below when its `AIRWATCH_URL` uses such a name: its requests are the
+  page's.
 - The board's own Marks tab links here, since after each upload it only holds
   what's new.
 
