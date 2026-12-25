@@ -2147,8 +2147,10 @@ static void startEncounter(TrackedDevice& d, const uint8_t mac[6], uint32_t now)
   // the slot's last encounter, before it is cleared: its strongest signal counts as "before"
   // (not of one whose beep was held back: it was never heard, and counting it
   // moved the bar up a little each pass, so a device coming closer in steps
-  // smaller than the margin was never heard at all)
-  if (d.valid && d.announcedTier != TIER_NONE && !d.hushed) beepEncounterBest(beepMemory, d.mac, d.bestRssi);
+  // smaller than the margin was never heard at all; nor of one that ended still
+  // waiting for a louder sound to finish)
+  if (d.valid && beepBarAtEnd(d.announcedTier != TIER_NONE, d.hushed, d.soundPending, d.sounded))
+    beepEncounterBest(beepMemory, d.mac, d.bestRssi);
 #if ENABLE_MARK_LOG
   // The slot is being reused (evicted from a full cache, or after a long
   // stall): an alert in it that never reached the journal goes there now.
@@ -2869,7 +2871,8 @@ static void alertTick(uint32_t now) {
     }
 #endif
     if (!d.valid || d.suppressed || d.tier == TIER_NONE) continue;
-    if (hushCheck && !d.hushed && d.announcedTier != TIER_NONE) beepEncounterBest(beepMemory, d.mac, d.bestRssi);
+    if (hushCheck && beepBarWhileHeard(d.announcedTier != TIER_NONE, d.hushed, d.soundPending))
+      beepEncounterBest(beepMemory, d.mac, d.bestRssi);
     if ((now - d.lastSeen) >= PRESENCE_TIMEOUT_MS) continue;
     if (!timeReached(now, d.holdUntil)) {              // still in fleet-check grace
       // waiting for its beacon name: the most recently heard one gets tracked

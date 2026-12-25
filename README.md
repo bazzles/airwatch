@@ -84,8 +84,9 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
   it `hushed=stopped` and the review page says "no beep". It beeps anyway when
   it is 10 dB stronger than before (getting closer), when it beeped somewhere
   else, when it first appears while you are moving, and when there is no GPS
-  fix. A beep held back is checked again every second while the device is
-  heard: it sounds after all if the device gets that much closer, or comes
+  fix. A beep still waiting for a louder sound to finish has not been heard,
+  so it does not count as "before". A beep held back is checked again every
+  second while the device is heard: it sounds after all if the device gets that much closer, or comes
   along with you for 1,000 ft. A MINOR tick never holds back a MAYBE. POLICE
   is never held back: its beep and its heartbeat work as always, and one that
   went out of range (8 s silent) and is back within half a minute plays its
