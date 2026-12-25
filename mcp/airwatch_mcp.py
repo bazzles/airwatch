@@ -159,10 +159,20 @@ def worth(l):
 
 
 # ---------------- tools ----------------
+def builds_failed(fw):
+    """The builder's failures, in one list: the main board's, each helper's and each
+    extra car's (a second car's failed build used to be in no answer at all)."""
+    rows = [("main board", fw.get("builder")), ("Bluetooth board", fw.get("builder_bt")), ("5 GHz board", fw.get("builder_c5"))]
+    rows += [(f"car {k}", st) for k, st in sorted((fw.get("builder_cars") or {}).items())]
+    return [{"what": what, "build": st.get("build"), "at": st.get("at"), "error": st.get("error")}
+            for what, st in rows if isinstance(st, dict) and st.get("result") in ("failed", "error")]
+
+
 def t_overview():
     s, fw = get("api/summary"), get("api/firmware")
     aq = get("api/autoquiet")
-    return {"summary": s, "firmware": fw, "capture_health_latest": per_car(get("api/drops"), 5),
+    return {"summary": s, "firmware": fw, "builds_failed": builds_failed(fw),
+            "capture_health_latest": per_car(get("api/drops"), 5),
             "resets_latest": get("api/resets")[:10], "home_wifi_log_latest": get("api/homelog")[:10],
             "auto_quiet": len(aq.get("auto", [])), "le_sites": len(aq.get("sites", [])),
             "kept_alerting": aq.get("keep", []), "quiet_by_hand": len(get("api/quiet"))}
@@ -305,7 +315,8 @@ def t_export(drives, max_chars=None):
 
 INT = {"type": "integer"}
 TOOLS = [
-    ("overview", t_overview, "Start here: totals, firmware (built vs on the board), latest capture health, "
+    ("overview", t_overview, "Start here: totals, firmware (built vs on the board; builds_failed lists any build "
+     "that failed, each extra car's included), latest capture health, "
      "crashes / power dips, home Wi-Fi decisions, and how many routers / LE sites are quieting themselves.", {}),
     ("list_drives", t_drives, "Recent drives, newest first: when, how long, POLICE / MAYBE alerts, marks.",
      {"limit": INT}),

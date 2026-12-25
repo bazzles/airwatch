@@ -10,9 +10,10 @@ on:
     paths:
       - "server/builder/**"
       - ".github/workflows/builder-image.yml"
-  pull_request:                       # build only (amd64), nothing published
+  pull_request:                       # tests, then build only (amd64), nothing published
     paths:
       - "server/builder/**"
+      - ".github/workflows/builder-image.yml"
   workflow_dispatch:
 
 permissions:
@@ -20,12 +21,28 @@ permissions:
   packages: write
 
 jobs:
-  build:
+  # The image was published after a syntax check alone. The server tests cover
+  # the builder too (a car's settings on top of secrets.h, no secrets in build
+  # errors, the Bluetooth board's chip, the toolchain versions matching the
+  # firmware check): nothing is built or published unless they pass.
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check the script
-        run: python3 -m py_compile server/builder/builder.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and smoke-test the server and the builder
+        working-directory: server
+        run: |
+          python -m py_compile *.py builder/builder.py ../mcp/airwatch_mcp.py
+          python test_smoke.py
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
       - uses: docker/setup-qemu-action@v3      # lets it build for ARM (Raspberry Pi) too
       - uses: docker/setup-buildx-action@v3

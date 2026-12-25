@@ -4,10 +4,11 @@ Mark log:
   #MARK drive=.. mark=.. saw=POLICE|NOTHING type=DURING_ALERT|NO_ALERT ...
   WIFI <mac> frames=.. ch=.. rssi=.. ... ssid=".." ...   (heard in the 30 s window)
   BLE  <mac> addr=public|random rssi=.. ... cid=.. svc=.. name=".." adv=..
-  ALERT|EARLIER <mac> tier=.. src=.. rssi=.. label=".." at=lat,lon mph=.. why=[..]
+  ALERT|EARLIER <mac> tier=.. src=.. rssi=.. beeped=yes|no shown=yes|no label=".." at=lat,lon mph=.. why=[..]
   #NOTE drive=.. mark=.. saw=.. text=".."
 Alert journal:
-  A drive=.. up=.. time=.. tier=.. src=.. mac=.. best=.. ... at=lat,lon mph=.. why=[..]
+  A drive=.. up=.. time=.. tier=.. src=.. mac=.. best=.. ... at=lat,lon mph=..
+    [hushed=stopped] [sound=off] why=[..]
 """
 import datetime
 import math
@@ -146,6 +147,14 @@ def parse_marks(text):
                 "secs": _int(d.get("secs")), "first_ms": _ms(d.get("first")), "ago_ms": _ms(d.get("ago")),
                 "addr": d.get("addr"), "adv": d.get("adv"),
                 "alerted": d.get("alerted"), "tier": d.get("tier"), "src": d.get("src"),
+                # ALERT / EARLIER lines. shown=: was it on the screen as an alert (yes), or only
+                # tracked so far (no: still waiting out the fleet check, a quiet-list router,
+                # a silenced fleet)? beeped=: did a jingle or heartbeat really play for it.
+                # An alert can be shown and not heard: its beep held back while stopped, a car
+                # that sounds only POLICE, the board muted. None on WIFI / BLE lines and in
+                # older logs (beeped= came first and meant "announced" then; see store.SHOWN_SQL).
+                "beeped": {"yes": True, "no": False}.get(d.get("beeped")),
+                "shown": {"yes": True, "no": False}.get(d.get("shown")),
                 "label": _label(d.get("label")), "why": d.get("why"),
                 "at_lat": lat, "at_lon": lon, "at_mph": _speed(d) if d.get("at") else None,
                 "tl": _timeline(d.get("tl")), "from": _latlon(d.get("from")), "to": _latlon(d.get("to")),
@@ -246,5 +255,8 @@ def parse_alerts(text):
             "from": _latlon(d.get("from")), "to": _latlon(d.get("to")),
             "moved": _int(d.get("moved")), "cluster": d.get("cluster") == "yes",
             "asked": d.get("asked"), "wps": d.get("wps"), "raw": line,
+            # shown and logged, but its sound was held back: stopped where it had beeped
+            # already (hushed=stopped), or this car sounds only some alerts (sound=off)
+            "hushed": d.get("hushed") == "stopped", "sound_off": d.get("sound") == "off",
         })
     return out

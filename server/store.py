@@ -20,7 +20,8 @@ import time
 import fleet
 import logparse
 
-SCHEMA_VERSION = 18   # 18 (16 and 17 are taken by another open change): a position is both halves or neither (rows with half of one are read again)
+SCHEMA_VERSION = 18   # 18: a position is both halves or neither (rows with half of one are read again)
+# 17: shown= of a mark's alert lines. 16: their beeped=, hushed= / sound= of the journal; where drives went
 # 15: notes are kept by file and line, not by their text
 # (the full record's table, seen, is new in the same layout: created on start, nothing to rebuild)
 SCHEMA = """
@@ -35,7 +36,7 @@ CREATE TABLE IF NOT EXISTS lines(
   ssid TEXT, name TEXT, cid TEXT, svc TEXT, wps TEXT, vie TEXT, frames TEXT, peer TEXT,
   secs INT, first_ms INT, addr TEXT, adv TEXT, alerted TEXT, tier TEXT, src TEXT, label TEXT,
   why TEXT, at_lat REAL, at_lon REAL, at_mph REAL, ago_ms INT, tl TEXT,
-  from_lat REAL, from_lon REAL, to_lat REAL, to_lon REAL, probes TEXT, joined TEXT, fp TEXT, net TEXT, apch INT, hidden INT, raw TEXT);
+  from_lat REAL, from_lon REAL, to_lat REAL, to_lon REAL, probes TEXT, joined TEXT, fp TEXT, net TEXT, apch INT, hidden INT, raw TEXT, beeped INT, shown INT);
 CREATE INDEX IF NOT EXISTS lines_mac ON lines(mac);
 CREATE INDEX IF NOT EXISTS lines_mark ON lines(mark_id);
 CREATE INDEX IF NOT EXISTS lines_kind ON lines(kind, tier);
@@ -51,7 +52,7 @@ CREATE TABLE IF NOT EXISTS alerts(
   best INT, ch INT, dur INT, seen INT, label TEXT, ssid TEXT, lat REAL, lon REAL, mph REAL,
   muted INT, ongoing TEXT, ended TEXT, why TEXT, tl TEXT,
   from_lat REAL, from_lon REAL, to_lat REAL, to_lon REAL, moved INT, cluster INT, asked TEXT, wps TEXT, raw TEXT,
-  UNIQUE(drive, up, mac));
+  hushed INT, sound_off INT, UNIQUE(drive, up, mac));
 CREATE INDEX IF NOT EXISTS alerts_mac ON alerts(mac);
 CREATE INDEX IF NOT EXISTS alerts_drive ON alerts(drive);
 CREATE INDEX IF NOT EXISTS alerts_tier ON alerts(tier);
@@ -63,7 +64,16 @@ CREATE TABLE IF NOT EXISTS seen(
   UNIQUE(drive, kind, mac, start));
 CREATE INDEX IF NOT EXISTS seen_mac ON seen(mac);
 CREATE INDEX IF NOT EXISTS seen_drive ON seen(drive);
+-- Where each drive went, from the full record: its positions rounded to about
+-- 100 m, once each (a few hundred rows a drive instead of thousands). Kept as
+-- the record is read (SEEN_TRACK_FILL), so "which drives passed this spot" (the
+-- automatic quiet list, LE sites) no longer reads the whole record after every upload.
+CREATE TABLE IF NOT EXISTS seen_track(drive INT, la REAL, lo REAL, PRIMARY KEY(drive, la, lo)) WITHOUT ROWID;
 """
+SEEN_TRACK_FILL = ("INSERT OR IGNORE INTO seen_track(drive, la, lo) "
+                   "SELECT DISTINCT drive, ROUND(lat, 3), ROUND(lon, 3) FROM seen WHERE lat IS NOT NULL{0} "
+                   "UNION SELECT DISTINCT drive, ROUND(from_lat, 3), ROUND(from_lon, 3) FROM seen "
+                   "WHERE from_lat IS NOT NULL{0}")
 
 SEEN_COLS = ("drive", "kind", "mac", "start", "dur", "best_at", "t0", "best", "secs", "ch", "apch", "frames",
              "ssid", "name", "addr", "cid", "svc", "adv", "wps", "vie", "fp", "net", "peer", "probes", "joined",
@@ -177,6 +187,45 @@ PLACE_PRIOR = 10
 JUST_MISSED_S = 30
 ALERT_TIERS = ("HIGH", "LOW", "ECHO")
 BEEP_SQL = "('HIGH','LOW','ECHO')"     # the same, for queries: alerts that made a sound
+# Was a mark's ALERT / EARLIER line an alert on the screen? The board also writes the
+# devices it is only tracking so far (matched, still waiting out the fleet check, never
+# shown or heard), with the tier they would get - and those were counted as alerts: as
+# confirmations and false alarms on the Scorecard, as evidence for a known police unit,
+# as "an alert ended just before the press". What the line says, by firmware:
+#   shown=yes|no        it was / was not on the screen. The answer, when it is there.
+#   beeped= alone       first it meant "announced" (yes: shown). Then, for a short while
+#                       before shown= came, "a jingle or heartbeat really played": no is
+#                       written both for a device only tracked and for an alert that was
+#                       shown without sound (its beep held back while stopped, a car that
+#                       sounds only POLICE, the board muted, a second MAYBE within 1.5 s of
+#                       another). The line alone cannot tell those apart; the journal can,
+#                       because the board journals only what it announced.
+#   neither             the oldest logs: counts as shown, as before.
+# Two tests, because the two mistakes do not cost the same.
+# SHOWN_SQL: it was shown, as far as can be told (a bare beeped=no needs the journal's
+# row for that device around the press). For giving credit: a confirmation, a false
+# alarm, evidence for a known unit, "it alerted".
+# MAYBE_SHOWN_SQL: it cannot be ruled out (a bare beeped=no counts: the journal's row
+# is missing when the power went before it was written). For the guards, where leaving
+# out a shown alert makes the board quieter or promotes the wrong device: what was
+# alerting at a police press is never quieted; with two devices under the lead label,
+# neither led.
+JOURNALED_SQL = ("EXISTS (SELECT 1 FROM alerts a JOIN marks k ON k.id = lines.mark_id "
+                 "WHERE a.drive = k.drive AND a.mac = lines.mac AND a.tier IN ('HIGH','LOW','ECHO') AND (k.uptime IS NULL OR a.up IS NULL OR "
+                 "(a.up + CASE WHEN a.ch > 14 THEN 3 ELSE 2 END <= k.uptime "
+                 "AND (a.ongoing = 'yes' OR k.uptime <= a.up + COALESCE(a.dur, 0) + 90))))")
+# (90 = MARK_REACH_S: a mark lists what alerted up to that long before it. ongoing: the
+# journal's last word was "still in range", so nothing says when it ended. Not a QUIET
+# row: a quiet-list router is journaled too, and was never on the screen.
+# The 2 and 3: the journal's up= is when the device was first heard, not when it was
+# announced, and a new MAYBE waits out the fleet check first (FLEET_CHECK_GRACE_MS 1 s,
+# 1.6 s on 5 GHz). One first heard inside that wait at the press was not on the screen
+# yet, though it is announced and journaled a moment later; both times are whole
+# seconds, so 2 (3) apart is the least that proves the wait was over. Inside it the line
+# stays "only tracked" for credit, as the newer firmware's shown=no says of the same
+# event, and still counts for the guards.)
+SHOWN_SQL = f"(shown = 1 OR (shown IS NULL AND (beeped IS NOT 0 OR {JOURNALED_SQL})))"
+MAYBE_SHOWN_SQL = "shown IS NOT 0"
 # Strongest first. SQL MAX(tier) compares the words alphabetically ("QUIET" >
 # "LOW" > "HIGH"), which showed the wrong one: use this instead.
 TIER_RANK = {"HIGH": 5, "LOW": 4, "ECHO": 3, "QUIET": 2, "SILENCED": 1}
@@ -226,6 +275,7 @@ SINCE_START_S = 120
 SINCE_START_MIN_S = 300
 SEEN_WINDOW_S = 30        # the finder's baseline unit from the full record: as long as a press covers
 SEEN_PRESS_GAP_S = 300    # windows this close to a police / not-sure press are not "elsewhere"
+MARK_REACH_S = 90         # a mark lists what alerted up to this long before it (the board's MARK_EARLIER_MS)
 CAR_SPAN = 1_000_000      # drive numbers here: car index x this + the car's own number (receiver.py)
 
 
@@ -509,18 +559,27 @@ ENCOUNTER_GAP_S = 120
 
 
 def encounters(marks):
-    """mark id -> encounter key. Background samples are each their own."""
-    out, last = {}, {}
+    """mark id -> encounter key. Background samples are each their own.
+    A follow-up joins the press it follows (followup_of = that mark's number) when
+    both say the same thing. It used to join the last press with the same answer
+    on the drive, however long ago: "nothing there", then a follow-up "police" a
+    moment later, was counted as part of a police sighting an hour earlier."""
+    out, last, by_no = {}, {}, {}
     for m in sorted(marks, key=lambda m: (m["drive"], m["uptime"] or 0, m["mark"])):
         if m["saw"] == "AUTO":
             out[m["id"]] = ("s", m["id"])
             continue
         k = (m["drive"], m["saw_effective"])
         prev = last.get(k)
-        same = prev and (m["followup_of"] or (m["uptime"] is not None and prev[0] is not None
-                                              and m["uptime"] - prev[0] <= ENCOUNTER_GAP_S))
-        key = prev[1] if same else ("e", m["id"])
+        of = by_no.get((m["drive"], m["followup_of"])) if m["followup_of"] is not None else None
+        if of and of[0] == m["saw_effective"]:
+            key = of[1]
+        elif prev and m["uptime"] is not None and prev[0] is not None and m["uptime"] - prev[0] <= ENCOUNTER_GAP_S:
+            key = prev[1]
+        else:
+            key = ("e", m["id"])
         last[k] = (m["uptime"], key)
+        by_no[(m["drive"], m["mark"])] = (m["saw_effective"], key)
         out[m["id"]] = key
     return out
 
@@ -1038,6 +1097,7 @@ class Store:
             if alerts_where:
                 n += c.execute(f"DELETE FROM alerts WHERE {alerts_where}", args).rowcount
                 n += c.execute(f"DELETE FROM seen WHERE {alerts_where}", args).rowcount   # a whole drive: its full record
+                c.execute(f"DELETE FROM seen_track WHERE {alerts_where}", args)
             n += c.execute(f"DELETE FROM notes WHERE {notes_where}", nargs).rowcount
             # a file the deletion left empty was removed: no longer counted as read
             c.executemany("DELETE FROM files WHERE path = ?", [(p,) for p in emptied])
@@ -1149,6 +1209,8 @@ class Store:
                 c.executemany(f"INSERT INTO seen({cols}) VALUES({','.join('?' * len(SEEN_COLS))}) "
                               f"ON CONFLICT(drive, kind, mac, start) DO UPDATE SET {upd} "
                               f"WHERE excluded.dur >= seen.dur", rows)
+                for part in _parts(sorted({r[0] for r in rows})):          # where these drives went (seen_track)
+                    c.execute(SEEN_TRACK_FILL.format(f" AND drive IN ({_qs(part)})"), part * 2)
             elif kind in ("marks", "samples"):
                 marks, notes = logparse.parse_marks(text)
                 for m in marks:
@@ -1165,8 +1227,8 @@ class Store:
                     c.executemany(
                         "INSERT INTO lines(mark_id,kind,mac,rssi,best,ch,ssid,name,cid,svc,wps,vie,frames,peer,"
                         "secs,first_ms,addr,adv,alerted,tier,src,label,why,at_lat,at_lon,at_mph,ago_ms,tl,"
-                        "from_lat,from_lon,to_lat,to_lon,probes,joined,fp,net,apch,hidden,raw) "
-                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        "from_lat,from_lon,to_lat,to_lon,probes,joined,fp,net,apch,hidden,raw,beeped,shown) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         [(mid, l["kind"], l["mac"], l["rssi"], l["best"], l["ch"], l["ssid"], l["name"],
                           l["cid"], l["svc"], l["wps"], l["vie"], l["frames"], l["peer"], l["secs"],
                           l["first_ms"], l["addr"], l["adv"], l["alerted"], l["tier"], l["src"], l["label"],
@@ -1175,7 +1237,9 @@ class Store:
                           "|".join(l["probes"]) if l["probes"] else None,
                           "|".join(l["joined"]) if l["joined"] else None,
                           None if bad_ie else l["fp"], l["net"], l["apch"],
-                          0 if bad_ie else int(l["hidden"]), l["raw"])
+                          0 if bad_ie else int(l["hidden"]), l["raw"],
+                          None if l["beeped"] is None else int(l["beeped"]),
+                          None if l["shown"] is None else int(l["shown"]))
                          for l in m["lines"]])
                 c.executemany("INSERT OR IGNORE INTO notes(drive,mark,saw,text,raw,src,line) VALUES(?,?,?,?,?,?,?)",
                               [(n["drive"], n["mark"], n["saw"], n["text"], n["raw"], path, n["line"])
@@ -1184,13 +1248,13 @@ class Store:
                 c.executemany(
                     # REPLACE: an alert journaled again (it came back, or rose to HIGH) keeps its latest line
                     "INSERT OR REPLACE INTO alerts(drive,up,time,tier,src,mac,best,ch,dur,seen,label,ssid,"
-                    "lat,lon,mph,muted,ongoing,ended,why,tl,from_lat,from_lon,to_lat,to_lon,moved,cluster,asked,wps,raw) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "lat,lon,mph,muted,ongoing,ended,why,tl,from_lat,from_lon,to_lat,to_lon,moved,cluster,asked,wps,raw,"
+                    "hushed,sound_off) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     [(a["drive"], a["up"], a["time"], a["tier"], a["src"], a["mac"], a["best"], a["ch"],
                       a["dur"], a["seen"], a["label"], a["ssid"], a["lat"], a["lon"], a["mph"],
                       int(a["muted"]), a["ongoing"], a["ended"], a["why"],
                       json.dumps(a["tl"]) if a["tl"] else None, *a["from"], *a["to"], a["moved"],
-                      int(a["cluster"]), a["asked"], a["wps"], a["raw"])
+                      int(a["cluster"]), a["asked"], a["wps"], a["raw"], int(a["hushed"]), int(a["sound_off"]))
                      for a in logparse.parse_alerts(text)])
             c.execute("INSERT INTO files VALUES(?,?,?,?)", (path, kind, os.path.getsize(path), time.time()))
             self.repair_quiet_labels(c)       # this upload's quiet rows, or older ones it now has a label for
@@ -1445,9 +1509,13 @@ class Store:
         with self.db() as c:
             out = []
             alerts, notes = {}, {}
-            for l in c.execute("SELECT mark_id, kind, mac, tier, label, ssid, rssi, best FROM lines WHERE kind IN "
-                               "('ALERT','EARLIER') ORDER BY kind, best DESC"):
+            for l in c.execute(f"SELECT mark_id, kind, mac, tier, label, ssid, rssi, best, beeped, {SHOWN_SQL} AS was_shown "
+                               "FROM lines WHERE kind IN ('ALERT','EARLIER') ORDER BY kind, best DESC"):
                 d = dict(l)
+                # (a QUIET or silenced line says by its tier why it was not an alert: neither flag)
+                alert, shown, beeped = d["tier"] in ALERT_TIERS, d.pop("was_shown"), d.pop("beeped")
+                d["tracked_only"] = alert and not shown          # matched, not announced yet: never shown or heard
+                d["unheard"] = alert and bool(shown) and beeped == 0   # on the screen, no sound
                 alerts.setdefault(d.pop("mark_id"), []).append(d)
             for n in c.execute("SELECT drive, mark, saw, text FROM notes ORDER BY rowid"):
                 notes.setdefault((n["drive"], n["mark"]), []).append({"saw": n["saw"], "text": n["text"]})
@@ -1474,8 +1542,8 @@ class Store:
                 "AND mac IN (SELECT mac FROM lines WHERE mark_id=?) AND mark_id != ? GROUP BY mac",
                 (mark_id, mark_id))}
             lines = []
-            for l in c.execute("SELECT * FROM lines WHERE mark_id=? ORDER BY kind IN ('ALERT','EARLIER') DESC, "
-                               "COALESCE(best, rssi) DESC", (mark_id,)):
+            for l in c.execute(f"SELECT *, {SHOWN_SQL} AS was_shown FROM lines WHERE mark_id=? "
+                               "ORDER BY kind IN ('ALERT','EARLIER') DESC, COALESCE(best, rssi) DESC", (mark_id,)):
                 l = _decode(dict(l))
                 l["vendor"] = self.vendor(l["mac"], l["cid"], l["adv"])
                 l["ms_device"] = ble_ms_device(l["adv"]) if (l["cid"] or "").upper() == "0006" else ""
@@ -1484,6 +1552,9 @@ class Store:
                 l["first_at"] = iso_minus(m["time"], l["first_ms"])
                 l["since_start"] = since_start(l["first_ms"], m["uptime"])   # came with you
                 l["last_at"] = iso_minus(m["time"], l["ago_ms"])
+                alert, shown = l["kind"] in ("ALERT", "EARLIER") and l["tier"] in ALERT_TIERS, l.pop("was_shown")
+                l["tracked_only"] = alert and not shown
+                l["unheard"] = alert and bool(shown) and l["beeped"] == 0
                 l.pop("raw", None)
                 lines.append(l)
             m["lines"] = lines
@@ -1597,16 +1668,28 @@ class Store:
                 if p:
                     l["sibling_of"] = {"mac": p["mac"], "ssid": p["ssid"]}
 
+    def journal(self, drive=None):
+        """The alert journal, newest first, and the devices that alerted on several
+        drives. drive: that drive's alerts only (the page's drive view and the MCP
+        server ask for one drive; they used to be sent every alert ever logged and
+        pick theirs out). One drive is quick and not kept: a copy per drive looked
+        at would push the slow analyses out of the cache."""
+        return self._journal_all() if drive is None else self._journal(drive)
+
     @cached
-    def journal(self):
+    def _journal_all(self):
+        return self._journal(None)
+
+    def _journal(self, drive):
         with self.db() as c:
-            rows = [_decode(dict(r)) for r in c.execute("SELECT * FROM alerts ORDER BY time DESC, drive DESC, up DESC")]
+            where, args = ("WHERE drive = ? ", (drive,)) if drive is not None else ("", ())
+            rows = [_decode(dict(r)) for r in c.execute(f"SELECT * FROM alerts {where}ORDER BY time DESC, drive DESC, up DESC", args)]
             for r in rows:
                 r["vendor"] = self.vendor(r["mac"])
                 r["end"] = iso_plus_s(r["time"], r["dur"])
                 # its new-alert beep was held back: stopped where it had beeped already (newer firmware)
-                r["hushed"] = " hushed=stopped" in (r.get("raw") or "")
-                r["sound_off"] = " sound=off" in (r.get("raw") or "")      # that car only sounds sure things
+                r["hushed"] = bool(r["hushed"])
+                r["sound_off"] = bool(r["sound_off"])      # that car only sounds sure things
                 r.pop("raw", None)
             self._summarise(rows)
             freq = [dict(r) for r in c.execute(
@@ -1701,6 +1784,7 @@ class Store:
                 heard.append(r)
         for a in alerts:
             a.pop("raw", None)
+            a["hushed"], a["sound_off"] = bool(a["hushed"]), bool(a["sound_off"])
             a["vendor"] = self.vendor(mac)
         if alerts:
             self._summarise(alerts)
@@ -1767,7 +1851,7 @@ class Store:
             for a in c.execute(f"SELECT mac, drive, label, ssid, tier FROM alerts WHERE tier IN {BEEP_SQL}"):
                 dev(a["mac"], a["label"], a["ssid"], a["tier"])["drives"].setdefault(a["drive"], set())
             for l in c.execute(f"SELECT mark_id, mac, label, ssid, tier FROM lines WHERE kind IN ('ALERT','EARLIER') "
-                               f"AND tier IN {BEEP_SQL}"):
+                               f"AND tier IN {BEEP_SQL} AND {SHOWN_SQL}"):
                 m = marks.get(l["mark_id"])
                 if m:
                     dev(l["mac"], l["label"], l["ssid"], l["tier"])["drives"].setdefault(m["drive"], set()).add(m["kind"])
@@ -1844,7 +1928,7 @@ class Store:
         with self.db() as c:
             # only things that beeped (silenced / quiet ones need no quieting)
             alerted = {r[0] for r in c.execute(f"SELECT mac FROM alerts WHERE tier IN {BEEP_SQL} UNION SELECT mac FROM lines "
-                                               f"WHERE (kind IN ('ALERT','EARLIER') AND tier IN {BEEP_SQL}) "
+                                               f"WHERE (kind IN ('ALERT','EARLIER') AND tier IN {BEEP_SQL} AND {SHOWN_SQL}) "
                                                f"OR alerted IN {BEEP_SQL}")}
             pos = {}   # mac -> list of (drive, lat, lon)
             for r in c.execute("SELECT drive, mac, lat, lon FROM alerts WHERE lat IS NOT NULL"):
@@ -1909,49 +1993,65 @@ class Store:
         out.sort(key=lambda e: (not e["stationary"], not e["watching"], -len(e["drives"])))
         return out
 
-    @staticmethod
-    def _passes(c):
-        """(where each drive went: everything with a position on it, the drives
-        that could hear 5 GHz, the devices only ever heard on 5 GHz).
+    @cached
+    def _passes(self):
+        """(where the drives went: {(lat, lon): the drives that were there}, the
+        drives that could hear 5 GHz, the devices only ever heard on 5 GHz).
         A drive without a working 5 GHz board (a one-board car, or before it was
-        fitted) says nothing about a 5 GHz router it passed."""
-        track, c5, chs = {}, {}, {}
-        # The full record has a position for every device heard: where the car
-        # went, about every 100 m of it (rounded here, or a year of drives is
-        # millions of rows). Without it a drive past the spot that did NOT hear
-        # the router only counted if a mark or a 3-minute sample happened to
-        # fall within the radius, so "heard on 80% of passes" was nearly always 100%.
-        for r in c.execute("SELECT DISTINCT drive, ROUND(lat, 3) AS la, ROUND(lon, 3) AS lo FROM seen WHERE lat IS NOT NULL "
-                           "UNION SELECT DISTINCT drive, ROUND(from_lat, 3), ROUND(from_lon, 3) FROM seen "
-                           "WHERE from_lat IS NOT NULL"):
-            track.setdefault(r["drive"], []).append((r["la"], r["lo"]))
-        for r in c.execute("SELECT drive, mac, ch, lat, lon, from_lat, from_lon, to_lat, to_lon FROM alerts"):
-            if r["ch"]:
-                chs.setdefault(r["mac"], set()).add(r["ch"] > 14)
-            for la, lo in ((r["lat"], r["lon"]), (r["from_lat"], r["from_lon"]), (r["to_lat"], r["to_lon"])):
-                if la is not None:
-                    track.setdefault(r["drive"], []).append((la, lo))
-        for r in c.execute("SELECT drive, uptime, lat, lon, header FROM marks"):
-            if r["lat"] is not None:
-                track.setdefault(r["drive"], []).append((r["lat"], r["lon"]))
-            if "c5_sent=" in (r["header"] or ""):        # all of them count up over the drive
-                d = logparse.kv(r["header"])
-                e = c5.setdefault(r["drive"], [0, 0, 0])
-                for i, v in enumerate((d.get("c5_sent"), d.get("c5_down_s"), r["uptime"])):
-                    if str(v or "").isdigit():
-                        e[i] = max(e[i], int(v))
+        fitted) says nothing about a 5 GHz router it passed.
+        Worked out once per upload and shared: the automatic quiet list and the
+        LE sites each read the whole full record for it, which with a year of
+        drives was most of the time the board's quiet list took to build."""
+        where, c5, chs = {}, {}, {}
+        with self.db() as c:
+            # The full record has a position for every device heard: where the car
+            # went, about every 100 m of it (rounded here, or a year of drives is
+            # millions of rows). Without it a drive past the spot that did NOT hear
+            # the router only counted if a mark or a 3-minute sample happened to
+            # fall within the radius, so "heard on 80% of passes" was nearly always 100%.
+            # (seen_track: those rounded positions, kept as the record is read.)
+            for r in c.execute("SELECT drive, la, lo FROM seen_track"):
+                where.setdefault((r["la"], r["lo"]), set()).add(r["drive"])
+            for r in c.execute("SELECT drive, mac, ch, lat, lon, from_lat, from_lon, to_lat, to_lon FROM alerts"):
+                if r["ch"]:
+                    chs.setdefault(r["mac"], set()).add(r["ch"] > 14)
+                for la, lo in ((r["lat"], r["lon"]), (r["from_lat"], r["from_lon"]), (r["to_lat"], r["to_lon"])):
+                    if la is not None:
+                        where.setdefault((la, lo), set()).add(r["drive"])
+            for r in c.execute("SELECT drive, uptime, lat, lon, header FROM marks"):
+                if r["lat"] is not None:
+                    where.setdefault((r["lat"], r["lon"]), set()).add(r["drive"])
+                if "c5_sent=" in (r["header"] or ""):        # all of them count up over the drive
+                    d = logparse.kv(r["header"])
+                    e = c5.setdefault(r["drive"], [0, 0, 0])
+                    for i, v in enumerate((d.get("c5_sent"), d.get("c5_down_s"), r["uptime"])):
+                        if str(v or "").isdigit():
+                            e[i] = max(e[i], int(v))
         # down for up to a tenth of the drive (or a minute) still counts as listening
         hears5 = {d for d, (sent, down, up) in c5.items() if sent > 0 and down <= max(60, up / 10)}
-        return track, hears5, {m for m, over in chs.items() if over == {True}}
+        return where, hears5, {m for m, over in chs.items() if over == {True}}
+
+    def _pass_grid(self, radius_m):
+        """_passes() with its places in cells radius_m across: (grid, hears5, only5).
+        Each fixed device was measured against every point of every drive (millions
+        of distances with a year of drives); now against the places in the cells
+        around it, each once however many drives went through it."""
+        where, hears5, only5 = self._passes()
+        grid = _Grid(radius_m, max((abs(p[0]) for p in where), default=0.0))
+        for (la, lo), drives in where.items():
+            grid.add(la, lo, drives)
+        return grid, hears5, only5
 
     @staticmethod
     def _heard_of_passed(f, passes, radius_m):
-        """(drives that heard this fixed device, drives that passed its spot and could have)."""
-        track, hears5, only5 = passes
-        on = set(f["drives"])
-        passed = {d for d, pts in track.items()
-                  if (d in on or d in hears5 or f["mac"] not in only5)
-                  and any(dist_m(f["lat"], f["lon"], la, lo) <= radius_m for la, lo in pts)}
+        """(drives that heard this fixed device, drives that passed its spot and could have).
+        passes: _pass_grid(radius_m), or wider cells."""
+        grid, hears5, only5 = passes
+        on, near = set(f["drives"]), set()
+        for la, lo, drives in grid.near(f["lat"], f["lon"]):
+            if not drives <= near and dist_m(f["lat"], f["lon"], la, lo) <= radius_m:
+                near |= drives
+        passed = {d for d in near if d in on or d in hears5 or f["mac"] not in only5}
         return on & passed, passed
 
     def _movers(self):
@@ -1964,17 +2064,21 @@ class Store:
 
     def _led_police(self, c):
         """Devices that were the only one alerting under the lead label when the
-        owner pressed "police" (ALERT lines only: alerting at the press)."""
+        owner pressed "police" (ALERT lines only: alerting at the press).
+        This is a guard (what led is not quieted as a site), so a line that cannot
+        be told from a shown alert (MAYBE_SHOWN_SQL) is protected too, as long as
+        no more than one device was certainly shown under the lead."""
         marks = {m["id"]: m for m in self._marks(c)}
         at_hit = {}
-        for r in c.execute("SELECT mark_id, mac, label FROM lines WHERE kind = 'ALERT' AND tier IN ('HIGH','LOW')"):
+        for r in c.execute(f"SELECT mark_id, mac, label, {SHOWN_SQL} AS was_shown FROM lines "
+                           f"WHERE kind = 'ALERT' AND tier IN ('HIGH','LOW') AND {MAYBE_SHOWN_SQL}"):
             if r["mark_id"] in marks and marks[r["mark_id"]]["kind"] == "hit":
                 at_hit.setdefault(r["mark_id"], []).append(r)
         led = set()
         for mid, rows in at_hit.items():
             lead = marks[mid].get("lead")
             cands = {r["mac"] for r in rows if lead and r["label"] == lead}
-            if len(cands) == 1:
+            if len({r["mac"] for r in rows if lead and r["label"] == lead and r["was_shown"]}) <= 1:
                 led |= cands
         return led
 
@@ -2009,14 +2113,16 @@ class Store:
                 labels.setdefault(r["mac"], set()).add(r["label"] or "")
                 whys.setdefault(r["mac"], set()).add(r["why"] or "")
                 ssids.setdefault(r["mac"], set()).add(r["ssid"] or "")
-            passes = self._passes(c)
             # What was alerting when "police" was pressed: never quieted, nor its other radios
+            # (not one the board says it was only tracking: that was never shown. A line that
+            # cannot be told from an alert shown without sound counts: MAYBE_SHOWN_SQL)
             police_ids = [m["id"] for m in self._marks(c) if m["saw_effective"] == "POLICE"]
             alerted_at_police = set()
             for part in _parts(police_ids):
                 alerted_at_police |= {r[0] for r in c.execute(
                     f"SELECT DISTINCT mac FROM lines WHERE kind = 'ALERT' AND tier IN ('HIGH','LOW') "
-                    f"AND mark_id IN ({_qs(part)})", part)}
+                    f"AND {MAYBE_SHOWN_SQL} AND mark_id IN ({_qs(part)})", part)}
+        passes = self._pass_grid(radius_m)
 
         def led_police(mac):
             return mac in alerted_at_police or any(mac_siblings(m, mac) for m in alerted_at_police)
@@ -2105,10 +2211,18 @@ class Store:
         where the owner saw police, and that has since been heard at least
         moved_m (a mile) away - it moves, so it is in a vehicle or carried, not
         a building's router that happens to sit near a spot where police park.
+        Alerting at the press is what counts (ALERT lines). One that had ended up
+        to 90 s before (EARLIER: a camera passed a mile back, no longer in range
+        when the owner saw the police car) counts less: it can be the second
+        sighting of a device that was alerting at the press of another, never
+        the only evidence, and never the device that "led". One the board was
+        only tracking does not count at all; one that cannot be told from an
+        alert shown without sound (see SHOWN_SQL) is no evidence for itself, but
+        is still a second device under the lead, and still weighs against at a
+        "nothing there" press.
         Never: a device silenced as Fire/EMS, one alerting at as many "nothing
-        there" encounters as confirmed ones (only what was alerting at the press
-        counts, not what ended up to 90 s before), a changing (random) address,
-        or one on the forget list. The board
+        there" encounters as confirmed ones (at the press, both), a changing
+        (random) address, or one on the forget list. The board
         alerts on these exact addresses (and their other radios) as POLICE,
         whatever signature they match."""
         forget = {f.upper() for f in forget}
@@ -2117,17 +2231,23 @@ class Store:
             hit = {i for i, m in marks.items() if m["kind"] == "hit"}
             false = {i for i, m in marks.items() if m["kind"] == "false"}
             enc = encounters(marks.values())
-            seen, bad, label, at_hit, at_false = {}, set(), {}, {}, {}
-            for r in c.execute("SELECT mark_id, kind, mac, tier, label, best, rssi FROM lines WHERE kind IN ('ALERT','EARLIER')"):
-                if r["tier"] in ("HIGH", "LOW") and r["mark_id"] in hit:
+            seen, bad, label, at_hit, at_false, at_press, under = {}, set(), {}, {}, {}, {}, {}
+            for r in c.execute(f"SELECT mark_id, kind, mac, tier, label, best, rssi, {SHOWN_SQL} AS was_shown, "
+                               f"{MAYBE_SHOWN_SQL} AS maybe_shown FROM lines WHERE kind IN ('ALERT','EARLIER')"):
+                announced, maybe = r["was_shown"], r["maybe_shown"]    # only tracked: neither
+                if maybe and r["kind"] == "ALERT" and r["tier"] in ("HIGH", "LOW") and r["mark_id"] in hit:
+                    under.setdefault(r["mark_id"], []).append(r)      # alerting at the press, or may have been
+                if announced and r["tier"] in ("HIGH", "LOW") and r["mark_id"] in hit:
                     seen.setdefault(r["mac"], set()).add(r["mark_id"])
                     label.setdefault(r["mac"], r["label"])
-                    at_hit.setdefault(r["mark_id"], []).append(r)
+                    if r["kind"] == "ALERT":           # alerting at the press, not ended before it
+                        at_press.setdefault(r["mac"], set()).add(r["mark_id"])
+                        at_hit.setdefault(r["mark_id"], []).append(r)
                 # "Nothing there" is about what was alerting when it was pressed
                 # (ALERT), not what ended up to 90 s before (EARLIER: a camera
                 # passed a mile back); and one such press weighs against the
                 # confirmed encounters, it does not cancel them all (below).
-                if r["mark_id"] in false and r["kind"] == "ALERT" and r["tier"] in ("HIGH", "LOW", "ECHO"):
+                if r["mark_id"] in false and r["kind"] == "ALERT" and maybe and r["tier"] in ("HIGH", "LOW", "ECHO"):
                     at_false.setdefault(r["mac"], set()).add(enc[r["mark_id"]])
                 if r["tier"] == "IGNORED_FLEET":           # a Fire / EMS / transit fleet: never a police unit
                     bad.add(r["mac"])
@@ -2137,18 +2257,23 @@ class Store:
             # router passing at the same moment): the device must have LED the
             # encounter - the only device alerting under the mark's lead label
             # (with several, say "Cradlepoint GW" twice, which one was police
-            # can't be told) - or have alerted at two separate confirmed encounters.
+            # can't be told) - or have alerted at two separate confirmed encounters,
+            # at one of them at least still alerting at the press.
             led = set()
             led_at = {}
             for mid, rows in at_hit.items():
                 lead = marks[mid].get("lead")
                 cands = {r["mac"] for r in rows if lead and r["label"] == lead}
-                if len(cands) == 1:
+                # ... counting one that may have been shown too: it is not promoted, but it
+                # makes two, and which of the two was police can't be told
+                rivals = {r["mac"] for r in under.get(mid, ()) if lead and r["label"] == lead}
+                if len(cands) == 1 and rivals <= cands:
                     led |= cands
                     led_at.setdefault(next(iter(cands)), set()).add(mid)
-            seen = {m: ids for m, ids in seen.items() if m in led or len({enc[i] for i in ids}) >= 2}
+            seen = {m: ids for m, ids in seen.items()
+                    if m in led or (m in at_press and len({enc[i] for i in ids}) >= 2)}
             for m, encs in at_false.items():     # as many "nothing there" encounters as confirmed ones: not a unit
-                if m not in seen or len(encs) >= len({enc[i] for i in seen[m]}):
+                if m not in seen or len(encs) >= len({enc[i] for i in at_press.get(m, ())}):
                     bad.add(m)
             if not seen:
                 return []
@@ -2192,6 +2317,8 @@ class Store:
                 continue
             n_enc = len({enc[i] for i in mids})
             out.append({"mac": mac, "label": label.get(mac), "ssid": ssid.get(mac), "vendor": self.vendor(mac),
+                        # of the confirmed sightings: at how many it had ended before the press
+                        "ended_before": n_enc - len({enc[i] for i in at_press.get(mac, ())}),
                         "confirmed": n_enc, "confirmed_drives": sorted({marks[i]["drive"] for i in mids}),
                         # why it was promoted: the presses, and the rule that let it in
                         "presses": sorted((marks[i]["drive"], marks[i]["mark"]) for i in mids),
@@ -2234,8 +2361,8 @@ class Store:
             for r in c.execute("SELECT mac, label, why FROM lines WHERE kind IN ('ALERT','EARLIER')"):
                 labels.setdefault(r["mac"], set()).add(r["label"] or "")
                 whys.setdefault(r["mac"], set()).add(r["why"] or "")
-            passes = self._passes(c)
             led = self._led_police(c)
+        passes = self._pass_grid(radius_m)
 
         def agency_name_only(mac):
             ls, ws = labels.get(mac, set()), whys.get(mac, set())
@@ -2298,12 +2425,15 @@ class Store:
             for part in _parts(police):
                 ask |= {r[0] for r in c.execute("SELECT DISTINCT mac FROM lines WHERE kind IN ('WIFI','BLE') "
                                                 f"AND mark_id IN ({_qs(part)})", part)}
+            # (Their times stay numbers until the end: writing each of a fixed router's
+            # hundreds of stays as text took longer than everything else here.)
             for mac, rows in self._record_of(c, ask).items():
                 for r in rows:
+                    t = r["t0"] + r["start"] if r["t0"] is not None else None
                     if r["lat"] is not None:
-                        pts.setdefault(mac, []).append((r["drive"], _iso(r["t0"], r["start"]), r["lat"], r["lon"]))
+                        pts.setdefault(mac, []).append((r["drive"], t, r["lat"], r["lon"]))
                     if r["from_lat"] is not None:     # where the stay began: the other end of it
-                        pts.setdefault(mac, []).append((r["drive"], _iso(r["t0"], r["start"]), r["from_lat"], r["from_lon"]))
+                        pts.setdefault(mac, []).append((r["drive"], t, r["from_lat"], r["from_lon"]))
             # the ones that qualify (heard in enough places), before anything else is looked up
             # Places: in order, a point more than place_m from every place so far
             # starts a new one. The same as before, but only the places in the
@@ -2355,7 +2485,10 @@ class Store:
                     with_you.append({"drive": d, "km": round(span / 1000, 1)})
             i = info.get(mac, {})
             hint = any(h in vendor.upper() for h in POLICE_HINTS)
-            times = sorted(t for _, t, _, _ in p if t)
+            times = sorted(t for _, t, _, _ in p if t and isinstance(t, str))
+            nums = [t for _, t, _, _ in p if t is not None and not isinstance(t, str)]
+            if nums:                              # the full record's: the first and last as the logs write them
+                times = sorted(times + [_iso(min(nums), 0), _iso(max(nums), 0)])
             out.append({"mac": mac, "vendor": vendor, "label": i.get("label"), "ssid": i.get("ssid") or i.get("name"),
                         "radio": "BLE" if i.get("kind") == "BLE" else "WIFI", "places": len(places),
                         "drives": sorted(by_drive), "with_you": sorted(with_you, key=lambda x: -x["km"]),
@@ -2540,8 +2673,8 @@ class Store:
             for m in marks:
                 groups.setdefault(enc[m["id"]], []).append(m)
             alert_lines = {}
-            for l in c.execute("SELECT mark_id, label, src, ch, rssi, best FROM lines WHERE kind = 'ALERT' "
-                               f"AND tier IN {BEEP_SQL}"):
+            for l in c.execute("SELECT mark_id, mac, label, src, ch, rssi, best, beeped FROM lines WHERE kind = 'ALERT' "
+                               f"AND tier IN {BEEP_SQL} AND {SHOWN_SQL}"):
                 alert_lines.setdefault(l["mark_id"], []).append(l)
             # at a miss: was police-type gear heard that nothing alerted on (a vendor hint)?
             miss_ids = [m["id"] for m in marks if m["kind"] == "miss"]
@@ -2551,7 +2684,7 @@ class Store:
             ended = {}
             for part in _parts(miss_ids):
                 for l in c.execute(f"SELECT mark_id, label, ago_ms FROM lines WHERE kind IN ('ALERT', 'EARLIER') "
-                                   f"AND tier IN {BEEP_SQL} AND mark_id IN ({_qs(part)})", part):
+                                   f"AND tier IN {BEEP_SQL} AND {SHOWN_SQL} AND mark_id IN ({_qs(part)})", part):
                     if l["ago_ms"] is not None and (l["mark_id"] not in ended or l["ago_ms"] < ended[l["mark_id"]][0]):
                         ended[l["mark_id"]] = (l["ago_ms"], l["label"])
             hinted = {}
@@ -2561,6 +2694,11 @@ class Store:
                     v = self.vendor(l["mac"], l["cid"], l["adv"]).upper()
                     if any(h in v for h in POLICE_HINTS):
                         hinted.setdefault(l["mark_id"], set()).add(self.vendor(l["mac"], l["cid"], l["adv"]))
+            # Alerts the journal says made no sound: held back while stopped (it had beeped
+            # there already) or this car's ALERT_SOUND setting. {(drive, device): [(up, end)]}
+            silent = {}
+            for a in c.execute("SELECT drive, mac, up, dur FROM alerts WHERE hushed = 1 OR sound_off = 1"):
+                silent.setdefault((a["drive"], a["mac"]), []).append((a["up"] or 0, (a["up"] or 0) + (a["dur"] or 0)))
             with_record = c.execute("SELECT COUNT(DISTINCT drive) FROM seen").fetchone()[0]
             # each alert with the start of its device's stay (the latest one begun by then):
             # only alerting devices' rows, matched in SQLite (seen_mac index)
@@ -2568,20 +2706,35 @@ class Store:
                                f"JOIN seen s ON s.drive = a.drive AND s.mac = a.mac AND s.start <= COALESCE(a.up, 0) + 2 "
                                f"WHERE a.tier IN {BEEP_SQL} GROUP BY a.id").fetchall()
 
-        tot = {"police": 0, "hit": 0, "miss": 0, "nothing": 0, "false": 0, "quiet": 0}
-        by_setup, by_band, misses, falses = {}, {}, [], []
+        def unheard(m, l):
+            """This device's alert made no sound: the mark's own line says so (beeped=no on a
+            line that was shown: also the board muted, which the journal's two flags do not
+            cover), or the journal's line for it around the press does."""
+            u = m["uptime"]
+            return l["beeped"] == 0 or any(u is None or up - 5 <= u <= end + MARK_REACH_S for up, end in silent.get((m["drive"], l["mac"]), ()))
+
+        tot = {"police": 0, "hit": 0, "miss": 0, "nothing": 0, "false": 0, "quiet": 0, "hit_silent": 0}
+        by_setup, by_band, misses, falses, silent_hits = {}, {}, [], [], []
         for ms in groups.values():
             m0 = min(ms, key=lambda m: (m["uptime"] or 0, m["mark"]))
             kinds = {m["kind"] for m in ms}
             police = kinds & {"hit", "miss"}
             kind = ("hit" if "hit" in kinds else "miss") if police else ("false" if "false" in kinds else "quiet")
-            row = by_setup.setdefault(setup(m0["drive"]), {"police": 0, "hit": 0, "miss": 0, "nothing": 0, "false": 0, "quiet": 0})
+            row = by_setup.setdefault(setup(m0["drive"]), {"police": 0, "hit": 0, "miss": 0, "nothing": 0, "false": 0,
+                                                           "quiet": 0, "hit_silent": 0})
             for t in (tot, row):
                 t["police" if police else "nothing"] += 1
                 t[kind] += 1
             info = {"drive": m0["drive"], "mark": m0["mark"], "presses": sorted(m["mark"] for m in ms),
                     "time": m0["time"], "mph": m0["mph"], "lead": m0["lead"], "setup": setup(m0["drive"])}
             if kind == "hit":
+                # Detected, but was it heard? Every device alerting at the presses had its
+                # sound held back: the board showed it, and the driver was not told in time.
+                at = [(m, l) for m in ms for l in alert_lines.get(m["id"], [])]
+                if at and all(unheard(m, l) for m, l in at):
+                    tot["hit_silent"] += 1
+                    row["hit_silent"] += 1
+                    silent_hits.append(info)
                 lines = [l for m in ms for l in alert_lines.get(m["id"], [])]
                 lead = [l for l in lines if m0["lead"] and l["label"] == m0["lead"]] or lines
                 if lead:
@@ -2620,6 +2773,9 @@ class Store:
         for e in misses:
             why[e["why"]] = why.get(e["why"], 0) + 1
         return {"police": tot["police"], "hit": tot["hit"], "miss": tot["miss"], "hit_rate": pct(tot["hit"], tot["police"]),
+                # of the hits: shown on the board but not sounded (the mark's beeped=no, the journal's hushed= / sound=off)
+                "hit_silent": tot["hit_silent"], "hit_heard": tot["hit"] - tot["hit_silent"],
+                "silent_hits": sorted(silent_hits, key=newest, reverse=True)[:40],
                 "miss_why": why,
                 "nothing": tot["nothing"], "false": tot["false"], "quiet": tot["quiet"],
                 "false_rate": pct(tot["false"], tot["nothing"]),
@@ -2680,7 +2836,7 @@ class Store:
             # only lines that actually made a sound: silenced Fire/EMS and quiet routers
             # can't be a false alarm (or a confirmation)
             for l in c.execute("SELECT mark_id, label, tier, why, src, best, rssi FROM lines WHERE kind IN ('ALERT','EARLIER') "
-                               "AND tier IN ('HIGH','LOW','ECHO')"):
+                               f"AND tier IN ('HIGH','LOW','ECHO') AND {SHOWN_SQL}"):
                 m = marks.get(l["mark_id"])
                 if m and m["kind"] in ("hit", "false"):
                     e = row(l["label"], l["tier"], evidence(l["why"], l["src"], l["best"] if l["best"] is not None else l["rssi"]))
@@ -2723,10 +2879,18 @@ class Store:
                 " SELECT drive, time, CASE WHEN saw IS 'AUTO' THEN 's' ELSE 'm' END AS kind FROM marks"
                 " UNION ALL SELECT drive, time, 'a' FROM alerts"
                 ") GROUP BY drive HAVING SUM(kind IN ('m','a')) > 0 ORDER BY drive DESC")]
+            # What the drive list shows of each: its alerts by tier and what its marks
+            # said. The page used to download the whole journal and every mark for it.
+            tiers, kinds = {}, {}
+            for r in c.execute("SELECT drive, tier, COUNT(*) AS n FROM alerts GROUP BY drive, tier"):
+                tiers.setdefault(r["drive"], {})[r["tier"] or ""] = r["n"]
+            for m in self._marks(c):
+                kinds.setdefault(m["drive"], []).append(m["kind"])
         seen = self.seen_counts()
         for r in rows:            # the full record (newer boards): how many devices the drive passed
             s = seen.get(r["drive"])
             r["seen_stays"], r["seen_devices"] = (s["stays"], s["devices"]) if s else (None, None)
+            r["tiers"], r["mark_kinds"] = tiers.get(r["drive"], {}), kinds.get(r["drive"], [])
         return rows
 
     def track(self, drive):
@@ -2799,7 +2963,7 @@ class Store:
             keys.append(("Vendor", v))
         return keys
 
-    def _seen_baseline(self, c, drives, snaps, police, unsure, nothing, wanted):
+    def _seen_baseline(self, c, drives, snaps, police, unsure, nothing, wanted, own=frozenset()):
         """The finder's "everywhere else" from the full record: each 30 s window of
         a drive the board was listening in (any stay overlaps it), leaving out the
         5 minutes either side of a police or not-sure press, alerts (with 15 s
@@ -2808,6 +2972,8 @@ class Store:
         you and are left out. Only the wanted features (those heard at a police
         press) are kept: the rest can't be candidates, and with them the memory
         grew with every drive. Windows are bits of one number per drive.
+        own: (drive, device) heard at a police or not-sure press of that drive -
+        the rest of its stays on that drive are not "elsewhere" (finder()).
         Returns ({drive: windows counted}, {feature key: windows it was in})."""
         W = SEEN_WINDOW_S
         bad = {}                     # drive -> bits of the windows left out
@@ -2830,6 +2996,8 @@ class Store:
             if not ws:
                 continue
             windows[r["drive"]] = windows.get(r["drive"], 0) | ws
+            if (r["drive"], r["mac"]) in own:
+                continue
             sig = (r["kind"], r["mac"], r["ssid"], r["name"], r["cid"], r["adv"], r["wps"], r["vie"], r["fp"],
                    r["frames"], r["probes"], r["joined"], r["net"], r["ch"], r["apch"], r["hidden"])
             keys = memo.get(sig)
@@ -2957,9 +3125,21 @@ class Store:
             # so the rest is counted for those features alone.
             at_police = (l for p in _parts(sorted(police))
                          for l in c.execute(f"{cols} AND mark_id IN ({_qs(p)}) ORDER BY id", p))
+            # The devices heard at a police (or not-sure) press are not also "everywhere
+            # else" on that same drive. A parked cruiser passed again on the way back,
+            # or one that stayed behind you past the 5 minutes left out around a press,
+            # was counted against its own details: in the record's windows, and in the
+            # 3-minute samples of drives without one. Other drives still count, and so
+            # does a "nothing there" press: there you looked.
+            own_devs = set()
+            for p in _parts(sorted(police | unsure)):
+                for l in c.execute(f"SELECT mark_id, mac FROM lines WHERE kind IN ('WIFI','BLE') AND mark_id IN ({_qs(p)})", p):
+                    own_devs.add((snaps[l["mark_id"]]["drive"], l["mac"]))
             for l in itertools.chain(at_police, (l for l in c.execute(cols)
                                                   if l["mark_id"] in base or l["mark_id"] in local)):
                 mid = l["mark_id"]
+                # (still counted for its place below: whether it belongs there is _part_of_place's question)
+                not_elsewhere = mid not in police and mid not in nothing and (snaps[mid]["drive"], l["mac"]) in own_devs
                 if not l["alerted"] and since_start(l["first_ms"], snaps[mid]["uptime"]):
                     continue                     # it came with you: says nothing about this place
                 keys = self._feature_keys(l, mid in logs_joins)
@@ -2977,6 +3157,8 @@ class Store:
                         e["local"].add(mid)
                         if mid not in base:
                             continue             # a sample of a drive with a full record: only for its place
+                    if not_elsewhere:
+                        continue                 # heard at a police press of this drive: not "everywhere else"
                     # The board keeps phone-type adverts (a random address with an
                     # Apple / Microsoft / Samsung ID, no signature) out of background
                     # samples, so they may only be compared with other marks.
@@ -2993,7 +3175,7 @@ class Store:
                         m = snaps[mid]
                         e["ex"].append({"mac": l["mac"], "rssi": l["rssi"], "drive": m["drive"], "mark": m["mark"]})
             resident = self._part_of_place(c, snaps, police, near, at)
-            seen_w, seen_feats = self._seen_baseline(c, seen_drives, snaps, police, unsure, nothing, feats)
+            seen_w, seen_feats = self._seen_baseline(c, seen_drives, snaps, police, unsure, nothing, feats, own_devs)
             # Boards log net= from some version on: router settings are compared among those drives only
             net_drives = {r[0] for r in c.execute("SELECT DISTINCT m.drive FROM lines l JOIN marks m ON m.id = l.mark_id "
                                                   "WHERE l.net IS NOT NULL UNION SELECT DISTINCT drive FROM seen WHERE net IS NOT NULL")}
@@ -3264,20 +3446,40 @@ class Store:
                 for a in alerts:
                     v = self.vendor(a["mac"])
                     out.append(a["raw"] + (f"   # vendor: {v}" if v and v != "(random)" else ""))
+            real = {r[0] for r in c.execute("SELECT drive FROM marks UNION SELECT drive FROM alerts "
+                                            "UNION SELECT drive FROM seen")}
         # Home Wi-Fi, arrivals and restarts of these drives and the few boots after
-        # them (each restart - a sync, a crash, a power cycle - is a new drive number).
-        lo, hi = drives[0], drives[-1] + 5
+        # each (a restart - a sync, a crash, a power cycle - is a new drive number
+        # with nothing else logged under it). Only those: it used to take every
+        # number from the first drive asked for to five past the last, so drives
+        # 3 and 40 came with the home Wi-Fi lines of the 36 drives between them,
+        # and the five after a drive were included even when they were drives of
+        # their own that nobody asked for.
+        # The crash / power-dip line is different: the board writes it in the boot
+        # AFTER the one that ended badly, under that boot's number. After a crash on
+        # the road that boot carries on driving and is a drive of its own, so
+        # stopping at the next real drive dropped the one line that says why the
+        # drive asked for ended. That next number's restart lines are taken as well
+        # (only those: its home Wi-Fi and arrival lines are its own).
+        wanted = set(drives)
+        for d in drives:
+            for n in range(d + 1, d + 6):
+                if n in real or n // CAR_SPAN != d // CAR_SPAN:      # the next real drive, or another car's range
+                    break
+                wanted.add(n)
+        ended = wanted | {d + 1 for d in drives if (d + 1) // CAR_SPAN == d // CAR_SPAN}
         extra = []
         for kind, title in (("homelog", "home Wi-Fi log (why it joined / waited / left)"),
                             ("arrival", "arrivals home (timing)"), ("resets", "crashes / power dips")):
-            rows = []
+            rows, had = [], set()
             for day in sorted(d for d in os.listdir(self.data) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)):
                 for fn in sorted(os.listdir(os.path.join(self.data, day))):
                     if re.search(rf"_{kind}(?:_\d+)?\.log$", fn):      # also the second one of a second (_2.log)
                         with open(os.path.join(self.data, day, fn), encoding="utf-8", errors="replace") as f:
                             for line in f.read().splitlines():
                                 m = re.match(r"drive=(\d+)", line)
-                                if m and lo <= int(m.group(1)) <= hi and line not in rows:
+                                if m and int(m.group(1)) in (ended if kind == "resets" else wanted) and line not in had:
+                                    had.add(line)
                                     rows.append(line)
             if rows:
                 extra += ["", f"# ---- {title} ----"] + rows
