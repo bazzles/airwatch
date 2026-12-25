@@ -124,17 +124,26 @@ inline bool entryAnswerProvesHome(int code) {
 // start of the build it installed is the only start that finds them so (this
 // is asked before that start is counted). A build put on by USB over one on
 // trial finds at least that one start counted, and drops them as before.
+// What counts as an install's own: on trial for crashes AND still to reach
+// home, with no crash, no arrival and no start counted. The crash note alone
+// is not enough, though an old build compiled without uploads writes only that
+// one at an install. Every build is in exactly that state (on trial, no crash,
+// nothing to reach any more) from the receiver's first answer until it has run
+// 5 minutes in one go, and that survives power-off: after an update at home
+// and a short stay it can last for days. A bench build put on by USB then took
+// the crash check over, and one that crashed at start switched the board back
+// to the other slot and was marked bad: the person at the bench found a
+// firmware running that was not the one just flashed.
 // Two limits:
-// - Starts are counted only while a build still has to reach home: not after
-//   the receiver has answered it, and never by a build without uploads. A
-//   build put on by USB over one that is past that but still inside its
-//   5-minute crash check, with no crash yet, now takes that check over with
-//   nothing counted. It then needs three crashes of its own to be sent back,
-//   so nothing of the other build's is held against it.
-// - An old build without uploads never ends the must-reach-home part of a
-//   trial it took over, and its own installs leave those counts alone. An
-//   update it installs is then still dropped: its notes look exactly like
-//   those of a build put on by USB.
+// - An update installed from the web page by an old build without uploads,
+//   beside the note of a trial that build took over by USB, is dropped: its
+//   notes look exactly like those of a build put on by USB. It runs without
+//   the crash guard (such a build has no must-reach-home check anyway).
+// - Starts are counted only while a build still has to reach home, and never
+//   by a build without uploads. When a build with uploads installs one
+//   without, the notes stay as the install left them for that build's whole
+//   crash check, and a build put on by USB over it inside those 5 minutes
+//   takes the trial over with nothing counted.
 //   onTrial  either note is set
 //   noted    the image written down ("" = none yet)
 //   mine     the running image ("" = could not be read: left as they are)
@@ -146,12 +155,10 @@ enum TrialNotes : uint8_t {
   TRIAL_NOTES_OTHERS,      // another image's, with something counted: drop them, nothing is on trial
   TRIAL_NOTES_DONE,        // nothing on trial, an image still written down: remove it
 };
-// Are the notes as an install leaves them? On trial for crashes with none
-// counted, and if the build must also reach home, no arrival and no start
-// counted. Without that second note the two counts say nothing (an old build
-// without uploads leaves an earlier trial's lying), so they are not asked.
+// Are the notes as an install leaves them, and only an install? Both notes
+// set and nothing counted (see above for why the crash note alone is not it).
 inline bool entryTrialFresh(bool pending, unsigned crashes, bool unproven, unsigned arrivals, unsigned boots) {
-  return pending && crashes == 0 && (!unproven || (arrivals == 0 && boots == 0));
+  return pending && crashes == 0 && unproven && arrivals == 0 && boots == 0;
 }
 inline TrialNotes entryTrialNotes(bool onTrial, const char* noted, const char* mine, bool fresh) {
   if (!onTrial) return (noted && noted[0]) ? TRIAL_NOTES_DONE : TRIAL_NOTES_MINE;

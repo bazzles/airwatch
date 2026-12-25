@@ -299,22 +299,37 @@ int main() {
     check(entryTrialNotes(true, "", b, false), TRIAL_NOTES_NEW, "no image noted: taken as this build's, counts or not");
     check(entryTrialNotes(true, a, "", true), TRIAL_NOTES_MINE, "an image that cannot be read: left as they are, fresh or not");
     check(entryTrialNotes(false, a, b, false), TRIAL_NOTES_DONE, "nothing on trial: the note only goes");
-    // An older build compiled without uploads writes the crash notes alone at
-    // an install and leaves the other counts of an earlier trial lying. With
-    // nothing to reach home for they say nothing.
+    // A build that has reached home but not yet run its 5 minutes: on trial
+    // for crashes, none counted, nothing to reach. Any build is in that state
+    // after an update at home and a short stay, for days if it comes to that.
+    // A bench build put on by USB then took the crash check over, and one that
+    // crashed at start sent the board back to the other slot, marked bad.
+    Notes five;
+    five.install(); five.start(a); five.reachedHome();
+    check(five.pending && !five.unproven && five.crashes == 0, true, "home reached, crash check still running");
+    check(five.start(b), TRIAL_NOTES_OTHERS, "USB inside the crash check, no crash yet: not its trial, dropped");
+    check(five.pending || five.unproven, false, "... so it is not on trial and cannot be switched away");
+    check(five.img[0] == 0, true, "... and no note is left");
+    check(five.start(b), TRIAL_NOTES_MINE, "its later starts: nothing on trial");
+    Notes days;                                       // the same with the counts at nought, however that came about
+    days.install(); days.start(a); days.reachedHome(); days.arrivals = days.boots = 0;
+    check(days.start(b), TRIAL_NOTES_OTHERS, "the crash note alone is never an install's own, whatever the counts");
+    check(entryTrialNotes(true, a, b, entryTrialFresh(true, 0, false, 0, 0)), TRIAL_NOTES_OTHERS,
+          "on trial for crashes only, nothing counted: dropped");
+    check(entryTrialNotes(true, a, b, entryTrialFresh(true, 0, true, 0, 0)), TRIAL_NOTES_NEW,
+          "both notes and nothing counted: an install's own");
+    // The price: an older build compiled without uploads writes the crash note
+    // alone at an install. Beside a note it left lying, the update it installs
+    // looks just like that bench build, and is dropped.
     Notes nu;
     nu.install(); nu.start(a); nu.start(a); nu.arrivals = 2;
     nu.oldEndsTrial();
     nu.oldInstallNoUploads();
-    check(nu.boots > 0 && nu.arrivals > 0 && !nu.unproven, true, "stale counts of the earlier trial are still there");
-    check(nu.start(b), TRIAL_NOTES_NEW, "a crash-only install with stale counts lying about: still this build's trial");
-    check(nu.pending, true, "... crash guard kept");
-    Notes five;                                       // the other limit: home reached, crash check still running
-    five.install(); five.start(a); five.reachedHome();
-    check(five.start(b), TRIAL_NOTES_NEW, "USB inside the crash check, no crash yet: takes it over with nothing counted");
-    check(five.pending && !five.unproven && five.crashes == 0, true, "... three crashes of its own, nothing to reach");
-    five.crashes = 1;
-    check(five.start(a), TRIAL_NOTES_OTHERS, "... but not once a crash is counted");
+    check(nu.start(b), TRIAL_NOTES_OTHERS, "a crash-only install beside another image's note: cannot be told from USB, dropped");
+    Notes nu2;                                        // ... with no note lying about it is on trial as ever
+    nu2.oldInstallNoUploads();
+    check(nu2.start(b), TRIAL_NOTES_NEW, "a crash-only install with no image noted: this build's trial");
+    check(nu2.pending, true, "... crash guard kept");
     Notes stuck;                                      // the limit: such a build that never ended must-reach-home
     stuck.install(); stuck.start(a);                  // unproven stays set, one start counted
     stuck.oldInstallNoUploads();
