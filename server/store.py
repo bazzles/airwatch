@@ -20,7 +20,9 @@ import time
 import fleet
 import logparse
 
-SCHEMA_VERSION = 17   # 17: shown= of a mark's alert lines. 16: their beeped=, hushed= / sound= of the journal; where drives went
+SCHEMA_VERSION = 18   # 18: a position is both halves or neither (rows with half of one are read again)
+# 17: shown= of a mark's alert lines. 16: their beeped=, hushed= / sound= of the journal; where drives went
+# 15: notes are kept by file and line, not by their text
 # (the full record's table, seen, is new in the same layout: created on start, nothing to rebuild)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -885,36 +887,142 @@ class Store:
         self.vendors = vendors
         self.log = log
         self.lock = threading.Lock()
-        v = None
+        self._conn_cv = threading.Condition()
+        self._open = 0                    # connections open right now (db)
+        self._rebuilding = False          # the index file is being replaced: db() waits
+        self._rebuilt = False             # ... which happens once per run (_rebuild)
+        self._mine = threading.local()    # .n: connections this thread has open (db)
+        v, damaged = None, ""
         if os.path.exists(self.path):
             c = sqlite3.connect(self.path)
             try:
                 v = c.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
+                # The first page being readable says nothing about the rest: one
+                # damaged page in a table further in passed the line above and
+                # stopped the start a moment later. This reads every page once
+                # (a second or so per gigabyte), and what it cannot see - damage
+                # that arrives later, or inside an index - is caught where the
+                # index is written (_rebuild).
+                bad = c.execute("PRAGMA quick_check(1)").fetchone()
+                if not bad or bad[0] != "ok":
+                    damaged = " ".join(str(bad[0] if bad else "no answer to the check").split())[:200]
             except sqlite3.OperationalError:
                 pass
+            except sqlite3.DatabaseError as e:
+                # A damaged index ("file is not a database", "database disk image is
+                # malformed"): this stopped the receiver at every start, with the boards
+                # unable to upload, although everything in it comes from the uploads.
+                # Rebuilt like a missing one. (Locked, unreadable or a disk error is an
+                # OperationalError, caught above: that index may be healthy and is kept.)
+                damaged = str(e)
             finally:
                 c.close()
-            if v and int(v[0]) != SCHEMA_VERSION:   # older layout: rebuild from the raw files
-                for suffix in ("", "-wal", "-shm"):   # WAL sidecars must go with it
-                    if os.path.exists(self.path + suffix):
-                        os.remove(self.path + suffix)
+            if damaged:
+                self._remove()
+                log(f"index: {os.path.basename(self.path)} is damaged ({damaged}), rebuilding from the uploads")
+            elif v and int(v[0]) != SCHEMA_VERSION:   # older layout: rebuild from the raw files
+                self._remove()
                 log(f"index: format changed (v{v[0]} -> v{SCHEMA_VERSION}), rebuilding from the uploads")
-        with self.db() as c:
-            c.execute("PRAGMA journal_mode=WAL")      # readers don't wait for an upload being indexed
-            c.execute("PRAGMA synchronous=NORMAL")
-            c.executescript(SCHEMA)
-            c.execute("INSERT OR REPLACE INTO meta VALUES('schema', ?)", (str(SCHEMA_VERSION),))
+        self._create()
+
+    def _remove(self):
+        for suffix in ("", "-wal", "-shm"):       # WAL sidecars must go with it
+            if os.path.exists(self.path + suffix):
+                os.remove(self.path + suffix)
+
+    def _create(self):
+        """The tables, in a new file or one that has them. Its own connection,
+        not db(): this also runs while db() is holding everyone else back."""
+        c = sqlite3.connect(self.path, timeout=30)
+        try:
+            with c:
+                c.execute("PRAGMA journal_mode=WAL")      # readers don't wait for an upload being indexed
+                c.execute("PRAGMA synchronous=NORMAL")
+                c.executescript(SCHEMA)
+                c.execute("INSERT OR REPLACE INTO meta VALUES('schema', ?)", (str(SCHEMA_VERSION),))
+        finally:
+            c.close()
 
     @contextlib.contextmanager
     def db(self):
-        """A connection that commits (or rolls back) and is always closed."""
-        c = sqlite3.connect(self.path, timeout=30)
-        c.row_factory = sqlite3.Row
+        """A connection that commits (or rolls back) and is always closed.
+
+        A thread that has one open already is let in while the index is being
+        replaced: the Journal used to keep its connection while it asked
+        fixed() and moves(), each with one of their own, and held back here it
+        never closed the first - the rebuild waited for it, it waited for the
+        rebuild, and every page and upload waited behind both until the rebuild
+        gave up. Nothing asks for a second one any more (see _summarise()),
+        but one that did must still not stall everything."""
+        depth = getattr(self._mine, "n", 0)
+        with self._conn_cv:
+            if not depth:
+                self._conn_cv.wait_for(lambda: not self._rebuilding)
+            self._open += 1
+        self._mine.n = depth + 1
         try:
-            with c:
-                yield c
+            c = sqlite3.connect(self.path, timeout=30)
+            c.row_factory = sqlite3.Row
+            try:
+                with c:
+                    yield c
+            finally:
+                c.close()
         finally:
-            c.close()
+            self._mine.n = depth
+            with self._conn_cv:
+                self._open -= 1
+                self._conn_cv.notify_all()
+
+    @staticmethod
+    def _is_damage(e):
+        """SQLite saying the file itself is broken ("database disk image is
+        malformed", "file is not a database"). Exactly this class: locked, full
+        or a disk error is an OperationalError and a broken rule an
+        IntegrityError - both are kinds of DatabaseError, and after either the
+        index may be healthy and is kept."""
+        return type(e) is sqlite3.DatabaseError
+
+    REBUILD_WAIT_S = 30                       # how long a rebuild waits for the readers to finish
+
+    def _rebuild(self, why):
+        """The index turned out damaged while running: a new one from the
+        uploads, as at a start. Once per run - a disk that damages the new one
+        too is not mended by building a third - and True when it was done now.
+        The old file goes only when no connection is left on it: one closing
+        afterwards would tidy away the write-ahead file by its name, which by
+        then is the new index's. So if one is still open after the wait, the
+        file stays and so does the damage, for the next upload or start to
+        try again (None: not done, and not counted as this run's one go)."""
+        with self.lock:                       # nothing is being written
+            if self._rebuilt:
+                return False
+            with self._conn_cv:
+                self._rebuilding = True       # nobody new comes in; those inside finish
+                # (a connection of this thread's own would never close while it waits here)
+                free = self._conn_cv.wait_for(lambda: self._open <= getattr(self._mine, "n", 0), self.REBUILD_WAIT_S)
+                if not free or self._open:
+                    self._rebuilding = False
+                    self._conn_cv.notify_all()
+                    self.log(f"index: {os.path.basename(self.path)} is damaged ({why}) but still being read: "
+                             "left as it is, to be rebuilt at the next upload or start")
+                    return None
+            self._rebuilt = True
+            try:
+                self.log(f"index: {os.path.basename(self.path)} is damaged ({why}), rebuilding from the uploads")
+                self._remove()
+                self._create()
+            except (OSError, sqlite3.Error) as e:
+                self.log(f"index: could not rebuild it: {type(e).__name__}: {e}")
+            finally:
+                with self._conn_cv:
+                    self._rebuilding = False
+                    self._conn_cv.notify_all()
+        with self._cache_lock:                # every cached answer came from the old one
+            self._gen += 1
+        n = sum(self.ingest(path) for path in self._uploads())
+        self.log(f"index: rebuilt from {n} upload file(s)")
+        return True
 
     # ---------------- ingest ----------------
     @staticmethod
@@ -952,14 +1060,28 @@ class Store:
         with self._cache_lock:
             return (self._gen, getattr(self.vendors, "version", 0))
 
+    def _uploads(self):
+        return sorted(glob.glob(os.path.join(self.data, "*", "*.log")), key=self._file_time)
+
     def ingest_all(self):
         n = 0
-        for path in sorted(glob.glob(os.path.join(self.data, "*", "*.log")), key=self._file_time):
+        for path in self._uploads():
             n += self.ingest(path)             # never raises: one unreadable file must not stop the start
         if n:
             self.log(f"index: read {n} new upload file(s)")
-        with self.lock, self.db() as c:          # an index built before the repair existed
-            fixed = self.repair_quiet_labels(c)
+        try:
+            with self.lock, self.db() as c:      # an index built before the repair existed
+                fixed = self.repair_quiet_labels(c)
+        except sqlite3.DatabaseError as e:
+            # Damage the check at the start did not see, on a page this reads:
+            # it used to end the start here, at every start. The new index
+            # needs no repair (each file's labels were put right as it was read);
+            # if it could not be made, the receiver still runs and takes uploads.
+            if not self._is_damage(e):
+                raise
+            fixed = 0
+            if self._rebuild(str(e)) is False:
+                self.log(f"index: still damaged after rebuilding it ({e}): is the disk it is on failing?")
         if fixed:
             self.log(f"index: {fixed} quiet alert(s) given their own label back (was \"{QUIET_PLACEHOLDER}\")")
             with self._cache_lock:
@@ -1038,9 +1160,21 @@ class Store:
         """Reads one upload file into the index. Returns 1 if it was new. A file
         that cannot be read is logged and listed in self.unread (the board has
         already deleted its copy, so this must be seen), and is tried again at
-        the next start: the file itself is kept either way."""
+        the next start: the file itself is kept either way. If it is the index
+        that is damaged, not the file, the index is rebuilt and the file read
+        again: it used to be acknowledged to the board and left out, with
+        every later one."""
         try:
-            n = self._ingest(path)
+            try:
+                n = self._ingest(path)
+            except sqlite3.DatabaseError as e:
+                if not self._is_damage(e):
+                    raise
+                # True: this file went in with all the others, and the line
+                # below finds it there. False: someone else rebuilt it, perhaps
+                # just now and before this file was on the list - once more.
+                self._rebuild(str(e))
+                n = self._ingest(path)
         except Exception as e:
             first = path not in self.unread
             self.unread[path] = f"{type(e).__name__}: {e}"
@@ -1264,8 +1398,15 @@ class Store:
         out.sort(key=lambda e: (not e["silenced"], not e["word_continues"], -e["drives"], e["name"]))
         return out[:300]
 
-    @cached
     def drops(self):
+        """The newest 30 drives of each car (the Board tab), from _drops_all()."""
+        rows = {}
+        for e in self._drops_all():
+            rows.setdefault(e["drive"] // CAR_SPAN, []).append(e)
+        return [e for car in sorted(rows, reverse=True) for e in rows[car][:30]]
+
+    @cached
+    def _drops_all(self):
         """Per drive, the highest drop counters any mark or sample header
         reported (they count up from power-on): target frames lost (drops,
         ble_drops) and background observations lost (obs_dropped). Three-board
@@ -1364,10 +1505,7 @@ class Store:
             del e["queues"]
             out.append(e)
         out.sort(key=lambda e: -e["drive"])
-        rows = {}                                # the newest 30 of each car
-        for e in out:
-            rows.setdefault(e["drive"] // CAR_SPAN, []).append(e)
-        return [e for car in sorted(rows, reverse=True) for e in rows[car][:30]]
+        return out                               # every drive, newest first: drops() shows 30 of each car
 
     def marks(self):
         with self.db() as c:
@@ -1396,7 +1534,9 @@ class Store:
             if not m:
                 return None
             m = dict(m)
-            saw = self._saw(c).get((m["drive"], m["mark"]), m["saw"])
+            # a correction is for a mark: the background sample with the same number in
+            # that drive (they count separately) was shown as the corrected police press
+            saw = m["saw"] if m["saw"] == "AUTO" else self._saw(c).get((m["drive"], m["mark"]), m["saw"])
             m["saw_effective"], m["kind"] = saw, self._kind(saw, m["type"])
             # how often each transmitter was heard in other marks: rare = interesting
             seen_elsewhere = {r["mac"]: r["n"] for r in c.execute(
@@ -1422,6 +1562,8 @@ class Store:
             m["lines"] = lines
             m["notes"] = [dict(n) for n in c.execute(
                 "SELECT saw, text FROM notes WHERE drive=? AND mark=? ORDER BY rowid", (m["drive"], m["mark"]))]
+            if m["saw"] == "AUTO":
+                m["notes"] = []                   # those are the notes of the mark with this number
             self._mark_context(c, m, lines)
             return m
 
@@ -1551,14 +1693,14 @@ class Store:
                 r["hushed"] = bool(r["hushed"])
                 r["sound_off"] = bool(r["sound_off"])      # that car only sounds sure things
                 r.pop("raw", None)
-            self._summarise(rows)
             freq = [dict(r) for r in c.execute(
                 "SELECT mac, MAX(label) AS label, MAX(ssid) AS ssid, COUNT(*) AS alerts, COUNT(DISTINCT drive) AS drives, "
                 f"MAX(time) AS last, MAX(best) AS best FROM alerts WHERE tier IN {BEEP_SQL} GROUP BY mac HAVING drives > 1 "
                 "ORDER BY drives DESC, alerts DESC LIMIT 50")]
-            for r in freq:
-                r["vendor"] = self.vendor(r["mac"])
-            return {"alerts": rows, "frequent": freq}
+        self._summarise(rows)                 # only now, the connection closed: see there
+        for r in freq:
+            r["vendor"] = self.vendor(r["mac"])
+        return {"alerts": rows, "frequent": freq}
 
     def _summarise(self, rows, with_s=60, with_m=305):
         """One plain summary per alert, kept apart: WHAT it is (equipment),
@@ -1566,7 +1708,15 @@ class Store:
         that moves, travelled with you, you were stopped, or you drove past
         (which says nothing either way). Plus the other kinds of police gear
         alerting on the same drive within with_s seconds: independent families
-        of equipment together say more than any one. Review only."""
+        of equipment together say more than any one. Review only.
+
+        Never call this with a connection open. fixed() and moves() may be
+        being worked out by another request, and then this thread waits for
+        that one's answer. If the index is being rebuilt meanwhile, that
+        request is held back until the rebuild is done, and the rebuild waits
+        for every open connection: with one open here the three wait on each
+        other until the rebuild gives up, and the upload that found the damage
+        is left out of the index."""
         fixed = {f["mac"]: f for f in self.fixed() if f["stationary"]}
         movers = {m["mac"]: m for m in self.moves(min_places=3)}
         by_drive = {}
@@ -1639,7 +1789,8 @@ class Store:
                                "JOIN marks m ON m.id = l.mark_id WHERE l.mac=? ORDER BY m.time", (mac,)):
                 r = _decode(dict(r))
                 r.pop("raw", None)
-                r["m_saw"] = saw.get((r["m_drive"], r["m_mark"]), r["m_saw"])
+                if r["m_saw"] != "AUTO":          # a sample is not the mark of the same number (see mark())
+                    r["m_saw"] = saw.get((r["m_drive"], r["m_mark"]), r["m_saw"])
                 heard.append(r)
         for a in alerts:
             a.pop("raw", None)
@@ -1757,6 +1908,26 @@ class Store:
             sightings.sort(key=lambda e: (len(e["other_drives"]), -e["places"]))
             return {"alerting": alerting[:100], "sightings": sightings[:200],
                     "police_drive_count": len({marks[i]["drive"] for i in police_ids})}
+
+    def police_near(self, mac, lat, lon, police_spot_m=500):
+        """Before an address is quieted at lat, lon: was it (or another radio of the
+        same router) heard at a mark you answered POLICE, or is that spot within
+        police_spot_m of one? fixed() says so only for a device that alerted on two
+        drives or more, and measures from the device's average position: one that
+        had alerted on a single drive, at your own police press, was quieted right
+        there with no warning. The same police marks as fixed() (corrections count)."""
+        mac = (mac or "").upper()
+        with self.db() as c:
+            saw = self._saw(c)
+            police = [r for r in c.execute("SELECT id, drive, mark, saw, lat, lon FROM marks WHERE saw IS NOT 'AUTO'")
+                      if saw.get((r["drive"], r["mark"]), r["saw"]) == "POLICE"]
+            if any(r["lat"] is not None and dist_m(lat, lon, r["lat"], r["lon"]) <= police_spot_m for r in police):
+                return True
+            for part in _parts(sorted(r["id"] for r in police)):
+                for r in c.execute(f"SELECT DISTINCT mac FROM lines WHERE mark_id IN ({','.join('?' * len(part))})", part):
+                    if r[0] == mac or mac_siblings(r[0], mac):
+                        return True
+        return False
 
     @cached
     def fixed(self, radius_m=300, min_drives=3, police_spot_m=500):
@@ -2131,11 +2302,24 @@ class Store:
                 last[r["mac"]] = max(filter(None, (last.get(r["mac"]), r["time"])), default=None)
                 if r["ssid"]:
                     ssid[r["mac"]] = r["ssid"]
-            public_ble = {r["mac"] for r in c.execute(f"SELECT DISTINCT mac FROM lines WHERE mac IN ({q}) AND kind='BLE' "
-                                                      "AND addr='public'", list(seen))}
+            # A Bluetooth random address is marked by addr= in the log, not by the Wi-Fi
+            # "locally administered" bit is_random() tests: half of them passed as fixed
+            # addresses and one that led a single police press became a known unit, though
+            # it changes and is never heard again. What the log says wins, from a mark's
+            # device line or from the full record; an alert heard over Bluetooth with no
+            # addr= anywhere (pressed after the device line was gone, or it was lost) is
+            # judged by is_random() as before, so a real unit with a maker's address is
+            # not dropped for want of that line.
+            public_ble = {r["mac"] for r in c.execute(
+                f"SELECT DISTINCT mac FROM lines WHERE mac IN ({q}) AND kind='BLE' AND addr='public' "
+                f"UNION SELECT DISTINCT mac FROM seen WHERE mac IN ({q}) AND kind='BLE' AND addr='public'", list(seen) * 2)}
+            ble_random = {r["mac"] for r in c.execute(
+                f"SELECT DISTINCT mac FROM lines WHERE mac IN ({q}) AND kind='BLE' AND addr IS NOT NULL AND addr != 'public' "
+                f"UNION SELECT DISTINCT mac FROM seen WHERE mac IN ({q}) AND kind='BLE' AND addr IS NOT NULL "
+                "AND addr != 'public'", list(seen) * 2)}
         out = []
         for mac, mids in seen.items():
-            if mac in bad or mac.upper() in forget or (is_random(mac) and mac not in public_ble):
+            if mac in bad or mac.upper() in forget or ((is_random(mac) or mac in ble_random) and mac not in public_ble):
                 continue
             p = pts.get(mac, [])
             span = _span_m(p, moved_m) if len(p) > 1 else 0
@@ -2475,7 +2659,10 @@ class Store:
         helper boards, or the main board alone) and, for hits, by the radio the
         alert came on. From the full record: how long after a device was first heard
         it alerted. Counts, not a probability: misses are only known where you pressed."""
-        health = {r["drive"]: r for r in self.drops()}
+        # Every drive's capture health, not the Board tab's newest 30 of each car:
+        # with those, an older drive read as "unknown (older firmware)" and a miss
+        # while a helper board was down as "nothing police-type heard".
+        health = {r["drive"]: r for r in self._drops_all()}
 
         def setup(drive):
             h = health.get(drive)
@@ -3236,8 +3423,10 @@ class Store:
 
     def export(self, drives):
         """One text file for Claude: the raw lines of the chosen drives, with vendor names added."""
-        drives = sorted(set(drives))
-        q = ",".join("?" * len(drives))
+        drives = sorted({int(d) for d in drives})
+        # the numbers themselves, not one "?" each: an older SQLite takes 999 of
+        # those in a query, and an export may be of every drive there is
+        q = ",".join(map(str, drives))
         with self.db() as c:
             saw = self._saw(c)
             out = ["# AirWatch export for analysis",
@@ -3249,7 +3438,7 @@ class Store:
                    "# Times in the lines are UTC (ending in Z) from GPS. The owner reads everything in US Eastern",
                    "# time (EST, UTC-5; EDT, UTC-4 in summer): please give times in Eastern.", ""]
             for m in c.execute(f"SELECT * FROM marks WHERE drive IN ({q}) AND saw IS NOT 'AUTO' "
-                               "ORDER BY time, drive, mark", drives):
+                               "ORDER BY time, drive, mark"):
                 eff = saw.get((m["drive"], m["mark"]))
                 out.append(m["header"] + (f"   # corrected: saw={eff}" if eff and eff != m["saw"] else ""))
                 if bad_ie_trailer(m["header"]):
@@ -3261,7 +3450,7 @@ class Store:
                 for n in c.execute("SELECT raw FROM notes WHERE drive=? AND mark=?", (m["drive"], m["mark"])):
                     out.append(n["raw"])
                 out.append("")
-            alerts = list(c.execute(f"SELECT raw, mac FROM alerts WHERE drive IN ({q}) ORDER BY time, up", drives))
+            alerts = list(c.execute(f"SELECT raw, mac FROM alerts WHERE drive IN ({q}) ORDER BY time, up"))
             if alerts:
                 out.append("# ---- alert journal ----")
                 for a in alerts:
@@ -3295,7 +3484,7 @@ class Store:
             rows, had = [], set()
             for day in sorted(d for d in os.listdir(self.data) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)):
                 for fn in sorted(os.listdir(os.path.join(self.data, day))):
-                    if fn.endswith(f"_{kind}.log"):
+                    if re.search(rf"_{kind}(?:_\d+)?\.log$", fn):      # also the second one of a second (_2.log)
                         with open(os.path.join(self.data, day, fn), encoding="utf-8", errors="replace") as f:
                             for line in f.read().splitlines():
                                 m = re.match(r"drive=(\d+)", line)

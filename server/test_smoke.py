@@ -1855,7 +1855,8 @@ with tempfile.TemporaryDirectory() as d:
     # a car's own build by hand (first install), only for a car that exists
     def _dl_fw(path):
         try:
-            with urllib.request.urlopen(urllib.request.Request(_base + path, headers={"X-AirWatch": "1"})) as r:
+            with urllib.request.urlopen(urllib.request.Request(      # the token: the page is open, the image never is
+                    _base + path, headers={"X-AirWatch": "1", "X-AirWatch-Token": "t0ken"})) as r:
                 return r.status, r.read()
         except urllib.error.HTTPError as e:
             return e.code, b""
@@ -1924,6 +1925,70 @@ with tempfile.TemporaryDirectory() as d:
     _bm.forget_cars({"accord"})                                  # civic.h was removed from cars/: its result goes
     assert sorted(_papi("/api/firmware")["builder_cars"]) == ["accord"]
     assert os.path.exists(os.path.join(_rx.FIRMWARE, "status_bt.json"))
+    # a value written wrongly is the one the compiler quotes: no closing quote, no opening
+    # one, single quotes, none at all, an address the compiler reads as a comment
+    for _def, _shown, _secret in (
+            (b'#define HOME_WIFI_PASSWORD  "correct-horse-battery\n', '2 | #define HOME_WIFI_PASSWORD  "correct-horse-battery', "horse"),
+            (b'#define P correct-horse-battery"\r\n', 'error: correct-horse-battery" here', "horse"),
+            (b"#define P 'web-pass-9911'\n", "warning: character constant too long: 'web-pass-9911'", "9911"),
+            (b'#define P hunter2wifi   // the wifi\n', "error: 'hunter2wifi' was not declared in this scope", "hunter2"),
+            (b'#define P "pw12 // short\n', 'missing terminating " character: "pw12 // short', "pw12"),
+            (b'#define P "http://192.0.2.7:8077/upload\n', '#define P "http://192.0.2.7:8077/upload', "192.0.2.7"),
+            (b'#define P "tok\\"\n', 'missing terminating " character: "tok\\"', "tok\\"),
+            (b'#define P 00:0B:A5:00:00:01@37.12345,-77.12345; 00:0B:A5:00:00:02@37.2,-77.3\n', "error at 00:0B:A5:00:00:02", "A5:00")):
+        _out = _bm.scrub("secrets.h:2:29: " + _shown, _def)
+        assert _secret not in _out and "<" in _out and "secrets.h:2:29: " in _out, (_def, _out)
+    # ... while a setting that is a number, a switch or another setting's name leaves the text alone
+    _txt = "sketch.ino:1500: error: 'true' default 115200 37.12345f LED_BUILTIN OTHER and the car's own name"
+    assert _bm.scrub(_txt, b'#define A true\n#define AUTO_UPDATE 115200\n#define HOME_LAT 37.12345f\n#define OLED_TALL LED_BUILTIN\n'
+                     b'#define OLED_FLIP OTHER\n#define OTHER default\n#define F "good-value" // the car\'s own name\n') == _txt
+    # which setting it is decides that, not what the value looks like: a password of digits, a
+    # token in capitals or in hex with the quotes forgotten is the commonest mistake of all
+    for _def, _shown, _secrets in (
+            (b'#define HOME_WIFI_PASSWORD  48151623\n', "2 | #define HOME_WIFI_PASSWORD  48151623\nerror: invalid conversion from 'int' (48151623)", ["48151623"]),
+            (b'#define HOME_WIFI_PASSWORD 0048151623   // home\n', "error: invalid digit \"8\" in octal constant 0048151623", ["48151623"]),
+            (b'#define UPLOAD_TOKEN A1B2C3D4E5F6A7B8\n', "error: 'A1B2C3D4E5F6A7B8' was not declared in this scope", ["A1B2C3"]),
+            (b'#define UPLOAD_TOKEN 0x9f8e7d6c5b4a\n', "error: invalid conversion from 'long int' 0x9f8e7d6c5b4a", ["9f8e7d"]),
+            (b'#define HOME_WIFI_PASSWORD SUNFLOWER\n', "error: 'SUNFLOWER' was not declared in this scope", ["SUNFLOWER"]),
+            (b'#define ROAD_AP_PASSWORD default\n', "2 | #define ROAD_AP_PASSWORD default", ["default"]),
+            (b'#define MY_OWN_SETTING 48151623\n', "note: in expansion of 48151623", ["48151623"]),      # a name not known here
+            # without quotes the compiler reads code, and names it piece by piece
+            (b'#define HOME_WIFI_PASSWORD correct-horse-battery\n',
+             "error: 'correct' was not declared\nerror: 'horse' was not declared\nerror: 'battery' was not declared", ["correct", "horse", "battery"]),
+            (b'#define HOME_WIFI_PASSWORD \xe2\x80\x9ccorrect-horse-battery\xe2\x80\x9d\n',
+             "error: extended character \u201c is not valid\nerror: 'correct' was not declared\nerror: 'battery' was not declared", ["correct", "battery"]),
+            (b'#define UPLOAD_URL http://192.0.2.7:8077/upload\n', "2 | #define UPLOAD_URL http://192.0.2.7:8077/upload", ["192.0.2.7", "8077"]),
+            # lines that are no well-formed #define: no space after the name, the value on the next
+            # line, the directive mistyped, the value declared, a line that names no setting at all
+            (b'#define HOME_WIFI_PASSWORD"correct-horse-battery\n', '2 | #define HOME_WIFI_PASSWORD"correct-horse-battery', ["horse"]),
+            (b'#define HOME_WIFI_PASSWORD  \\\n   "correct-horse-battery\n', '3 |    "correct-horse-battery', ["horse"]),
+            (b'#define HOME_WIFI_PASSWORD  \\\r\n   48151623\r\n', "3 |    48151623", ["48151623"]),
+            (b'#defin HOME_WIFI_PASSWORD "correct-horse-battery"\n', '2 | #defin HOME_WIFI_PASSWORD "correct-horse-battery"', ["horse"]),
+            (b'#defin HOME_WIFI_PASSWORD 48151623\n', "2 | #defin HOME_WIFI_PASSWORD 48151623", ["48151623"]),
+            (b'const char* HOME_WIFI_PASSWORD = "correct-horse-battery;\n', '2 | const char* HOME_WIFI_PASSWORD = "correct-horse-battery;', ["horse"]),
+            (b'const char* pw = "correct-horse-battery;\n', 'missing terminating " character: "correct-horse-battery;', ["horse"])):
+        _out = _bm.scrub("secrets.h:2:29: " + _shown, b'#define HOME_WIFI_SSID "a-network"\n' + _def)
+        assert not [x for x in _secrets if x in _out] and "<" in _out and "secrets.h:2:29: " in _out, (_def, _out)
+    # ... and the two lists of settings are secrets.example.h's: a text setting added there
+    # and not here would have its number or capitals let through again
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "airwatch_v2", "secrets.example.h"), encoding="utf-8") as _f:
+        for _n, _v in re.findall(r"^\s*(?://\s*)?#define\s+(\w+)\s+(\S)", _f.read(), re.M):
+            assert (_n in _bm._TEXT) if _v == '"' else (_bm._NUMERIC.fullmatch(_n) and _n not in _bm._TEXT), _n
+    # cut to its last 1,500 characters only after that: a token lying across the cut kept its end
+    _tok = "0123456789abcdef" * 3
+    with open(os.path.join(d, "fails.sh"), "w") as _f:
+        _f.write(f"printf '%400s#define UPLOAD_TOKEN \"{_tok}\"\\n%1470s' x y; exit 1\n")
+    try:
+        _bm.run("sh", os.path.join(d, "fails.sh"))
+        raise AssertionError("the command should have failed")
+    except RuntimeError as _e:
+        assert _tok not in str(_e) and _tok[-20:] in str(_e) and len(str(_e)) < 1600      # without the secrets: its end, as before
+    try:
+        _bm.run("sh", os.path.join(d, "fails.sh"), secrets=f'#define UPLOAD_TOKEN "{_tok}"\n'.encode())
+        raise AssertionError("the command should have failed")
+    except RuntimeError as _e:
+        assert _tok[-20:] not in str(_e) and "abcdef" not in str(_e) and len(str(_e)) < 1600, str(_e)[:80]
+    assert 'secrets=secrets if t["secrets"] else b"")' in open(_bs.origin, encoding="utf-8").read()   # the compile is run that way
     _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
 print("cars: own drive ranges, renumbered on arrival, per-car drive sync and builds, labels, delete, builder")
@@ -1963,6 +2028,129 @@ with tempfile.TemporaryDirectory() as d:
     _blk = lambda t: b"AZ\x01\x00" + len(_z.compress(t)).to_bytes(4, "little") + _z.compress(t)
     _t, _i2 = _rx.zlog_unpack(_blk(b"x" * 1000) + _blk(b"y" * 1000), 1500)
     assert _i2.get("over") and _t.startswith(b"x" * 1000) and len(_t) <= 1500, (_i2, len(_t))
+# Receiver fixes: an upload is under its name only when it is whole; the second
+# log of one second (_2.log) is shown and exported; nothing heard at a police
+# press, and no spot near one, is quieted without the second question, also
+# after one drive; an export is every drive asked for or a refusal; an open
+# page never hands out the firmware image without the token.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "rv.db")
+    import receiver as _rx
+    _rx.DATA, _rx.FIRMWARE = d, os.path.join(d, "firmware")
+    _rx.QUIET, _rx.KEEP, _rx.FORGET = (os.path.join(d, "quiet.txt"), os.path.join(d, "keep.txt"),
+                                       os.path.join(d, "forget.txt"))
+    _rx.STORE = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _srv = _rx.ThreadingHTTPServer(("127.0.0.1", 0), _rx.Handler)
+    threading.Thread(target=_srv.serve_forever, daemon=True).start()
+    _rx.UI_OPEN, _rx.TOKEN = True, "t0ken"
+    _base = f"http://127.0.0.1:{_srv.server_port}"
+
+    def _ask(path, data=None, headers=None):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(_base + path, data=data, headers=headers or {})) as r:
+                return r.status, r.read(), r.headers
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), e.headers
+
+    # a write that fails part-way leaves nothing behind: no upload name, no running copy
+    _days = lambda: sorted(fn for dd in glob.glob(os.path.join(d, "20*")) for fn in os.listdir(dd))
+    try:
+        _rx.Handler.save_upload(None, "marks", "600", "not bytes: the write fails after the file is open")
+        raise AssertionError("the write should have failed")
+    except TypeError:
+        pass
+    assert _days() == [] and not os.path.exists(os.path.join(d, "all-marks.log")), _days()
+    # one a power cut left is removed at start, and the board's whole copy then goes in
+    _day = glob.glob(os.path.join(d, "20*"))[0]
+    with open(os.path.join(_day, "101010_drive600_marks.log.tmp"), "w") as _f:
+        _f.write("#MARK drive=600 mark=1 saw=POL")
+    assert _rx.upload_leftovers_remove() == 1 and _days() == []
+    _b = (b"#MARK drive=600 mark=1 saw=POLICE type=DURING_ALERT uptime=300s heard=1 obs_dropped=0 "
+          b"time=2026-12-23T03:00:00Z lat=37.50010 lon=-77.50010 mph=0 alerting=LOW lead=\"Cradlepoint GW\"\n"
+          b"ALERT 00:30:44:AA:BB:01 tier=LOW src=WIFI rssi=-61 ch=6 ago=500ms seen=9 in_range_for=40s beeped=yes "
+          b"label=\"Cradlepoint GW\" best=-61 why=[PRF_LO|]\n")
+    assert _ask("/upload?kind=marks&drive=600", _b, {"X-AirWatch-Token": "t0ken"})[1].startswith(b"OK ")
+    assert len(_days()) == 1 and _days()[0].endswith("_drive600_marks.log"), _days()
+    assert open(os.path.join(d, "all-marks.log"), "rb").read() == _b
+    for _i in range(100):
+        if len(_rx.STORE.marks()) == 1:
+            break
+        time.sleep(0.05)
+
+    # quieting: the device alerted on this one drive only, at the police press
+    _page = {"Content-Type": "application/json", "X-AirWatch": "1"}
+    _add = lambda mac, lat, lon, **kw: _ask("/api/quiet", json.dumps(
+        dict({"add": {"mac": mac, "lat": lat, "lon": lon}}, **kw)).encode(), _page)
+    assert not _rx.STORE.fixed()                                   # one drive: fixed() knows nothing of it
+    assert _add("00:30:44:AA:BB:01", 38.5, -77.5)[0] == 409        # heard at the press, wherever it is quieted
+    assert _add("00:11:22:33:44:77", 37.5002, -77.5002)[0] == 409  # another device, at the spot of the press
+    assert _add("00:30:44:AA:BB:02", 38.5, -77.5)[0] == 409        # its other radio (a sibling address)
+    assert _add("00:11:22:33:44:77", 38.5, -77.5)[0] == 200        # and away from it: no question
+    assert _add("00:30:44:AA:BB:01", 37.5002, -77.5002, force=True)[0] == 200    # confirmed twice on the page
+    assert [e["mac"] for e in _rx.quiet_read()] == ["00:11:22:33:44:77", "00:30:44:AA:BB:01"], _rx.quiet_read()
+
+    # the second homelog / resets / arrival file of one second is read like the first
+    for _kind, _one, _two in (("homelog", "drive=600 up=900s PENDING-COPY", "drive=600 up=950s LIVE-FILE"),
+                              ("resets", "drive=600 PENDING reset: brownout", "drive=600 LIVE reset: panic"),
+                              ("arrival", "drive=599 join=900 upload=100", "drive=600 join=800 upload=200")):
+        for _n, _t in ((f"101500_drive600_{_kind}.log", _one), (f"101500_drive600_{_kind}_2.log", _two)):
+            with open(os.path.join(_day, _n), "w") as _f:
+                _f.write(_t + "\n")
+    assert [l["line"] for l in _rx._log_lines("homelog", 50)] == ["drive=600 up=950s LIVE-FILE", "drive=600 up=900s PENDING-COPY"]
+    assert [l["line"] for l in _rx._log_lines("resets", 50)] == ["drive=600 LIVE reset: panic", "drive=600 PENDING reset: brownout"]
+    assert [(a["drive"], a["join_ms"]) for a in _rx.arrivals_read()] == [(600, 800), (599, 900)], _rx.arrivals_read()
+    _x = _rx.STORE.export([600])
+    assert "LIVE-FILE" in _x and "PENDING-COPY" in _x and "LIVE reset: panic" in _x and "join=800" in _x, _x
+
+    # export: all 260 drives asked for are in it (it kept the first 200), named by lowest and highest
+    with open(os.path.join(_day, "101600_drive1000_alerts.log"), "w") as _f:
+        _f.write("".join(f"A drive={_n} up=5 time=2026-12-23T04:00:00Z tier=LOW src=WIFI mac=00:30:44:43:00:09 best=-80 "
+                         f'ch=6 dur=10 seen=3 label="Cradlepoint GW" why=[PRF_LO|]\n' for _n in range(1000, 1260)))
+    _rx.STORE.ingest_all()
+    _c, _x, _h = _ask("/export?drives=" + ",".join(map(str, range(1259, 999, -1))))      # newest first, as the page sends
+    assert _c == 200 and _x.count(b"\nA drive=") == 260 and b"A drive=1000 " in _x, (_c, _x.count(b"\nA drive="))
+    assert 'filename="airwatch-drives-1000-1259.txt"' in _h["Content-Disposition"], _h["Content-Disposition"]
+    _was_max, _rx.EXPORT_MAX_DRIVES = _rx.EXPORT_MAX_DRIVES, 100
+    _c, _x, _h = _ask("/export?drives=" + ",".join(map(str, range(1000, 1260))))
+    assert _c == 400 and b"too many drives" in _x and b"100" in _x, (_c, _x)                # said, not cut short
+    _rx.EXPORT_MAX_DRIVES = _was_max
+
+    # the firmware image holds the passwords: an open page asks for the upload token
+    os.makedirs(_rx.FIRMWARE, exist_ok=True)
+    _img = b"\xe9 image with the passwords in it"
+    with open(os.path.join(_rx.FIRMWARE, "current.bin"), "wb") as _f:
+        _f.write(_img)
+    with open(os.path.join(_rx.FIRMWARE, "current.json"), "w") as _f:
+        json.dump({"build": "b1", "md5": hashlib.md5(_img).hexdigest(), "size": len(_img)}, _f)
+    _basic = lambda pw: {"Authorization": "Basic " + base64.b64encode(b"me:" + pw.encode()).decode()}
+    _c, _x, _h = _ask("/firmware/current.bin")
+    assert _c == 401 and _x == b"" and "upload token" in _h["WWW-Authenticate"], (_c, _x)
+    assert _ask("/firmware/current.bin", headers=_basic("wrong"))[0] == 401
+    assert _ask("/firmware/current.bin", headers={"X-AirWatch-Token": "wrong"})[0] == 401
+    assert _ask("/firmware/current.bin", headers=_basic("t0ken"))[:2] == (200, _img)       # the page's link, asked once
+    assert _ask("/firmware/current.bin", headers={"X-AirWatch-Token": "t0ken"})[:2] == (200, _img)
+    assert _ask("/api/summary")[0] == 200                          # the open page itself: as before
+    # a token with an accented letter: the board sends its UTF-8 bytes, and those are compared
+    _rx.TOKEN = "cl\u00e9-t0ken-\u00fc"
+    try:
+        _wire = {"X-AirWatch-Token": _rx.TOKEN.encode("utf-8").decode("latin-1")}    # urllib writes one byte per character
+        assert _ask("/drive?mac=AA:BB:CC:00:00:09", headers=_wire)[0] == 200
+        assert _ask("/firmware/current.bin", headers=_wire)[:2] == (200, _img)
+        assert _ask("/firmware/current.bin", headers=_basic(_rx.TOKEN))[:2] == (200, _img)
+        for _bad in ({"X-AirWatch-Token": "cle-t0ken-u"}, {"X-AirWatch-Token": _rx.TOKEN.encode("latin-1").decode("latin-1")}, {}):
+            assert _ask("/drive?mac=AA:BB:CC:00:00:09", headers=_bad)[0] == 403
+            assert _ask("/firmware/current.bin", headers=_bad)[0] == 401
+    finally:
+        _rx.TOKEN = "t0ken"
+    _rx.UI_PASSWORD = "pw"                                         # with a page password: that one, as before
+    try:
+        assert _ask("/firmware/current.bin")[0] == 401 and _ask("/firmware/current.bin", headers=_basic("t0ken"))[0] == 401
+        assert _ask("/firmware/current.bin", headers=_basic("pw"))[:2] == (200, _img)
+    finally:
+        _rx.UI_PASSWORD = ""
+    _srv.shutdown()
+    del os.environ["AIRWATCH_DB"]
+print("receiver fixes: whole uploads only, _2.log files, police guard after one drive, full export, image needs the token")
 # net=: a network's settings, with its maker, are one more detail the finder counts,
 # in marks and in the full record alike
 with tempfile.TemporaryDirectory() as _d:
@@ -2165,6 +2353,250 @@ with tempfile.TemporaryDirectory() as d:
     del os.environ["AIRWATCH_DB"]
 print("performance: hits, misses and why, false alarms, time to alert; equipment family and known-unit evidence")
 
+# Review fixes in the index: "How it did" knows every drive's capture health,
+# not the Board tab's newest 30; a correction to mark N leaves background
+# sample N of that drive alone; a Bluetooth random address is never a known
+# unit, whatever its second digit; a damaged index is rebuilt, not fatal.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "ix.db")
+    day = os.path.join(d, "2026-12-21")
+    os.makedirs(day)
+    with open(os.path.join(day, "1_drive7_marks.log"), "w") as f:
+        # a police press with nothing alerting while the 5 GHz board was gone for 400 s
+        f.write('#SAMPLE drive=7 n=2 uptime=300s heard=1 obs_dropped=0 time=2026-12-21T12:00:00Z lat=40.1 lon=-75.1 mph=40\n'
+                'WIFI 00:11:22:33:44:99 frames=B ch=6 rssi=-70 secs=3 ago=200ms first=3000ms\n'
+                '#MARK drive=7 mark=2 saw=NOTHING type=NO_ALERT uptime=900s heard=1 obs_dropped=0 '
+                'bt_setup=ok bt_heard=10 bt_sent=10 bt_lost=0 bt_cut=0 bt_down_s=0 bt_gone=0 bt_bad=0 '
+                'c5_setup=ok c5_heard=10 c5_sent=10 c5_lost=0 c5_cut=0 c5_down_s=400 c5_gone=1 c5_bad=0 '
+                'time=2026-12-21T12:09:00Z lat=40.5 lon=-75.5 mph=30 alerting=NONE\n'
+                'WIFI 00:0B:A5:00:00:01 frames=B ch=6 rssi=-70 secs=3 ago=200ms first=3000ms\n'
+                '#NOTE drive=7 mark=2 saw=POLICE text="it was a patrol car"\n')
+    for _n in range(8, 43):                                        # 35 later drives, healthy
+        with open(os.path.join(day, f"2_drive{_n}_marks.log"), "w") as f:
+            f.write(f'#SAMPLE drive={_n} n=1 uptime=300s heard=0 obs_dropped=0 '
+                    'bt_setup=ok bt_heard=10 bt_sent=10 bt_lost=0 bt_cut=0 bt_down_s=0 bt_gone=0 bt_bad=0 '
+                    'c5_setup=ok c5_heard=10 c5_sent=10 c5_lost=0 c5_cut=0 c5_down_s=0 c5_gone=0 c5_bad=0 '
+                    'time=2026-12-22T12:00:00Z lat=40.1 lon=-75.1 mph=40\n')
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _s.ingest_all()
+    assert len(_s.drops()) == 30 and 7 not in {e["drive"] for e in _s.drops()}       # the Board tab: the newest 30
+    _pf = _s.performance()
+    assert [(m["drive"], m["mark"]) for m in _pf["misses"]] == [(7, 2)], _pf["misses"]
+    assert "incomplete" in _pf["misses"][0]["setup"] and "unknown" not in _pf["misses"][0]["setup"], _pf["misses"]
+    assert _pf["misses"][0]["why"].startswith("capture incomplete"), _pf["misses"]
+    # mark 2 was corrected to POLICE; sample 2 of the same drive is still a sample
+    with _s.db() as _c:
+        _ids = {(r["saw"], r["mark"]): r["id"] for r in _c.execute("SELECT id, mark, saw FROM marks WHERE drive=7")}
+    _mk, _sm = _s.mark(_ids[("NOTHING", 2)]), _s.mark(_ids[("AUTO", 2)])
+    assert (_mk["saw_effective"], _mk["kind"], len(_mk["notes"])) == ("POLICE", "miss", 1), _mk
+    assert (_sm["saw_effective"], _sm["notes"]) == ("AUTO", []) and _sm["kind"] != "miss", (_sm["saw_effective"], _sm["kind"])
+    assert [(h["m_mark"], h["m_saw"]) for h in _s.device("00:11:22:33:44:99")["heard_in"]] == [(2, "AUTO")]
+    assert [(h["m_mark"], h["m_saw"]) for h in _s.device("00:0B:A5:00:00:01")["heard_in"]] == [(2, "POLICE")]
+    # a damaged index: rebuilt from the uploads at the next start, and said
+    with open(os.environ["AIRWATCH_DB"], "r+b") as f:
+        f.write(b"not a database any more " * 8)
+    for _x in ("-wal", "-shm"):
+        if os.path.exists(os.environ["AIRWATCH_DB"] + _x):
+            os.remove(os.environ["AIRWATCH_DB"] + _x)
+    _said = []
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=_said.append)
+    _s.ingest_all()
+    assert any("damaged" in x for x in _said) and len(_s.marks()) == 1, _said
+    # ... also when its first page still reads and the damage is further in: that passed
+    # the look at the start, and the receiver stopped a moment later, at every start
+    def _spoil(table):
+        """One page overwritten, the first of that table (the write-ahead file folded in first)."""
+        import sqlite3 as _sq
+        _c = _sq.connect(os.environ["AIRWATCH_DB"])
+        _c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        _ps = _c.execute("PRAGMA page_size").fetchone()[0]
+        _pg = _c.execute("SELECT rootpage FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]
+        _c.close()
+        assert _pg > 1
+        with open(os.environ["AIRWATCH_DB"], "r+b") as f:
+            f.seek(_ps * (_pg - 1))
+            f.write(b"\xff" * _ps)
+    _spoil("alerts")
+    _said = []
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=_said.append)
+    _s.ingest_all()
+    assert sum("damaged" in x for x in _said) == 1 and len(_s.marks()) == 1 and len(_s.drops()) == 30, _said
+    # ... and when it is damaged while the receiver runs: the next upload is not acknowledged
+    # and left out, the index is built again with that upload in it, and the analyses run
+    _spoil("files")
+    _said.clear()
+    with open(os.path.join(day, "3_drive50_marks.log"), "w") as f:
+        f.write('#MARK drive=50 mark=1 saw=NOTHING type=NO_ALERT uptime=900s heard=0 time=2026-12-22T13:00:00Z\n')
+    _g = _s.generation
+    assert _s.ingest(os.path.join(day, "3_drive50_marks.log")) in (0, 1)
+    assert not _s.unread and _s.generation != _g and sum("damaged" in x for x in _said) == 1, (_s.unread, _said)
+    assert {m["drive"] for m in _s.marks()} == {7, 50} and len(_s.drops()) == 30 and _s.summary()["marks"] == 2
+    # once per run: a disk that damages the new one too is said, the upload is named, nothing loops,
+    # and a start on it (the labels' repair reads a damaged page) no longer ends the receiver
+    _spoil("files")
+    _said.clear()
+    with open(os.path.join(day, "4_drive51_marks.log"), "w") as f:
+        f.write('#MARK drive=51 mark=1 saw=NOTHING type=NO_ALERT uptime=900s heard=0 time=2026-12-22T14:00:00Z\n')
+    assert _s.ingest(os.path.join(day, "4_drive51_marks.log")) == 0 and len(_s.unread) == 1
+    _spoil("alerts")
+    _s.ingest_all()
+    assert not any("rebuilding from" in x for x in _said) and any("still damaged" in x for x in _said), _said
+    # a rule broken or a locked file is not damage: the index is kept
+    import sqlite3 as _sq
+    assert _s._is_damage(_sq.DatabaseError("database disk image is malformed"))
+    assert not _s._is_damage(_sq.OperationalError("database is locked")) and not _s._is_damage(_sq.IntegrityError("x"))
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=_said.append)     # the next start mends it
+    _s.ingest_all()
+    assert {m["drive"] for m in _s.marks()} == {7, 50, 51} and not _s.unread
+    _spoil("alerts")                          # found by the labels' repair with nothing new to read: rebuilt there
+    _said.clear()
+    _s.ingest_all()
+    assert sum("rebuilding from" in x for x in _said) == 1 and any("rebuilt from 38 upload" in x for x in _said), _said
+    assert {m["drive"] for m in _s.marks()} == {7, 50, 51} and not _s.unread and len(_s.journal()["alerts"]) == 0
+    # the Journal being worked out when an upload meets the damage: it holds one connection and
+    # asks fixed() for a second. Held back for the rebuild, it kept the first open, the rebuild
+    # waited for that, and for 30 s nothing answered; then the file went from under it
+    import threading as _th, time as _tm
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=_said.append)
+    _s.ingest_all()
+    _spoil("files")
+    _said.clear()
+    _in, _fixed, _got = _th.Event(), _s.fixed, {}
+    def _held(*a, **k):                       # timing only: the second connection is asked for once the rebuild has begun
+        _in.set()
+        _t = _tm.monotonic()
+        while not _s._rebuilding and _tm.monotonic() - _t < 5:
+            _tm.sleep(0.01)
+        return _fixed(*a, **k)
+    def _read():
+        try:
+            _got["alerts"] = len(_s.journal()["alerts"])
+        except Exception as e:
+            _got["alerts"] = repr(e)
+    _s.fixed = _held
+    _r = _th.Thread(target=_read)
+    _r.start()
+    assert _in.wait(10)
+    with open(os.path.join(day, "5_drive52_marks.log"), "w") as f:
+        f.write('#MARK drive=52 mark=1 saw=NOTHING type=NO_ALERT uptime=900s heard=0 time=2026-12-22T15:00:00Z\n')
+    _t0 = _tm.monotonic()
+    assert _s.ingest(os.path.join(day, "5_drive52_marks.log")) in (0, 1)
+    _r.join(20)
+    _s.fixed = _fixed
+    assert _tm.monotonic() - _t0 < 10 and not _r.is_alive() and _got == {"alerts": 0}, (_tm.monotonic() - _t0, _got)
+    assert sum("rebuilding from" in x for x in _said) == 1 and not _s.unread, _said
+    assert {m["drive"] for m in _s.marks()} == {7, 50, 51, 52} and _s._open == 0
+    # ... and a reader that does not finish in time keeps its file: the index is left as it is,
+    # said, the upload is named, and the next upload (the reader gone by then) rebuilds it
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=_said.append)
+    _s.ingest_all()
+    _s.REBUILD_WAIT_S = 0.3
+    _spoil("files")
+    _said.clear()
+    _in, _go = _th.Event(), _th.Event()
+    def _slow():
+        with _s.db():
+            _in.set()
+            _go.wait(20)
+    _r = _th.Thread(target=_slow)
+    _r.start()
+    assert _in.wait(10)
+    _ino = os.stat(os.environ["AIRWATCH_DB"]).st_ino
+    with open(os.path.join(day, "6_drive53_marks.log"), "w") as f:
+        f.write('#MARK drive=53 mark=1 saw=NOTHING type=NO_ALERT uptime=900s heard=0 time=2026-12-22T16:00:00Z\n')
+    assert _s.ingest(os.path.join(day, "6_drive53_marks.log")) == 0 and len(_s.unread) == 1
+    assert os.stat(os.environ["AIRWATCH_DB"]).st_ino == _ino and not _s._rebuilding and not _s._rebuilt
+    assert any("still being read" in x for x in _said) and not any("rebuilding from" in x for x in _said), _said
+    _go.set()
+    _r.join(10)
+    with open(os.path.join(day, "7_drive54_marks.log"), "w") as f:
+        f.write('#MARK drive=54 mark=1 saw=NOTHING type=NO_ALERT uptime=900s heard=0 time=2026-12-22T17:00:00Z\n')
+    assert _s.ingest(os.path.join(day, "7_drive54_marks.log")) in (0, 1)
+    assert sum("rebuilding from" in x for x in _said) == 1 and not _s.unread, (_said, _s.unread)
+    assert {m["drive"] for m in _s.marks()} == {7, 50, 51, 52, 53, 54}
+    # ... and the Journal waiting for an analysis ANOTHER request is working out: that request
+    # has no connection yet, so it is held back for the rebuild; the Journal, waiting for its
+    # answer with a connection of its own still open, held the rebuild up, and the three waited
+    # on each other until the rebuild gave up and left the upload out. The Journal now asks
+    # for the analyses only once its connection is closed
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=_said.append)
+    _s.ingest_all()
+    _s.REBUILD_WAIT_S = 3                     # 30 in the receiver: the stall, if it comes back, fails here in 3 s
+    _spoil("files")
+    _said.clear()
+    _in, _other, _fixed, _got = _th.Event(), _th.Event(), _s.fixed, {}
+    def _late(*a, **k):                       # timing only: the Journal asks once the other request is working it out
+        _got["open"] = getattr(_s._mine, "n", 0)
+        _in.set()
+        _t = _tm.monotonic()
+        while (not any(k2[0] == "fixed" for k2 in list(_s._inflight)) and not _other.is_set()
+               and _tm.monotonic() - _t < 5):
+            _tm.sleep(0.01)
+        return _fixed(*a, **k)
+    def _page():                              # the same page load's /api/fixed, arriving once the rebuild has begun
+        _t = _tm.monotonic()
+        while not _s._rebuilding and not _s._rebuilt and _tm.monotonic() - _t < 5:
+            _tm.sleep(0.002)
+        try:
+            _got["fixed"] = len(_fixed())
+        except Exception as e:
+            _got["fixed"] = repr(e)
+        _other.set()
+    _s.fixed = _late
+    _r, _r2 = _th.Thread(target=_read), _th.Thread(target=_page)
+    _r.start()
+    assert _in.wait(10)
+    _r2.start()
+    with open(os.path.join(day, "8_drive55_marks.log"), "w") as f:
+        f.write('#MARK drive=55 mark=1 saw=NOTHING type=NO_ALERT uptime=900s heard=0 time=2026-12-22T18:00:00Z\n')
+    _t0 = _tm.monotonic()
+    assert _s.ingest(os.path.join(day, "8_drive55_marks.log")) in (0, 1)
+    _took = _tm.monotonic() - _t0
+    _r.join(20)
+    _r2.join(20)
+    _s.fixed = _fixed
+    assert _took < 2 and not _r.is_alive() and not _r2.is_alive(), (_took, _got)
+    assert _got == {"open": 0, "alerts": 0, "fixed": 0}, _got      # open: no connection held while it asks
+    assert sum("rebuilding from" in x for x in _said) == 1 and not _s.unread, (_said, _s.unread)
+    assert {m["drive"] for m in _s.marks()} == {7, 50, 51, 52, 53, 54, 55} and _s._open == 0
+    del os.environ["AIRWATCH_DB"]
+# _where: the mark's own device line says addr=, or only the full record does (the
+# press came after the device line was gone, or it was lost), or nothing does
+for _mac, _addr, _where, _units in (("58:11:22:33:44:55", "random", "mark", 0),   # second digit 8: looked like a fixed address
+                                    ("5A:11:22:33:44:55", "random", "mark", 0),
+                                    ("58:11:22:33:44:55", "public", "mark", 1),
+                                    ("58:11:22:33:44:55", "random", "seen", 0),
+                                    ("5A:11:22:33:44:55", "public", "seen", 1),
+                                    ("00:25:DF:11:22:33", "public", "seen", 1),
+                                    ("00:25:DF:11:22:33", None, None, 1),         # a maker's address, no addr= anywhere: still a unit
+                                    ("5A:11:22:33:44:55", None, None, 0)):
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["AIRWATCH_DB"] = os.path.join(d, "ku.db")
+        day = os.path.join(d, "2026-12-21")
+        os.makedirs(day)
+        with open(os.path.join(day, "1_drive7_marks.log"), "w") as f:
+            f.write('#MARK drive=7 mark=1 saw=POLICE type=DURING_ALERT uptime=600s heard=1 obs_dropped=0 '
+                    'time=2026-12-21T12:00:00Z lat=40.50000 lon=-75.50000 mph=30 alerting=LOW lead="Motorola Sol BLE"\n'
+                    + (f'BLE  {_mac} addr={_addr} rssi=-60 secs=30 ago=100ms first=30000ms cid=0008\n' if _where == "mark" else "") +
+                    f'ALERT {_mac} tier=LOW src=BLE rssi=-60 ago=500ms seen=9 in_range_for=40s beeped=yes '
+                    'label="Motorola Sol BLE" best=-60 why=[CID_LO|]\n')
+        with open(os.path.join(day, "1_drive7_alerts.log"), "w") as f:
+            f.write(f'A drive=7 up=600 time=2026-12-21T12:00:00Z tier=LOW src=BLE mac={_mac} best=-60 dur=120 seen=9 '
+                    'label="Motorola Sol BLE" at=40.50000,-75.50000 from=40.50000,-75.50000 to=40.52000,-75.50000 '
+                    'mph=30 why=[CID_LO|]\n')
+        if _where == "seen":
+            with open(os.path.join(day, "1_drive7_seen.log"), "w") as f:
+                f.write('#SEEN drive=7 n=1 uptime=700s time=2026-12-21T12:01:00Z lat=40.50000 lon=-75.50000\n'
+                        f'BLE  {_mac} addr={_addr} best=-60 start=560 dur=120 best_at=590\n')
+        _s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+        _s.ingest_all()
+        if _where == "seen":
+            with _s.db() as _c:
+                assert _c.execute("SELECT COUNT(*) FROM seen WHERE mac=? AND addr=?", (_mac, _addr)).fetchone()[0] == 1
+        assert [u["mac"] for u in _s.known_units()] == [_mac] * _units, (_mac, _addr, _where, _s.known_units())
+        del os.environ["AIRWATCH_DB"]
+print("index fixes: capture health of every drive, samples keep their own answer, changing Bluetooth addresses, a damaged index at the start or while running")
+
 # Data that must not be lost. A damaged line (a number far too long, a header cut
 # off when the board's storage filled) costs that line, never the file or the
 # server's start; a file that still cannot be read is named in the summary; a
@@ -2219,6 +2651,62 @@ with tempfile.TemporaryDirectory() as d:
     assert not _s.summary()["unread"] and {m["drive"] for m in _s.marks()} == {9, 10, 11}
     del os.environ["AIRWATCH_DB"]
 assert logparse._int("9223372036854775807") == 2 ** 63 - 1 and logparse._int("9223372036854775808") is None
+# A line cut inside its position: half a position is none. Stored as a latitude without a
+# longitude, one such row stopped the journal, the map, the fixed routers and the quiet list
+# for good. Every record of the samples above, cut at every byte: no half is ever read ...
+assert logparse._latlon("40.64222,") == logparse._latlon("40.64222,-") == logparse._latlon(",-75.4") == (None, None)
+assert logparse._latlon("nan,-75.4") == logparse._latlon("40.1,inf") == logparse._latlon("91,-75.4") == (None, None)
+assert logparse._latlon("40.1,-181") == (None, None) and logparse._latlon("40.64222,-7") == (40.64222, -7.0)
+assert logparse._float("nan") is None and logparse._float("-inf") is None and logparse._float("21") == 21.0
+_SEEN = ('#SEEN drive=7 n=1 uptime=845s lines=1 total=1 lost=0 time=2026-11-25T18:29:18Z lat=40.6 lon=-75.4\n'
+         'WIFI 10:74:6F:00:00:01 frames=BP ch=6 rssi=-60 secs=4 start=100s dur=20s best_at=110s ssid="x y" '
+         'at=40.1,-75.2 mph=20 from=40.1,-75.3\n')
+_whole = lambda a, b: (a is None) == (b is None) and (a is None or (abs(a) <= 90 and abs(b) <= 180))
+_halves = {"marks": [], "samples": [], "alerts": [], "seen": []}      # the cuts that leave half a position in the text
+for _kind, _text in (("marks", MARKS), ("samples", SAMPLES), ("alerts", ALERTS), ("seen", _SEEN)):
+    _ls = _text.splitlines(keepends=True)
+    for _li, _line in enumerate(_ls):
+        for _cut in range(1, len(_line)):
+            _t = "".join(_ls[:_li]) + _line[:_cut] + "\n" + "".join(_ls[_li + 1:])
+            if _kind in ("marks", "samples"):
+                _got = logparse.parse_marks(_t)[0]
+                _pairs = [(m["lat"], m["lon"]) for m in _got] + [p for m in _got for l in m["lines"]
+                                                                 for p in ((l["at_lat"], l["at_lon"]), l["from"], l["to"])]
+            elif _kind == "alerts":
+                _pairs = [p for a in logparse.parse_alerts(_t) for p in ((a["lat"], a["lon"]), a["from"], a["to"])]
+            else:
+                _pairs = [p for r in logparse.parse_seen(_t) for p in ((r["lat"], r["lon"]), (r["from_lat"], r["from_lon"]))]
+            assert all(_whole(*p) for p in _pairs), (_kind, _line[:_cut])
+            if re.search(r"(lat=[-\d.]+( lon=-?)?|(at|from|to)=[-\d.]+,-?)$", _line[:_cut]):
+                _halves[_kind].append(_t)
+assert all(len(v) >= 4 for v in _halves.values()), {k: len(v) for k, v in _halves.items()}
+# ... and with all of those in the index (each under a drive of its own), every analysis runs
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "half.db")
+    day = os.path.join(d, "2026-12-24")
+    os.makedirs(day)
+    _n = 0
+    for _kind, _text in (("marks", MARKS), ("samples", SAMPLES), ("alerts", ALERTS), ("seen", _SEEN)):
+        for _t in [_text] + _halves[_kind]:
+            _n += 1
+            with open(os.path.join(day, f"{_n:06d}_drive7_{_kind}.log"), "w") as f:
+                f.write(re.sub(r"drive=\d+", f"drive={100 + _n}", _t) if _t is not _text else _t)
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _s.ingest_all()
+    assert not _s.unread and len(_s.drives()) > 20, (_s.unread, len(_s.drives()))
+    with _s.db() as _c:
+        for _tab, _a, _b in (("marks", "lat", "lon"), ("alerts", "lat", "lon"), ("alerts", "from_lat", "from_lon"),
+                             ("alerts", "to_lat", "to_lon"), ("lines", "at_lat", "at_lon"), ("lines", "from_lat", "from_lon"),
+                             ("lines", "to_lat", "to_lon"), ("seen", "lat", "lon"), ("seen", "from_lat", "from_lon")):
+            assert not _c.execute(f"SELECT COUNT(*) FROM {_tab} WHERE ({_a} IS NULL) != ({_b} IS NULL)").fetchone()[0], _tab
+        assert _c.execute("SELECT COUNT(*) FROM marks WHERE lat IS NULL").fetchone()[0] >= 4
+    for _f in ("summary", "marks", "journal", "repeat", "fixed", "police", "map", "drives", "finder", "drops", "scorecard",
+               "performance", "moves", "channels", "fleet_names", "auto_quiet", "le_sites", "known_units", "police_spots"):
+        getattr(_s, _f)()
+    for _m in _s.marks():
+        _s.mark(_m["id"])
+    _s.device("00:30:44:12:34:56"), _s.track(101), _s.seen(drive=_n + 100), _s.export([101, 102])
+    del os.environ["AIRWATCH_DB"]
 import receiver as _rc
 _old = (b'#MARK drive=1 mark=2 saw=POLICE\nWIFI 00:0B:A5:00:00:01 ssid="drive=1"\n#NOTE drive=1 mark=2 saw=NOTHING\n'
         b'A drive=1 up=5 mac=00:0B:A5:00:00:01\n#SEEN drive=1 n=1\n#MARK drive=17 mark=1\ndrive=1 home\n')
@@ -2227,4 +2715,4 @@ assert _new.count(b"drive=241") == 5 and b'ssid="drive=1"' in _new and b"#MARK d
 assert _rc.remap_drives(_old, 0) == _old == _rc.remap_drives(_old, 0, 1, 0)
 _new = _rc.remap_drives(_old, 2, 1, 241)                    # a second car: renumbered, then into its own range
 assert _new.count(b"drive=%d" % (2 * _rc.CAR_SPAN + 241)) == 5 and b"#MARK drive=%d " % (2 * _rc.CAR_SPAN + 17) in _new
-print("data loss: damaged lines cost one line, unread files are named, the last correction counts, renumbered drives")
+print("data loss: damaged lines cost one line, half a position is none, unread files are named, the last correction counts, renumbered drives")

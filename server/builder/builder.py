@@ -127,30 +127,142 @@ def log(msg):
     print(f"{now().replace('T', ' ')} {msg}", flush=True)
 
 
+# Bare words in a setting that are no secret: replacing "true" or "default"
+# all through the compiler's output would leave it unreadable.
+_PLAIN_WORDS = frozenset(
+    "true false nullptr NULL HIGH LOW auto bool break case char class const continue default define "
+    "delete double else enum error extern float inline long namespace note operator private protected "
+    "public return short signed sizeof static struct switch template this throw typedef typename "
+    "union unsigned using virtual void volatile warning while".split())
+_NUMBER = re.compile(r"[-+]?(0[xX][0-9a-fA-F]+|(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?)[uUlLfF]*")
+# The settings that hold text (secrets.example.h; the smoke test keeps this in
+# step with it): written without quotes, whatever stands there is the value.
+_TEXT = frozenset(
+    "HOME_WIFI_SSID HOME_WIFI_PASSWORD HOME_WIFI_BSSID WEB_USER WEB_PASSWORD ROAD_AP_SSID ROAD_AP_PASSWORD "
+    "UPLOAD_URL UPLOAD_TOKEN HOME_STATIC_IP HOME_GATEWAY HOME_SUBNET HOME_DNS QUIET_ROUTERS CAR_NAME UPDATE_KEY".split())
+# (UPDATE_KEY: the key updates are signed with, where a build has one.)
+# ... and the ones that are a number or a switch, where a number is no secret.
+_NUMERIC = re.compile(r"HOME_LAT|HOME_LON|AUTO_UPDATE|ALERT_SOUND|ENABLE_LINK|OLED_[A-Z0-9_]+")
+_QUOTED = rb'"((?:[^"\\]|\\.)*)"'
+
+
+def _plain(value, name, names):
+    """A value without quotes that gives nothing away. Which setting it
+    belongs to decides, not what it looks like: a Wi-Fi password of digits
+    with its quotes forgotten is a number to look at, and so is a token in
+    capitals a constant. So for a setting that holds text nothing is plain;
+    for one that is a number or a switch a number, a keyword, another
+    setting's name and a constant in capitals (LED_BUILTIN) are; and for a
+    name this does not know only the words the compiler's own messages are
+    made of."""
+    if name in _TEXT:
+        return False
+    if value in _PLAIN_WORDS or value in names:
+        return True
+    return bool(_NUMERIC.fullmatch(name)
+                and (_NUMBER.fullmatch(value) or re.fullmatch(r"[A-Z_][A-Z0-9_]*", value)))
+
+
+def _settings(secrets):
+    """(name, what is written for it) for each line of secrets.h that could
+    hold a value. A #define first, the space after its name not required
+    (#define UPLOAD_TOKEN"abc). Then any other line that names a text setting,
+    with what follows the name - a directive mistyped (#defin), or the value
+    declared (const char* WEB_PASSWORD = "...) - and failing that any line
+    with a quote in it, under the file's name. A line ending in a backslash
+    goes on in the next, as it does for the compiler. Lines that are a
+    comment from their start are left out: the compiler never quotes them."""
+    out = []
+    for line in re.sub(rb"\\\r?\n", b" ", secrets or b"").splitlines():
+        line = line.strip()
+        if not line or line.startswith(b"//"):
+            continue
+        m = re.match(rb"#[ \t]*define[ \t]+([A-Za-z_]\w*)(.*)$", line)
+        if not m:
+            m = re.search(rb"\b(" + "|".join(sorted(_TEXT)).encode() + rb")\b(.*)$", line)
+            if m and re.match(rb"#[ \t]*(undef|ifdef|ifndef|if|elif)\b", line):
+                continue                           # the name alone, no value
+        if m:
+            out.append((m.group(1).decode("ascii", "replace"), m.group(2)))
+        elif b'"' in line or b"'" in line:
+            out.append(("secrets.h", line))
+    return out
+
+
 def scrub(text, secrets):
     """Compiler output without what secrets.h holds: an error in a line that
     uses a setting quotes that line, or the macro's expansion, and this text
     goes to status.json, the review page, the MCP server and the container's
     log. Every quoted value of 4 characters or more is replaced by its name,
-    and so is each entry of a list (6 or more)."""
-    for m in re.finditer(rb'^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)[ \t]+(.*)$', secrets or b"", re.M):
-        name = m.group(1).decode("ascii", "replace")
-        for v in re.findall(rb'"((?:[^"\\]|\\.)*)"', m.group(2)):
-            for value in {v, v.replace(b'\\"', b'"').replace(b"\\\\", b"\\")}:
-                value = value.decode("utf-8", "replace")
-                if len(value) >= 4:
-                    text = text.replace(value, f"<{name}>")
-                # a list (QUIET_ROUTERS: address@place; ...) may be quoted in part
-                for part in re.split(r"[;@\s]+", value):
-                    if len(part) >= 6 and part != value:
-                        text = text.replace(part, f"<{name}>")
+    and so is each entry of a list (6 or more).
+
+    A value written wrongly is a value all the same, and it is the one the
+    compiler quotes, because the mistake is what stops the build: a password
+    with its closing quote left off, in single quotes, or with no quotes at
+    all. So what is left of a setting's line once its well-formed "..." are
+    taken out is replaced as well, without its stray quote. Without quotes
+    the compiler reads it as code and names it piece by piece ('correct' was
+    not declared, then 'horse'), so each run of letters and digits in it (4 or
+    more) goes too. What this cannot hide is a piece shorter than that. Call
+    this with the whole output and cut it afterwards: a value cut in two no
+    longer matches."""
+    found = _settings(secrets)
+    names = {name for name, _ in found}
+    hide = {}                                  # value -> its setting's name
+
+    def add(value, name, least=4):
+        for v in {value, value.replace(b'\\"', b'"').replace(b"\\\\", b"\\")}:
+            v = v.decode("utf-8", "replace")
+            if len(v) >= least:
+                hide.setdefault(v, name)
+
+    for name, rest in found:
+        rest = rest.strip()
+        values = re.findall(_QUOTED, rest)     # written as it should be
+        left = re.sub(_QUOTED, b" ", rest).strip().lstrip(b"=").strip()
+        head = re.split(rb"//|/\*", left, maxsplit=1)[0].strip().rstrip(b";").strip()
+        bare = False
+        if b'"' in head or b"'" in head:
+            # A quote with no partner (or single quotes): to the compiler the text
+            # runs to the end of the line, through anything that looks like a
+            # comment ("http://...), so that is taken too; and the part before
+            # the comment by itself, for a short password with a real comment after.
+            for v in (left, head):
+                v = v[1:] if v[:1] in b"\"'" else v
+                v = v[:-1] if v[-1:] in b"\"'" else v
+                values.append(v.strip())
+                # ... and from the quote on, where the line began with something else
+                values += [q.strip() for q in re.split(rb"[\"']", v, maxsplit=1)[1:]]
+        elif re.search(rb"\w", head) and not _plain(head.decode("utf-8", "replace"), name, names):
+            bare = True
+            # with what looks like a comment as well: an address without its
+            # quotes ends at the "//" for the compiler, and is shown whole
+            values += [head, left]
+        for v in values:
+            add(v, name)
+            # a list (QUIET_ROUTERS: address@place; ...) may be quoted in part
+            for part in re.split(rb"[;@\s]+", v):
+                add(part.strip(b"\"'") if bare else part, name, 6)
+        if bare:
+            for piece in re.findall(rb"[A-Za-z0-9_]{4,}", head):
+                word = piece.decode("ascii")
+                if word not in _PLAIN_WORDS and word not in names:
+                    add(piece, name)
+    for value in sorted(hide, key=lambda v: -len(v)):   # the longest first: a shorter one may be part of it
+        text = text.replace(value, f"<{hide[value]}>")
     return text
 
 
-def run(*cmd, cwd=None, timeout=1800):
+def run(*cmd, cwd=None, timeout=1800, secrets=None):
+    """secrets: the secrets.h the command was given. Its values are taken out of
+    what the command printed BEFORE that is cut to its last 1,500 characters: a
+    password lying across the cut kept its second half."""
     p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
     if p.returncode != 0:
-        raise RuntimeError(f"{' '.join(cmd[:3])} failed:\n{(p.stdout + p.stderr)[-1500:]}")
+        output = p.stdout + p.stderr
+        if secrets is not None:
+            output = scrub(output, secrets)
+        raise RuntimeError(f"{' '.join(cmd[:3])} failed:\n{output[-1500:]}")
     return p.stdout.strip()
 
 
@@ -314,7 +426,8 @@ def build_target(t, secrets):
     with open(os.path.join(sketch, "build_id.h"), "w", encoding="utf-8") as f:
         f.write(f'#define AIRWATCH_BUILD "{build}"\n')
     try:
-        run("arduino-cli", "compile", "--fqbn", t["fqbn"], *t["flags"], "--output-dir", out_dir, sketch)
+        run("arduino-cli", "compile", "--fqbn", t["fqbn"], *t["flags"], "--output-dir", out_dir, sketch,
+            secrets=secrets if t["secrets"] else b"")
         with open(os.path.join(out_dir, f"{sketch_dir}.ino.bin"), "rb") as f:
             image = f.read()
         if not image or len(image) > t["slot"]:

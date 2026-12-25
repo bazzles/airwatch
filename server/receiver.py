@@ -150,6 +150,7 @@ LE_SITES_MAX = 16                                 # 64 by hand + 48 automatic + 
 KNOWN_UNITS_MAX = 16                              # + 16 known units + 16 police spots: the board takes 176
 FORGET = os.path.join(DATA, "units_forget.txt")   # known police units the owner told it to forget
 QUIET_ENTRY = re.compile(r"^([0-9A-F]{2}(?::[0-9A-F]{2}){5})@(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$")
+EXPORT_MAX_DRIVES = 5000     # one export file; more is refused by name, never cut short
 
 
 def quiet_read():
@@ -189,7 +190,7 @@ def arrivals_read():
     out, more = [], {c["index"] for c in cars_read()}      # more: cars not seen yet
     for day in sorted((d for d in os.listdir(DATA) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)), reverse=True):
         for fn in sorted(os.listdir(os.path.join(DATA, day)), reverse=True):
-            if not fn.endswith("_arrival.log"):
+            if not re.search(r"_arrival(?:_\d+)?\.log$", fn):      # also the second one of a second (_2.log)
                 continue
             named = re.search(r"_drive(\d+)_", fn)
             if len(out) >= 15 and named and int(named.group(1)) // CAR_SPAN not in more:
@@ -222,7 +223,10 @@ def _log_lines(kind, limit):
     out = []
     for day in sorted((d for d in os.listdir(DATA) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)), reverse=True):
         for fn in sorted(os.listdir(os.path.join(DATA, day)), reverse=True):
-            if not fn.endswith(f"_{kind}.log"):
+            # also <kind>_2.log: the second upload of one second (save_upload). The board
+            # sends the copy an earlier failed attempt left and then the live log back to
+            # back, and the live one, the newest lines, was saved but never shown.
+            if not re.search(rf"_{kind}(?:_\d+)?\.log$", fn):
                 continue
             with open(os.path.join(DATA, day, fn), encoding="utf-8", errors="replace") as f:
                 for line in reversed(f.read().splitlines()):
@@ -440,6 +444,22 @@ def remap_drives(body, index, was=0, now=0):
             line = re.sub(rb"(^|\s)drive=(\d+)", number, line, count=1)
         out.append(line)
     return b"\n".join(out)
+
+
+def upload_leftovers_remove():
+    """At start: remove what an upload cut off by a power cut or a kill left
+    behind (<name>.log.tmp, see save_upload). Nothing reads these files; the
+    board never got an answer for them and sends its copy again."""
+    n = 0
+    for path in glob.glob(os.path.join(DATA, "*", "*.log.tmp")):
+        try:
+            os.remove(path)
+            n += 1
+        except OSError:
+            pass
+    if n:
+        log(f"removed {n} unfinished upload file(s) (the board still has them and sends them again)")
+    return n
 
 
 def drive_last(index=0):
@@ -796,16 +816,23 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def sent_token(self):
+        """X-AirWatch-Token as the bytes that were sent. The header arrives as
+        text read one byte per character (Latin-1), so the two bytes the board
+        sends for an "é" in the token are two characters here; written out as
+        UTF-8 they became four, and a token with such a letter was refused on
+        every request. Back to the bytes, and those are compared."""
+        return self.headers.get("X-AirWatch-Token", "").encode("latin-1", "replace")
+
     def token_ok(self, what):
-        got = self.headers.get("X-AirWatch-Token", "")
-        # as bytes: compare_digest() raises on a str with a non-ASCII letter, and a
-        # token or password with one ("é") answered every request with an error
-        if TOKEN and hmac.compare_digest(got.encode("utf-8", "surrogateescape"), TOKEN.encode("utf-8")):
+        got, want = self.sent_token(), TOKEN.encode("utf-8")
+        # as bytes: compare_digest() raises on a str with a non-ASCII letter
+        if TOKEN and hmac.compare_digest(got, want):
             return True
         # Lengths only, never the tokens. A shorter token here usually means
         # docker compose ate a "$..." part: write $ as $$ in the compose file.
         log(f"refused {what} from {self.client_address[0]}: bad token "
-            f"(got {len(got)} characters, expected {len(TOKEN)})")
+            f"(got {len(got)} bytes, expected {len(want)})")
         self.reply(403, "bad token")
         return False
 
@@ -1011,10 +1038,24 @@ class Handler(BaseHTTPRequestHandler):
         while os.path.exists(path):  # two uploads in the same second
             n += 1
             path = os.path.join(day, f"{now.strftime('%H%M%S')}_drive{drive}_{kind}_{n}.log")
-        with open(path, "wb") as f:
-            f.write(body)
-            f.flush()
-            os.fsync(f.fileno())
+        # Written under another name first and renamed when it is whole. It was
+        # written straight to its upload name: a write that failed part-way (a full
+        # disk) got no reply, so the board kept its copy, but the cut-off file stayed
+        # and was read first at the next start; the board's whole copy, sent again,
+        # was then taken for a repeat and its marks kept only the lines that had fitted.
+        tmp = path + ".tmp"
+        try:
+            with open(tmp, "wb") as f:
+                f.write(body)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
         if kind == "seen":          # the full record is big: no second running copy of it
             return path
         with open(os.path.join(DATA, f"all-{kind}.log"), "ab") as f:
@@ -1215,6 +1256,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(400, "bad entry")
                 fx = [f for f in STORE.fixed() if f["mac"] == mac or siblings(f["mac"], mac)]
                 near_police = any(f.get("at_police") or f.get("near_police_m") is not None for f in fx)
+                # fixed() lists only what alerted on two drives or more, and measures from the
+                # device's average position: also asked for this address and this very spot
+                near_police = near_police or STORE.police_near(mac, lat, lon)
                 if near_police and not req.get("force"):   # force: you confirmed it twice on the review page
                     return self.reply(409, "heard at or near a place you marked police: not quieted")
                 if near_police:
@@ -1258,6 +1302,37 @@ class Handler(BaseHTTPRequestHandler):
 
     def json(self, obj):
         self.reply(200, json.dumps(obj, default=str), "application/json")
+
+    def image_allowed(self):
+        """A firmware image is never sent without a credential, also when the page is
+        open (AIRWATCH_UI_OPEN): it is built with secrets.h, so it holds the upload
+        token and the Wi-Fi and web passwords, and the open page handed it to anyone
+        who could reach the port. With a page password that has been checked already
+        (authorised). Without one: the upload token, in X-AirWatch-Token or as the
+        password the browser asks for (any user name), so the page's download links
+        still work. False: the reply has been sent."""
+        if UI_PASSWORD:
+            return True
+        if not TOKEN:
+            self.reply(403, "the image holds the passwords: not served without a token set (AIRWATCH_TOKEN)")
+            return False
+        want = TOKEN.encode("utf-8")
+        got = [self.sent_token()]
+        h = self.headers.get("Authorization", "")
+        if h.startswith("Basic "):
+            try:
+                got.append(base64.b64decode(h[6:]).split(b":", 1)[1])
+            except Exception:
+                pass
+        if any(hmac.compare_digest(g, want) for g in got):
+            return True
+        if len(got) > 1 or got[0]:
+            log(f"refused a firmware download from {self.client_address[0]}: not the upload token")
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="AirWatch firmware (password: the upload token)"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
@@ -1321,9 +1396,15 @@ class Handler(BaseHTTPRequestHandler):
             m = STORE.mark(mid)
             return self.json(m) if m else self.reply(404, "not found")
         if rel == "export":
-            drives = [int(x) for x in re.findall(r"\d+", q.get("drives", [""])[0])][:200]
+            # Every drive asked for, or a refusal that says so. The list was cut to its
+            # first 200 without a word: with more drives than that ("all" ticked, newest
+            # first) the oldest were left out of a file taken to be everything.
+            drives = sorted({int(x) for x in re.findall(r"\d{1,10}", q.get("drives", [""])[0])})
             if not drives:
                 return self.reply(400, "pick at least one drive")
+            if len(drives) > EXPORT_MAX_DRIVES:
+                return self.reply(400, f"too many drives for one export ({len(drives)}): at most {EXPORT_MAX_DRIVES}, "
+                                       "pick fewer and export in parts")
             body = STORE.export(drives).encode()
             name = f"airwatch-drives-{drives[0]}" + (f"-{drives[-1]}" if len(drives) > 1 else "") + ".txt"
             self.send_response(200)
@@ -1334,6 +1415,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.wfile.write(body)
         m_fw = re.fullmatch(r"firmware/(current(?:-([a-z0-9_-]+))?)\.bin", rel)
         if m_fw:      # for the first install by hand (board web page > update, or USB): any car's own build
+            if not self.image_allowed():
+                return
             target = m_fw.group(1)
             # a car known here, or one the builder has a file for: a new car's board has
             # never uploaded, and its first build has to be flashed by hand
@@ -1417,6 +1500,7 @@ if __name__ == "__main__":
         log("AIRWATCH_UI_PASSWORD is still an example value from the repository: the review page stays OFF "
             "until it is your own (the boards' uploads and updates are not affected)")
     os.makedirs(DATA, exist_ok=True)
+    upload_leftovers_remove()
     vendors = Vendors(DATA, log)
     vendors.load()
     STORE = Store(DATA, vendors, log)
