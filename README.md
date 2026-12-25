@@ -966,7 +966,10 @@ Add the `airwatch-builder` service (it is already in
    MD5, installs it into the spare firmware slot and reboots (`UPDATING`,
    then `UPDATED` on the screen). Any failure keeps the old firmware running.
    The receiver also signs each build (HMAC-SHA256), and the board installs
-   nothing whose signature is wrong. By default the signature's key is the
+   nothing whose signature is wrong. The signature says what the build is for
+   (which board, chip and car) and which request it answers, so a build
+   recorded once cannot be handed to the board again later, or to another
+   board. By default the signature's key is the
    upload token, which only catches a wrong or damaged file. For more, set
    `UPDATE_KEY` in `secrets.h` and the same value as `AIRWATCH_UPDATE_KEY` in
    the receiver's `.env` (receiver first): that key is never sent anywhere,

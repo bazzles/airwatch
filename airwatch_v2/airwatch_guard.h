@@ -64,7 +64,7 @@ static_assert(sizeof(FW_MARK) <= 64 && sizeof(FW_MARK_OLD) <= 64, "MarkScan hold
 // ---- 2. The receiver's signature on an update ----
 // An update came over plain HTTP with an MD5 from the same reply: whoever
 // answered at the receiver's address could hand the board any firmware. The
-// receiver now also sends HMAC-SHA256 over the image, as 64 hex digits:
+// receiver now also sends HMAC-SHA256, as 64 hex digits:
 //  - X-Sig, keyed with the upload token. A board without UPDATE_KEY checks
 //    this one: a wrong one is refused, a missing one accepted (a receiver from
 //    before this sends none). That catches a wrong or damaged build, but not
@@ -76,6 +76,46 @@ static_assert(sizeof(FW_MARK) <= 64 && sizeof(FW_MARK_OLD) <= 64, "MarkScan hold
 // checks X-Sig) installs. Changing UPDATE_KEY later is not like that: a board
 // with the old key refuses builds signed with the new one, and needs the new
 // build once through its web page (or USB).
+//
+// What is signed: one line saying what the image is for, then the image. The
+// first signature was over the image alone, so every image the receiver had
+// ever sent stayed good for every other request: a recorded Bluetooth-board
+// build (the same chip) could be handed to the main board in answer to its
+// own check, or an older build, or another car's. The line names the board,
+// its chip, the car, a number the board made up for this one request (n= in
+// its request, so an answer recorded earlier fits no later request) and the
+// build's name. The board makes the line from what it asked for and the
+// receiver from what it was asked (firmware_sig_what in server/receiver.py:
+// the two must give the same bytes; both tests hold the same example).
+constexpr size_t FW_SIG_WHAT_MAX = 160;
+
+// A car's name as the receiver files it (car_key in server/receiver.py):
+// small letters, digits, _ and -, 24 at most.
+inline void fwCarKey(char* out, size_t outLen, const char* car) {
+  size_t n = 0;
+  if (!outLen) return;
+  for (const char* p = car ? car : ""; *p && n + 1 < outLen && n < 24; ++p) {
+    char c = *p;
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') out[n++] = c;
+  }
+  out[n] = '\0';
+}
+// board: "main", "bt" or "c5". chip: "s3", "c3", "c6" or "c5". car: CAR_NAME
+// ("" for a helper's build: those are not per car). nonce: as sent in n=.
+// build: X-Build of the reply. false: it does not fit (nothing is signed so).
+inline bool fwSigWhat(char* out, size_t outLen, const char* board, const char* chip, const char* car,
+                      const char* nonce, const char* build) {
+  char key[25];
+  fwCarKey(key, sizeof(key), car);
+  const int n = snprintf(out, outLen, "AirWatch update|%s|%s|%s|%s|%s\n", board, chip, key, nonce, build);
+  return n > 0 && static_cast<size_t>(n) < outLen;
+}
+// The number made up for one request, as 16 hex digits.
+inline void fwNonceText(char out[17], uint32_t a, uint32_t b) {
+  snprintf(out, 17, "%08lx%08lx", static_cast<unsigned long>(a), static_cast<unsigned long>(b));
+}
+
 enum FwSig : uint8_t {
   FW_SIG_GOOD     = 0,
   FW_SIG_NOT_SENT = 1,       // no X-Sig in the reply
@@ -101,9 +141,15 @@ inline bool fwSigAccept(FwSig s, bool required) {
   return s == FW_SIG_GOOD || (s == FW_SIG_NOT_SENT && !required);
 }
 
-#if defined(ARDUINO) && __has_include(<mbedtls/md.h>)
+// On the board, and on a PC that has mbedtls (the board's own library), so
+// tools/guard_test.cpp runs this very code against known answers: it was
+// built for the board only, and a mistake here would have refused every
+// update on a board with UPDATE_KEY with no test to show it.
+#if __has_include(<mbedtls/md.h>)
 #include <mbedtls/md.h>
-// HMAC-SHA256 as the image goes by. begin(), add() for every piece, end().
+#define AIRWATCH_HAVE_FWMAC 1
+// HMAC-SHA256 as the image goes by. begin(), add() for every piece (the line
+// from fwSigWhat first), end().
 struct FwMac {
   mbedtls_md_context_t ctx;
   bool on = false;
@@ -139,17 +185,34 @@ struct FwMac {
 // build with no guard at all. Written before that step instead, it can also
 // outlive an install that never finished (power going a moment earlier), and
 // then the OLD build would find it at its next start and put itself on trial.
-// So the note says who wrote it: the installing build's name and where it
-// runs from. A build that finds its own name and place in it is the one that
-// was installing, not a new one: the note is dropped.
-inline void updateFromTag(char* out, size_t outLen, const char* build, uint32_t runningAt) {
-  snprintf(out, outLen, "%s@%lx", build, static_cast<unsigned long>(runningAt));
+// So the note says who wrote it: the installing build's name, where it runs
+// from, and the chip's two counters of "which slot starts" as they stood
+// (one of them goes up every time another slot is made the one to start). A
+// build that finds its own name and place AND both counters unchanged is the
+// one that was installing, and nothing was ever switched: the note is dropped.
+//
+// Name and place alone were not enough. A build from before this neither
+// reads nor removes the note. Put back through the web page, it left the note
+// in place, updated to the same new build again at its next arrival (into the
+// same slot), and that build then found its own name and place in the old
+// note and took itself off trial: a fresh install with no crash guard and no
+// must-reach-home check. Two switches lie between, so the counters differ.
+// (Power going in the middle of the switch itself can leave a counter changed
+// and the old build starting: it is then on trial for nothing, which is the
+// safe side.)
+struct UpdateSwitches {
+  bool     known = false;        // the counters could be read
+  uint32_t a = 0, b = 0;
+};
+inline void updateFromTag(char* out, size_t outLen, const char* build, uint32_t runningAt, const UpdateSwitches& sw) {
+  snprintf(out, outLen, "%s@%lx#%lx.%lx", build, static_cast<unsigned long>(runningAt),
+           static_cast<unsigned long>(sw.a), static_cast<unsigned long>(sw.b));
 }
 // from: the note's tag ("" in a note written by a build from before this).
-inline bool updateNeverSwitched(const char* from, const char* build, uint32_t runningAt) {
-  if (!from || !from[0] || !runningAt) return false;
-  char mine[80];
-  updateFromTag(mine, sizeof(mine), build, runningAt);
+inline bool updateNeverSwitched(const char* from, const char* build, uint32_t runningAt, const UpdateSwitches& sw) {
+  if (!from || !from[0] || !runningAt || !sw.known) return false;
+  char mine[96];
+  updateFromTag(mine, sizeof(mine), build, runningAt, sw);
   return strcmp(from, mine) == 0;
 }
 

@@ -220,6 +220,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <esp_system.h>
+#include <esp_random.h>   // esp_random(): the number made up for each update check
 #include <esp_err.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
@@ -8644,15 +8645,33 @@ static void sendArrivalReport(uint32_t uploadMs) {
 }
 
 #if AUTO_UPDATE
+// The receiver's signature covers what the build is for as well as its bytes
+// (airwatch_guard.h): the board, its chip, the car, a number made up for this
+// one request (sent as n=) and the build's name. It was over the bytes alone,
+// so a helper board's build, an older build or another car's, recorded once,
+// could be handed back in answer to any later check. updateSigNonce() makes
+// the number; updateSigBegin() starts the sum with that line, before the image.
+static void updateSigNonce(char out[17]) {
+  fwNonceText(out, esp_random(), esp_random());
+}
+static void updateSigBegin(FwMac& mac, const char* board, const char* chip, const char* car, const char* nonce,
+                           const char* build) {
+  char what[FW_SIG_WHAT_MAX];
+  if (!fwSigWhat(what, sizeof(what), board, chip, car, nonce, build)) return;   // too long: no sum, so not "good"
+  mac.begin(UPDATE_KEY);
+  mac.add(reinterpret_cast<const uint8_t*>(what), strlen(what));
+}
+
 // The receiver's signature on a build (airwatch_guard.h): true = install it.
-// mac has been given every byte of the image.
+// mac has been given the line from updateSigBegin and every byte of the image.
 static bool updateSigOk(FwMac& mac, const String& sent, const char* build) {
   uint8_t sum[32];
   const bool have = mac.end(sum);
   const FwSig s = fwSigCheck(have ? sum : nullptr, sent.c_str());
   if (s == FW_SIG_WRONG) {
     Console.printf("[UPDATE] build %s: the signature that came with it is wrong - not installed (%s on the receiver "
-                   "is not what this board was built with, or the file is not the receiver's)\n", build,
+                   "is not what this board was built with, or the file is not the receiver's answer to this "
+                   "request)\n", build,
                    UPDATE_SIG_REQUIRED ? "AIRWATCH_UPDATE_KEY" : "AIRWATCH_TOKEN");
   } else if (s == FW_SIG_NOT_SENT) {
     if (UPDATE_SIG_REQUIRED)
@@ -8674,6 +8693,9 @@ static void checkForUpdate(uint32_t now) {
   String url = serverUrl("/firmware?have=");
   url += AIRWATCH_BUILD;
   url += "&car="; url += CAR_NAME;   // this car's build only
+  char nonce[17];
+  updateSigNonce(nonce);
+  url += "&n="; url += nonce;        // signed into the answer: an older answer does not fit
   if (updateBadBuild[0]) {           // shown on the review page, with why
     url += "&bad="; url += updateBadBuild;
     url += "&bad_why="; url += updateBadWhy[0] ? updateBadWhy : "crashed";
@@ -8718,13 +8740,17 @@ static void checkForUpdate(uint32_t now) {
   Update.onProgress([](size_t, size_t) { feedLoopWatchdog(); });
   const uint32_t dlStart = millis();
   bool ok = Update.begin(static_cast<size_t>(len), U_FLASH);
-  bool sigRefused = false;
+  bool sigRefused = false, notOurs = false;
   if (ok) {
     Update.setMD5(md5.c_str());
     // Read here piece by piece (it was Update.writeStream()), so the receiver's
     // signature is worked out over the bytes as they are written.
     FwMac mac;
-    mac.begin(UPDATE_KEY);
+    updateSigBegin(mac, "main", "s3", CAR_NAME, nonce, build.c_str());
+    // ... and the file is searched for this firmware's own text, as the web
+    // page's upload is: only that one was, and a helper board's build that
+    // came this way (the same chip) would have been installed and started.
+    MarkScan ours(FW_MARK), oursOld(FW_MARK_OLD);
     static uint8_t piece[2048];
     WiFiClient* st = http.getStreamPtr();
     const size_t want = static_cast<size_t>(len);
@@ -8737,6 +8763,8 @@ static void checkForUpdate(uint32_t now) {
         if (r > 0) {
           const size_t n = static_cast<size_t>(r);
           mac.add(piece, n);
+          ours.feed(piece, n);
+          oursOld.feed(piece, n);
           if (Update.write(piece, n) != n) break;
           got += n;
           lastData = millis();
@@ -8750,6 +8778,12 @@ static void checkForUpdate(uint32_t now) {
     ok = (got == want);
     if (!ok) {
       mac.drop();
+    } else if (!ours.found() && !oursOld.found()) {
+      mac.drop();
+      ok = false;
+      notOurs = true;
+      Console.printf("[UPDATE] build %s is not this board's firmware (a helper board's file, or another sketch?) - "
+                     "not installed\n", build.c_str());
     } else if (!updateSigOk(mac, sig, build.c_str())) {
       ok = false;
       sigRefused = true;
@@ -8764,10 +8798,11 @@ static void checkForUpdate(uint32_t now) {
   }
   http.end();
   if (!ok) {
-    if (!sigRefused) Update.printError(Console);
+    if (!sigRefused && !notOurs) Update.printError(Console);
     Update.abort();
     uploadResume();
-    showNotice("UPDATE FAIL", sigRefused ? "signature wrong" : "kept old firmware", millis());
+    showNotice("UPDATE FAIL", sigRefused ? "signature wrong" : notOurs ? "not this board's" : "kept old firmware",
+               millis());
     return;
   }
   lastUpdateMs    = millis() - dlStart;
@@ -8992,6 +9027,9 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
   url += have;
   if (linkChipName(chip)[0]) { url += "&chip="; url += linkChipName(chip); }   // which Bluetooth board build
   if (peer.bad[0]) { url += "&bad="; url += peer.bad; }
+  char nonce[17];
+  updateSigNonce(nonce);
+  url += "&n="; url += nonce;                   // signed into the answer (see updateSigBegin)
   HTTPClient http;
   http.setTimeout(20000);
   if (!http.begin(url)) return;
@@ -9056,8 +9094,12 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
     return;
   }
   {
-    FwMac mac;                                  // the receiver's signature, as for this board's own builds
-    mac.begin(UPDATE_KEY);
+    // The receiver's signature, as for this board's own builds: for this board
+    // and chip. A helper that did not say its chip gets the build the receiver
+    // gives when none is named (the S3's for the Bluetooth board).
+    const char* sigChip = linkChipName(chip)[0] ? linkChipName(chip) : (peer.role == LINK_ROLE_BT ? "s3" : "c5");
+    FwMac mac;
+    updateSigBegin(mac, board, sigChip, "", nonce, build.c_str());
     mac.add(img, got);
     if (!updateSigOk(mac, sig, build.c_str())) {
       free(img);
@@ -9440,6 +9482,20 @@ static bool updateProbation = false;
 static struct { bool pending, unproven; uint8_t crashes, arrivals; uint16_t boots; } updWas;
 static bool updMarked = false;
 
+// The chip's two counters of "which slot starts" (the first four bytes of each
+// half of its otadata, 4 KB apart): one goes up whenever another slot is made
+// the one to start, by any build. Only read here. known = false when they
+// cannot be read: the note then never counts as "nothing was switched".
+static UpdateSwitches updateSwitchesNow() {
+  UpdateSwitches sw;
+  const esp_partition_t* od =
+      esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, nullptr);
+  sw.known = od && od->size >= 0x1004 &&
+             esp_partition_read(od, 0, &sw.a, sizeof(sw.a)) == ESP_OK &&
+             esp_partition_read(od, 0x1000, &sw.b, sizeof(sw.b)) == ESP_OK;
+  return sw;
+}
+
 [[maybe_unused]] static void markUpdatePending() {
   Preferences p;
   if (!p.begin("upd", false)) return;
@@ -9454,8 +9510,8 @@ static bool updMarked = false;
   p.putBool("pending", true);
   p.putUChar("crashes", 0);
   const esp_partition_t* running = esp_ota_get_running_partition();
-  char from[80];
-  updateFromTag(from, sizeof(from), AIRWATCH_BUILD, running ? running->address : 0);
+  char from[96];
+  updateFromTag(from, sizeof(from), AIRWATCH_BUILD, running ? running->address : 0, updateSwitchesNow());
   p.putString("from", from);
 #if AUTO_UPLOAD
   // ... and it must reach the receiver at home (see homeGuardBoot)
@@ -9635,11 +9691,15 @@ static void updateGuardBoot() {
     // A note this very build wrote while installing an update that never became
     // the build to start (power went just before the last step): this is not a
     // new build, so nothing is on trial. Any note is read once and removed.
+    // "Never became" is read from the chip's own counters of slot changes, not
+    // only from the build's name and slot: the same build installed again into
+    // the same slot, by a build from before this that left an old note lying,
+    // took itself off trial (airwatch_guard.h).
     const String from = p.getString("from", "");
     if (from.length()) {
       const esp_partition_t* running = esp_ota_get_running_partition();
       if (p.getBool("pending", false) &&
-          updateNeverSwitched(from.c_str(), AIRWATCH_BUILD, running ? running->address : 0)) {
+          updateNeverSwitched(from.c_str(), AIRWATCH_BUILD, running ? running->address : 0, updateSwitchesNow())) {
         p.putBool("pending", false);
         p.putUChar("crashes", 0);
         p.putBool("unproven", false);

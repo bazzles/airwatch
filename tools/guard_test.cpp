@@ -1,11 +1,17 @@
 // Checks before a firmware file is taken (airwatch_v2/airwatch_guard.h), on a PC: the board's own code.
 //   g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/guard_test tools/guard_test.cpp && /tmp/guard_test
+// With mbedtls (the board's own library) installed, add -DGUARD_NEED_MAC ... -lmbedcrypto: the board's
+// HMAC code (FwMac) is then run against known answers too. Without it that part is left out and said so;
+// GUARD_NEED_MAC makes a missing library an error (the CI step), so it cannot be left out unnoticed.
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <vector>
 #include "../airwatch_v2/airwatch_guard.h"
 #include "../airwatch_v2/secrets.example.h"   // the example's passwords must all be known as examples
+#if defined(GUARD_NEED_MAC) && !defined(AIRWATCH_HAVE_FWMAC)
+#error "GUARD_NEED_MAC: mbedtls/md.h was not found (install libmbedtls-dev, or add -I for it)"
+#endif
 
 static int wrong = 0;
 static void check(bool ok, const char* what) {
@@ -19,6 +25,21 @@ static bool scan(const std::vector<uint8_t>& file, const char* needle, size_t pi
     s.feed(file.data() + i, std::min(piece, file.size() - i));
   return s.found();
 }
+
+#ifdef AIRWATCH_HAVE_FWMAC
+// The board's HMAC over `data` given in pieces of `piece` bytes, as 64 hex digits ("" = it failed).
+static std::string macHex(const char* key, const std::string& data, size_t piece) {
+  FwMac m;
+  m.begin(key);
+  for (size_t i = 0; i < data.size(); i += piece)
+    m.add(reinterpret_cast<const uint8_t*>(data.data()) + i, std::min(piece, data.size() - i));
+  uint8_t out[32];
+  if (!m.end(out)) return "";
+  char hex[65];
+  for (int i = 0; i < 32; ++i) snprintf(hex + 2 * i, 3, "%02x", out[i]);
+  return hex;
+}
+#endif
 
 int main() {
   // ---- 1. the main board's firmware, and files that are not ----
@@ -94,26 +115,135 @@ int main() {
   check(fwSigAccept(FW_SIG_NOT_SENT, false), "none, and no UPDATE_KEY: an older receiver still updates the board");
   check(!fwSigAccept(FW_SIG_NOT_SENT, true), "none, with UPDATE_KEY set: refused");
 
+  // what is signed in front of the image: the same example as server/test_smoke.py (firmware_sig_what)
+  char what[FW_SIG_WHAT_MAX], other[FW_SIG_WHAT_MAX];
+  check(fwSigWhat(what, sizeof(what), "main", "s3", "Truck-2", "0123456789abcdef", "abc1234.beef") &&
+        std::string(what) == "AirWatch update|main|s3|truck-2|0123456789abcdef|abc1234.beef\n",
+        "the line that is signed: board, chip, car, the request's number, build");
+  check(fwSigWhat(other, sizeof(other), "bt", "s3", "", "0123456789abcdef", "abc1234.beef") &&
+        std::string(other) == "AirWatch update|bt|s3||0123456789abcdef|abc1234.beef\n" && std::string(other) != what,
+        "a helper's build is signed as a helper's");
+  {
+    char car[25];
+    fwCarKey(car, sizeof(car), " My Truck_2-b! ");
+    check(std::string(car) == "mytruck_2-b", "a car's name as the receiver files it");
+    fwCarKey(car, sizeof(car), "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123");
+    check(std::string(car) == "abcdefghijklmnopqrstuvwx", "24 characters at most");
+    fwCarKey(car, sizeof(car), nullptr);
+    check(car[0] == '\0', "no car");
+    char tiny[4];
+    fwCarKey(tiny, sizeof(tiny), "abcdef");
+    check(std::string(tiny) == "abc", "never past the end of what it is given");
+    const std::string longBuild(200, 'b');
+    check(!fwSigWhat(what, sizeof(what), "main", "s3", "", "0123456789abcdef", longBuild.c_str()),
+          "a line that does not fit is not signed cut short");
+    const std::string fits(FW_SIG_WHAT_MAX - 1 - strlen("AirWatch update|main|s3||0123456789abcdef|\n"), 'b');
+    check(fwSigWhat(what, sizeof(what), "main", "s3", "", "0123456789abcdef", fits.c_str()) &&
+          strlen(what) == FW_SIG_WHAT_MAX - 1 && what[FW_SIG_WHAT_MAX - 2] == '\n', "the longest that fits, whole");
+    check(!fwSigWhat(what, sizeof(what), "main", "s3", "", "0123456789abcdef", (fits + "b").c_str()), "one more does not");
+    char n[17];
+    fwNonceText(n, 0x1234ABCDu, 0x5u);
+    check(std::string(n) == "1234abcd00000005", "the request's number: 16 hex digits, small letters");
+  }
+#ifdef AIRWATCH_HAVE_FWMAC
+  // The board's own HMAC code, against RFC 4231 (test cases 1, 2 and 6: a key longer than a block).
+  {
+    const std::string c2 = "what do ya want for nothing?";
+    for (size_t piece : {size_t(1), size_t(5), size_t(64), size_t(2048)})
+      check(macHex("Jefe", c2, piece) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+            "RFC 4231 case 2 through the board's code, whatever the pieces");
+    check(macHex(std::string(20, '\x0b').c_str(), "Hi There", 3) ==
+          "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7", "RFC 4231 case 1");
+    check(macHex(std::string(131, '\xaa').c_str(), "Test Using Larger Than Block-Size Key - Hash Key First", 7) ==
+          "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54", "RFC 4231 case 6");
+    // the whole of it as the board does it: the line, then the image; the receiver's test has the same digits
+    fwSigWhat(what, sizeof(what), "main", "s3", "Truck-2", "0123456789abcdef", "abc1234.beef");
+    const std::string signedHex = macHex("Jefe", std::string(what) + c2, 9);
+    check(signedHex == "d207a9f2c94ff9163c574032835c0501d5b7380de9e42e5f4da4188c08ed91fa",
+          "line and image: the digits the receiver sends for the same");
+    FwMac m;                                                    // and through to the check the board makes
+    m.begin("Jefe");
+    m.add(reinterpret_cast<const uint8_t*>(what), strlen(what));
+    m.add(reinterpret_cast<const uint8_t*>(c2.data()), c2.size());
+    uint8_t sum[32];
+    check(m.end(sum) && fwSigCheck(sum, signedHex.c_str()) == FW_SIG_GOOD, "the receiver's digits pass the board's check");
+    // the same image recorded for another board, car, request or build name: not this one's
+    const char* args[][5] = {{"bt", "s3", "", "0123456789abcdef", "abc1234.beef"},
+                             {"main", "s3", "car2", "0123456789abcdef", "abc1234.beef"},
+                             {"main", "s3", "Truck-2", "0123456789abcdee", "abc1234.beef"},
+                             {"main", "s3", "Truck-2", "0123456789abcdef", "abc1234.bee0"}};
+    for (const auto& a : args) {
+      fwSigWhat(other, sizeof(other), a[0], a[1], a[2], a[3], a[4]);
+      const std::string theirs = macHex("Jefe", std::string(other) + c2, 2048);
+      check(theirs.size() == 64 && fwSigCheck(sum, theirs.c_str()) == FW_SIG_WRONG,
+            "an answer signed for another board, car, request or build is refused");
+    }
+    check(fwSigCheck(sum, macHex("Jefe", c2, 2048).c_str()) == FW_SIG_WRONG, "the image alone, as it was signed before");
+    check(fwSigCheck(sum, macHex("jefe", std::string(what) + c2, 2048).c_str()) == FW_SIG_WRONG, "another key");
+    FwMac d;                                                    // given up half-way, never begun: no answer, no leak
+    d.begin("Jefe");
+    d.add(sum, 32);
+    d.drop();
+    check(!d.end(sum), "a dropped sum gives no answer");
+    FwMac never;
+    never.add(sum, 32);
+    check(!never.end(sum), "a sum never begun gives no answer");
+  }
+#endif
+
   // ---- 3. the note of an update on trial ----
-  char tag[80];
-  updateFromTag(tag, sizeof(tag), "abc1234.beef", 0x10000);
-  check(std::string(tag) == "abc1234.beef@10000", "the note says who wrote it");
+  // slot A at 0x10000, slot B at 0x210000; the chip's two counters as they stand
+  const UpdateSwitches atNote{true, 4, 3};
+  char tag[96];
+  updateFromTag(tag, sizeof(tag), "abc1234.beef", 0x10000, atNote);
+  check(std::string(tag) == "abc1234.beef@10000#4.3", "the note says who wrote it, and how the counters stood");
   // power went before the new build became the one to start: the installing build finds its own note
-  check(updateNeverSwitched(tag, "abc1234.beef", 0x10000), "the installing build is not on trial");
-  // the new build, in the other slot
-  check(!updateNeverSwitched(tag, "def5678.beef", 0x210000), "the new build is");
+  check(updateNeverSwitched(tag, "abc1234.beef", 0x10000, atNote), "the installing build is not on trial");
+  // the new build, in the other slot (the switch moved a counter on)
+  check(!updateNeverSwitched(tag, "def5678.beef", 0x210000, UpdateSwitches{true, 4, 5}), "the new build is");
   // the same build installed again (two "dev" builds): the other slot, so still on trial
-  check(!updateNeverSwitched(tag, "abc1234.beef", 0x210000), "the same name in the other slot is a new build");
+  check(!updateNeverSwitched(tag, "abc1234.beef", 0x210000, UpdateSwitches{true, 4, 5}),
+        "the same name in the other slot is a new build");
   // a note left behind by a detour over an older firmware, then another build into the same slot
-  check(!updateNeverSwitched(tag, "def5678.beef", 0x10000), "another build in the same slot is a new build");
+  check(!updateNeverSwitched(tag, "def5678.beef", 0x10000, UpdateSwitches{true, 6, 5}),
+        "another build in the same slot is a new build");
+  // The detour with the SAME build: abc1234 in slot A puts the build before it back through the web page
+  // (switch 1: slot B starts). That build is from before the note had a writer and leaves it lying. At its
+  // next arrival it updates to abc1234 again, into slot A (switch 2). Same name, same slot as in the note:
+  // it took itself off trial. Two switches lie between, so it is a new install, on trial.
+  check(!updateNeverSwitched(tag, "abc1234.beef", 0x10000, UpdateSwitches{true, 6, 5}),
+        "the same build put back into the same slot after a detour is on trial");
+  // ... and by the tag as it was, name and slot only, it would not have been
+  check(!updateNeverSwitched("abc1234.beef@10000", "abc1234.beef", 0x10000, UpdateSwitches{true, 6, 5}) &&
+        !updateNeverSwitched("abc1234.beef@10000", "abc1234.beef", 0x10000, atNote),
+        "a note in the earlier form (no counters) never takes a build off trial");
+  // one counter moved is enough (either one), and counters that cannot be read prove nothing
+  check(!updateNeverSwitched(tag, "abc1234.beef", 0x10000, UpdateSwitches{true, 5, 3}) &&
+        !updateNeverSwitched(tag, "abc1234.beef", 0x10000, UpdateSwitches{true, 4, 5}) &&
+        !updateNeverSwitched(tag, "abc1234.beef", 0x10000, UpdateSwitches{true, 3, 4}), "any change of the counters");
+  check(!updateNeverSwitched(tag, "abc1234.beef", 0x10000, UpdateSwitches{false, 4, 3}) &&
+        !updateNeverSwitched(tag, "abc1234.beef", 0x10000, UpdateSwitches{}), "counters not read: on trial");
+  {
+    // a board flashed by USB and never updated: both counters blank
+    const UpdateSwitches blank{true, 0xFFFFFFFFu, 0xFFFFFFFFu};
+    char first[96];
+    updateFromTag(first, sizeof(first), "abc1234.beef", 0x10000, blank);
+    check(updateNeverSwitched(first, "abc1234.beef", 0x10000, blank) &&
+          !updateNeverSwitched(first, "abc1234.beef", 0x10000, UpdateSwitches{true, 1, 0xFFFFFFFFu}),
+          "blank counters, and the first switch ever");
+  }
   // a note from a build before this (no tag), or the running slot not known: as before, on trial
-  check(!updateNeverSwitched("", "abc1234.beef", 0x10000) && !updateNeverSwitched(nullptr, "abc1234.beef", 0x10000) &&
-        !updateNeverSwitched(tag, "abc1234.beef", 0), "no tag, or slot not known: on trial");
+  check(!updateNeverSwitched("", "abc1234.beef", 0x10000, atNote) &&
+        !updateNeverSwitched(nullptr, "abc1234.beef", 0x10000, atNote) &&
+        !updateNeverSwitched(tag, "abc1234.beef", 0, atNote), "no tag, or slot not known: on trial");
   {
     const std::string longest(39, 'x');                        // updateBadBuild holds 39 characters
-    char full[80];
-    updateFromTag(full, sizeof(full), longest.c_str(), 0x7F0000);
-    check(updateNeverSwitched(full, longest.c_str(), 0x7F0000), "the longest build name fits");
+    const UpdateSwitches big{true, 0xFFFFFFFEu, 0xFFFFFFFDu};
+    char full[96];
+    updateFromTag(full, sizeof(full), longest.c_str(), 0x7F0000, big);
+    check(strlen(full) == 39 + 1 + 6 + 1 + 8 + 1 + 8 && updateNeverSwitched(full, longest.c_str(), 0x7F0000, big) &&
+          !updateNeverSwitched(full, longest.c_str(), 0x7F0000, UpdateSwitches{true, 0xFFFFFFFEu, 0xFFFFFFFCu}),
+          "the longest build name fits, counters and all");
   }
 
   // ---- 4. the example's passwords ----
@@ -127,8 +257,14 @@ int main() {
 
   if (wrong) { std::printf("%d wrong\n", wrong); return 1; }
   std::printf("uploaded files: this firmware's text found across any pieces, a helper's file has none\n");
-  std::printf("update signature: right, wrong, cut, missing; required only with UPDATE_KEY\n");
-  std::printf("update on trial: the installing build is not taken for the new one\n");
+  std::printf("update signature: right, wrong, cut, missing; required only with UPDATE_KEY; signed for one board, "
+              "car and request\n");
+#ifdef AIRWATCH_HAVE_FWMAC
+  std::printf("update signature: the board's HMAC code gives RFC 4231's answers and the receiver's digits\n");
+#else
+  std::printf("update signature: the board's HMAC code NOT run (no mbedtls here; the CI step has it)\n");
+#endif
+  std::printf("update on trial: the installing build is not taken for the new one, nor a build put back for it\n");
   std::printf("example passwords: every one in secrets.example.h is known\n");
   return 0;
 }
