@@ -230,6 +230,71 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         json.dump({"build": "ccc3333.0a0a", "md5": hashlib.md5(bt).hexdigest(), "size": len(bt), "chip": "c6"}, f)
     assert get("/firmware?board=bt&chip=c6&have=old1.0a0a")[0] == 200
     assert get("/firmware?board=bt&have=old1.0a0a")[0] == 404              # an old main board: S3
+    # A download that takes longer than the receiver's timeout in all, from a board that reads
+    # steadily, arrives whole: the timeout is the wait for one piece, not for the image (a 1 s
+    # timeout here for the 30 s; the board's small buffer and segments, or the loopback takes
+    # the whole image at once). The page's download too. A board that stops reading is still
+    # dropped, and that is in the log.
+    import socket as _so, time as _ti
+    _big = os.urandom(1_200_000)
+    with open(os.path.join(d, "firmware", "c5.bin"), "wb") as f:
+        f.write(_big)
+    with open(os.path.join(d, "firmware", "c5.json"), "w") as f:
+        json.dump({"build": "slow1.0c0c", "md5": hashlib.md5(_big).hexdigest(), "size": len(_big)}, f)
+    _said, _log_was = [], receiver.log
+    receiver.log = _said.append
+
+    class _Impatient(receiver.Handler):
+        timeout = 1
+    _srv1 = receiver.ThreadingHTTPServer(("127.0.0.1", 0), _Impatient)
+    threading.Thread(target=_srv1.serve_forever, daemon=True).start()
+
+    def _slow_get(path, rate):
+        c = _so.socket()
+        c.setsockopt(_so.SOL_SOCKET, _so.SO_RCVBUF, 5744)
+        c.setsockopt(_so.IPPROTO_TCP, _so.TCP_MAXSEG, 1460)
+        c.connect(_srv1.server_address)
+        c.settimeout(20)
+        c.sendall(f"GET {path} HTTP/1.1\r\nHost: x\r\nX-AirWatch-Token: t0ken\r\n\r\n".encode())
+        t0, got = _ti.time(), b""
+        if not rate:                            # reads nothing for 3 s, then whatever is left
+            _ti.sleep(3)
+        while len(got) < len(_big) + 2000:
+            piece = c.recv(2048)
+            if not piece:
+                break
+            got += piece
+            if rate and b"\r\n\r\n" in got and len(got.split(b"\r\n\r\n", 1)[1]) >= len(_big):
+                break
+            if rate:                            # the clock is read once: a second reading could make the wait negative
+                ahead = len(got) / rate - (_ti.time() - t0)
+                if ahead > 0:
+                    _ti.sleep(ahead)
+        c.close()
+        return got.split(b"\r\n\r\n", 1)[1], _ti.time() - t0
+    _body, _took = _slow_get("/firmware?board=c5&have=old1.0c0c", 400_000)
+    assert _body == _big and _took > 2.5, (len(_body), _took)
+    with open(os.path.join(d, "firmware", "current.bin"), "wb") as f:      # the page's download: the main board's image
+        f.write(_big)
+    with open(os.path.join(d, "firmware", "current.json"), "w") as f:
+        json.dump({"build": "slow1.beef", "md5": hashlib.md5(_big).hexdigest(), "size": len(_big)}, f)
+    _body, _took = _slow_get("/firmware/current.bin", 400_000)
+    assert _body == _big and _took > 2.5, (len(_body), _took)
+    assert not any("cut off" in l for l in _said), _said
+    _body, _took = _slow_get("/firmware?board=c5&have=old1.0c0c", 0)
+    assert len(_body) < len(_big), len(_body)
+    _cut = [l for l in _said if "cut off" in l]
+    assert len(_cut) == 1 and "update: sending slow1.0c0c for the c5 board to 127.0.0.1 was cut off after" in _cut[0] \
+        and f"of {len(_big)} bytes (no progress for 1 s)" in _cut[0], _said
+    receiver.log = _log_was
+    _srv1.shutdown()
+    with open(os.path.join(d, "firmware", "current.bin"), "wb") as f:      # as it was, for what follows
+        f.write(image)
+    with open(os.path.join(d, "firmware", "current.json"), "w") as f:
+        json.dump({"build": "abc1234.beef", "md5": hashlib.md5(image).hexdigest(), "size": len(image)}, f)
+    for _n in ("c5.bin", "c5.json", "board_c5.json"):
+        if os.path.exists(os.path.join(d, "firmware", _n)):
+            os.remove(os.path.join(d, "firmware", _n))
     import builder.builder as _bld
     _bld.OUT = os.path.join(d, "firmware")
     with open(os.path.join(d, "firmware", "board_bt.json"), "w") as f:
@@ -560,6 +625,124 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         hc.putheader("X-AirWatch", "1"); hc.putheader("Content-Length", length); hc.endheaders()
         assert hc.getresponse().status == want, length
         hc.close()
+    # A request the page's own script never sends still gets an answer: a body that is
+    # not a JSON object, a field of the wrong kind, a number the index cannot hold and
+    # a NUL in a file name each closed the connection without a status line.
+    import sys as _sys
+    def _raw(method, path, body=None):
+        hc = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=10)
+        try:
+            hc.request(method, path, body=body, headers={"X-AirWatch": "1"} if method == "POST" else {})
+            return hc.getresponse().status
+        finally:
+            hc.close()
+    _big, _huge = "9" * 23, "9" * 5000              # past an SQLite integer; past what int() reads
+    _before = (receiver.quiet_read(), receiver.cars_read(), len(receiver.STORE.marks()), sorted(os.listdir(os.path.join(d, "notes"))))
+    for _path in ("/api/quiet", "/api/note", "/api/cars", "/api/drive/delete", "/api/mark/delete"):
+        for _body in ("5", "null", '"forget"', "[]", "[1,2]", "true", "1.5", "[" * 30000, _huge, b"\xff\xfe", "{"):
+            assert _raw("POST", _path, _body) == 400, (_path, _body[:20])
+    for _path, _bodies in (
+            ("/api/note", ('{"drive":1e400,"mark":1,"saw":"POLICE"}', '{"drive":7,"mark":1e400,"saw":"POLICE"}',
+                           '{"drive":%s,"mark":1,"saw":"POLICE"}' % _big, '{"drive":7,"mark":%s,"saw":"POLICE"}' % _big,
+                           '{"drive":[7],"mark":1,"saw":"POLICE"}', '{"drive":7.5,"mark":1,"saw":"POLICE"}',
+                           '{"drive":-7,"mark":1,"saw":"POLICE"}', '{"drive":true,"mark":1,"saw":"POLICE"}',
+                           '{"drive":7,"mark":1,"saw":["POLICE"]}', '{"drive":7,"mark":1,"text":{"a":1}}',
+                           # half a character pair: text no file can hold (it left an empty notes file)
+                           '{"drive":7,"mark":1,"text":"\\ud800"}', '{"drive":7,"mark":1,"saw":"\\udfff"}')),
+            ("/api/cars", ('{"key":5,"name":"x"}', '{"key":["a"]}', '{"key":{"a":1}}', '{"key":true}',
+                           '{"key":"","name":5}', '{"key":"","owner":["x"]}', '{"key":"","name":"\\ud800"}',
+                           '{"key":"\\ud800"}', '{"key":"","owner":"a\\udc00b"}')),
+            ("/api/drive/delete", ('{"drive":1e400,"confirm":1}', '{"drive":7,"confirm":1e400}',
+                                   '{"drive":%s,"confirm":%s}' % (_big, _big), '{"drive":7.9,"confirm":7.2}',
+                                   '{"drive":[7],"confirm":[7]}', '{"drive":"7x","confirm":"7x"}')),
+            ("/api/mark/delete", ('{"drive":%s,"mark":1}' % _big, '{"drive":7,"mark":%s}' % _big, '{"drive":1e400,"mark":1}',
+                                  '{"drive":7,"mark":1,"uptime":1e400}', '{"drive":7,"mark":1,"uptime":%s}' % _big,
+                                  '{"drive":7,"mark":1,"uptime":[480]}', '{"drive":7,"mark":1,"uptime":"x"}')),
+            ("/api/quiet", ('{"add":5}', '{"add":[1]}', '{"add":{"mac":"00:0B:A5:00:00:01","lat":1e400,"lon":2}}',
+                            '{"add":{"mac":"00:0B:A5:00:00:01","lat":[1],"lon":2}}',
+                            '{"add":{"mac":"00:0B:A5:00:00:01","lat":40.5,"lon":-75.5,"note":{"a":1}}}',
+                            '{"add":{"mac":"00:0B:A5:00:00:01","lat":1.5,"lon":2.5,"note":"\\ud800"}}',
+                            '{"add":{"mac":"\\ud800","lat":1.5,"lon":2.5}}',
+                            '{"forget":5}', '{"keep":{"a":1}}', '{"unkeep":null}', '{"remove":["x"]}', '{"remove":null}'))):
+        for _body in _bodies:
+            assert _raw("POST", _path, _body) == 400, (_path, _body[:60])
+    # ... and none of them changed anything
+    assert _before == (receiver.quiet_read(), receiver.cars_read(), len(receiver.STORE.marks()),
+                       sorted(os.listdir(os.path.join(d, "notes"))))
+    assert not os.path.exists(receiver.QUIET + ".tmp")             # nor left half a file behind
+    # an address that cannot be taken apart is a bad request, with or without the password
+    import socket as _socket
+    def _line(first):                               # http.client will not send such an address
+        with _socket.create_connection(("127.0.0.1", srv.server_port), timeout=10) as _s:
+            _s.sendall(first.encode() + b"\r\nX-AirWatch: 1\r\nContent-Length: 0\r\n\r\n")
+            return _s.makefile("rb").readline().split()[1:2]
+    for _method in ("GET", "POST"):
+        for _path in ("http://[x/", "http://[::1/api/summary"):
+            assert _line(f"{_method} {_path} HTTP/1.1") == [b"400"], (_method, _path)
+    for _path in ("/api/track?drive=", "/api/mark?id=", "/api/journal?drive=", "/api/seen?drive=", "/api/drops?drive=",
+                  "/api/homelog?drive=", "/api/marks?drive=", "/api/marks?mark=", "/api/seen?drive=7&limit="):
+        for _v in (_big, "-" + _big, _huge, "-5"):
+            assert _raw("GET", _path + _v) == 400, (_path, _v[:25])
+        # not a number: no filter, or 400 where the request is nothing without it
+        _want = 400 if _path in ("/api/track?drive=", "/api/mark?id=", "/api/seen?drive=") else 200
+        for _v in ("7x", "1.5", "%00"):
+            assert _raw("GET", _path + _v) == _want, (_path, _v)
+    assert _raw("GET", "/export?drives=" + _big) == 400            # was cut into drives 9999999999 and 999
+    for _path in ("/x%00.log", "/%00", "/firmware/current-%00.bin", "/notes/%00/x.log"):
+        assert _raw("GET", _path) == 404, _path
+    # what they do answer is unchanged: no number is no filter, a number given as text is a number
+    assert _raw("GET", "/api/marks?drive=") == 200 and len(json.loads(get("/api/marks?drive=7&mark=1")[1])) == 1
+    assert json.loads(get("/api/marks?drive=8")[1]) == [] and _raw("GET", "/api/track?drive=") == 200
+    assert _raw("GET", "/api/mark?id=%d" % mid) == 200 and _raw("GET", "/api/mark?id=999999999999999999") == 404
+    assert receiver.body_int("7") == receiver.body_int(7.0) == receiver.body_int(" 7 ") == 7
+    assert note({"drive": "7", "mark": 1.0, "saw": "POLICE"}) == 200 and receiver.STORE.mark(mid)["saw_effective"] == "POLICE"
+    assert _raw("POST", "/api/mark/delete", '{"drive":999999999999999999,"mark":1,"uptime":999999999999999999}') == 404
+    # Something nobody foresaw is a 500 with the error in the log, not a closed connection
+    _summary, _err = receiver.STORE.summary, srv.handle_error
+    _failed = []
+    receiver.STORE.summary = lambda: 1 // 0
+    srv.handle_error = lambda *a: _failed.append(_sys.exc_info()[0])
+    try:
+        assert _raw("GET", "/api/summary") == 500
+    finally:
+        receiver.STORE.summary = _summary
+    for _ in range(50):                             # the handler thread reports after the reply is out
+        if _failed:
+            break
+        _ti.sleep(0.02)
+    srv.handle_error = _err
+    assert _failed == [ZeroDivisionError] and _raw("GET", "/api/summary") == 200
+    # A file error (a full disk, a folder that cannot be written) is one of those: the
+    # client is still there. Only when the connection itself failed is nobody answered.
+    def _fails(e):
+        def f():
+            raise e
+        return f
+    _failed = []
+    srv.handle_error = lambda *a: _failed.append(_sys.exc_info()[0])
+    try:
+        for _e in (OSError(28, "No space left on device"), PermissionError(13, "Permission denied"),
+                   FileExistsError(17, "File exists")):
+            receiver.STORE.summary = _fails(_e)
+            assert _raw("GET", "/api/summary") == 500, _e
+        for _e in (ConnectionResetError(104, "Connection reset by peer"), BrokenPipeError(32, "Broken pipe"),
+                   TimeoutError("timed out")):
+            receiver.STORE.summary = _fails(_e)
+            try:
+                _raw("GET", "/api/summary")
+                raise AssertionError(f"answered after {_e!r}")
+            except (http.client.HTTPException, ConnectionError):
+                pass
+    finally:
+        receiver.STORE.summary = _summary
+    for _ in range(50):
+        if len(_failed) >= 5:
+            break
+        _ti.sleep(0.02)
+    srv.handle_error = _err
+    assert _failed[:3] == [OSError, PermissionError, FileExistsError], _failed
+    assert _raw("GET", "/api/summary") == 200
+    print("review page requests: a wrong body, field or number is answered 400, never a dropped connection")
     # The open page (no password) answers only under a name that can be this machine's:
     # another web site whose name is pointed at this address (DNS rebinding) is refused,
     # for the page, its data and its buttons. The boards' endpoints (token) are not touched.
@@ -913,6 +1096,57 @@ _two = [{"drive": _st.CAR_SPAN + n} for n in range(30, 0, -1)] + [{"drive": n} f
 assert [r["drive"] for r in _mcp.per_car(_two, 2)] == [_st.CAR_SPAN + 30, _st.CAR_SPAN + 29, 271, 270]   # both cars
 print("MCP police hints match the store's")
 
+# A drive older than the newest 30 has its capture health too, where one drive is looked at:
+# the drive page and the MCP server's get_drive took it from the Board tab's list (30 drives
+# a car), and a miss on a drive where Bluetooth never started came with no word about the board.
+# The same for its home Wi-Fi log lines, picked out of the newest 80.
+with tempfile.TemporaryDirectory() as d:
+    for n in range(1, 36):
+        _day = os.path.join(d, f"2026-{10 + (n - 1) // 28:02d}-{(n - 1) % 28 + 1:02d}")
+        os.makedirs(_day)
+        _bad = n == 2      # Bluetooth never started, 12 target frames lost, the Bluetooth board silent 10 minutes
+        with open(os.path.join(_day, f"183000_drive{n}_marks.log"), "w") as f:
+            f.write(f"#MARK drive={n} mark=1 saw=POLICE type=NO_ALERT uptime=900s heard=1 obs_dropped=0 "
+                    f"drops={12 if _bad else 0} ble_drops=0 ble={'off' if _bad else 'on'} ble_ext=0 ble_coded=0 "
+                    f"bt_heard=10 bt_sent=10 bt_lost=0 bt_cut=0 bt_down_s={600 if _bad else 0} bt_gone={3 if _bad else 0} "
+                    f"bt_bad=0 bt_setup=ok time={os.path.basename(_day)}T18:29:18Z lat=40.1{n:02d} lon=-75.1 mph=30 alerting=NONE\n"
+                    f'WIFI 00:0B:A5:00:00:{n:02X} frames=B ch=1 rssi=-70 secs=5 ago=500ms first=20000ms ssid="net{n}"\n')
+        with open(os.path.join(_day, f"183100_drive{n}_homelog.log"), "w") as f:
+            f.write("".join(f"drive={n} up={900 + i}s waiting\n" for i in range(4)))
+    # drive 1 was on older firmware: no counters at all, so no row
+    with open(os.path.join(d, "2026-10-01", "183000_drive1_marks.log"), "w") as f:
+        f.write("#MARK drive=1 mark=1 saw=POLICE type=NO_ALERT uptime=900s heard=0 time=2026-10-01T18:29:18Z "
+                "lat=40.2 lon=-75.1 mph=30 alerting=NONE\n")
+    _sh = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _sh.ingest_all()
+    assert sorted(r["drive"] for r in _sh.drops()) == list(range(6, 36)), [r["drive"] for r in _sh.drops()]             # the Board tab: as before
+    _h2 = _sh.drops(2)
+    assert len(_h2) == 1 and (_h2[0]["drops"], _h2[0]["ble"]) == (12, "off"), _h2
+    assert any("gone or not listening 600 s" in w for w in _h2[0]["incomplete"]), _h2
+    assert _sh.drops(1) == [] and _sh.drops(999) == []
+    _was = receiver.STORE, receiver.DATA, receiver.UI_OPEN
+    receiver.STORE, receiver.DATA, receiver.UI_OPEN = _sh, d, True
+    assert receiver.drops_filtered({"drive": ["2"]}) == _h2
+    assert len(receiver.drops_filtered({})) == 30 and len(receiver.drops_filtered({"drive": ["x"]})) == 30   # a bad number is no filter
+    assert len(receiver.homelog_read()) == 80 and not any("drive=2 " in l["line"] for l in receiver.homelog_read())
+    assert [l["line"] for l in receiver.homelog_read(2)] == [f"drive=2 up={900 + i}s waiting" for i in (3, 2, 1, 0)]
+    assert receiver.homelog_read(20) and all(l["line"].startswith("drive=20 ") for l in receiver.homelog_read(20))   # not drive 2's
+    _srvh = receiver.ThreadingHTTPServer(("127.0.0.1", 0), receiver.Handler)
+    threading.Thread(target=_srvh.serve_forever, daemon=True).start()
+    _url_was, _mcp.URL = _mcp.URL, f"http://127.0.0.1:{_srvh.server_port}"
+    assert [r["drive"] for r in _mcp.get("api/drops", drive=2)] == [2] and len(_mcp.get("api/drops")) == 30
+    _g2 = json.loads(_mcp.call("get_drive", {"drive": 2}))
+    assert _g2["capture_health"][0]["ble"] == "off" and _g2["capture_health"][0]["drops"] == 12, _g2
+    assert "capture_health_note" not in _g2 and len(_g2["home_wifi_log"]) == 4, _g2
+    assert json.loads(_mcp.call("get_drive", {"drive": 35}))["capture_health"][0]["ble"] == "on"
+    _g1 = json.loads(_mcp.call("get_drive", {"drive": 1}))                        # none on record: said, not left out
+    assert "capture_health" not in _g1 and _g1["marks"] and "not known" in _g1["capture_health_note"], _g1
+    assert "capture_health_note" not in json.loads(_mcp.call("get_drive", {"drive": 999}))     # no such drive: no note about it
+    _mcp.URL = _url_was
+    _srvh.shutdown()
+    receiver.STORE, receiver.DATA, receiver.UI_OPEN = _was
+print("one drive's capture health and home Wi-Fi lines, whatever its age")
+
 # The review page's police-maker hints are the store's too, and the sibling
 # rule (board, store, page) treats a byte rollover as neighbours.
 import re
@@ -924,6 +1158,9 @@ assert _st.mac_siblings("02:30:44:01:02:01", "00:30:44:01:01:FE")          # der
 assert not _st.mac_siblings("00:30:44:01:01:FE", "00:30:44:01:01:FE")      # the same address is not a sibling
 assert not _st.mac_siblings("00:30:44:01:01:00", "00:30:44:01:01:20")      # 32 apart
 print("page hints and sibling rule match")
+# the drive page asks for its own drive's capture health (not the Board tab's newest 30 of each car)
+assert 'get("api/drops?drive="+n)' in _page and 'get("api/drops")]);DRV=' not in _page
+assert re.search(r"const \{j,ms,dr\}=await driveOne\(\+arg\);if\(my!==viewSeq\)return;return driveDetail\(\+arg,ds,j,ms,dr\)", _page)
 # The Drives page asks the receiver for one drive at a time, and a slower answer for a
 # drive opened earlier used to replace the drive opened last. Only the newest call draws.
 # Read off the page always; run for real (the page's own three functions, a stub receiver

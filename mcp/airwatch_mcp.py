@@ -194,10 +194,23 @@ def t_drive(drive):
     # filtered by the server (newer ones); filtered here too, for older ones
     alerts = [a for a in get("api/journal", drive=drive)["alerts"] if a.get("drive") == drive]
     marks = [m for m in get("api/marks", drive=drive) if m.get("drive") == drive]
-    health = [r for r in get("api/drops") if r.get("drive") == drive]
-    homelog = [r for r in get("api/homelog") if re.search(rf"\bdrive={drive}\b", r.get("line", ""))]
-    return {"drive": info, "alerts": sorted(alerts, key=lambda a: a.get("time") or ""), "marks": marks,
-            "capture_health": health, "home_wifi_log": homelog}
+    # Asked for by drive: the plain lists are the Board tab's (the newest 30 drives of
+    # each car, the newest 80 log lines), and an older drive came back with no capture
+    # health at all - a miss while Bluetooth was off then read as a signature gap.
+    health = [r for r in get("api/drops", drive=drive) if r.get("drive") == drive]
+    homelog = [r for r in get("api/homelog", drive=drive) if re.search(rf"\bdrive={drive}\b", r.get("line", ""))]
+    out = {"drive": info, "alerts": sorted(alerts, key=lambda a: a.get("time") or ""), "marks": marks,
+           "capture_health": health, "home_wifi_log": homelog}
+    # an empty list is left out of the answer (slim), so say it: nothing here is not "all was well"
+    if info and not health:
+        out["capture_health_note"] = ("no capture health on record for this drive (older firmware: no mark or sample "
+                                      "of it carries the board's counters; or a receiver too old to look up an older "
+                                      "drive): "
+                                      "whether the board was listening properly is not known")
+    elif health and not health[0].get("health"):
+        out["capture_health_note"] = ("older firmware on this drive: lost-frame counters only; whether Bluetooth "
+                                      "was running and the helper boards were listening is not known")
+    return out
 
 
 def t_mark(drive, mark, everything=False, limit=150):
@@ -321,7 +334,8 @@ TOOLS = [
     ("list_drives", t_drives, "Recent drives, newest first: when, how long, POLICE / MAYBE alerts, marks.",
      {"limit": INT}),
     ("get_drive", t_drive, "One drive: every alert in time order (each with what / how strong / where / "
-     "vehicle-or-not summary), the owner's marks, capture health and home Wi-Fi log lines.",
+     "vehicle-or-not summary), the owner's marks, capture health (whatever the drive's age; a note says when "
+     "there is none) and home Wi-Fi log lines.",
      {"drive": INT}, ["drive"]),
     ("get_mark", t_mark, "Everything heard in the 30 s before one button press (a mark), with police / nothing "
      "counts on other drives, same-spot / moves tags and searched-name links. By default only what's worth "
