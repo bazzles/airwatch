@@ -6,6 +6,7 @@
 #include "../airwatch_v2/airwatch_match.h"
 #include "../airwatch_v2/airwatch_sigs.h"
 #include "../airwatch_v2/airwatch_hush.h"
+#include "../airwatch_v2/airwatch_track.h"
 
 // the firmware's TIER_ order
 constexpr uint8_t MINOR = 1, MAYBE = 2, POLICE = 3;
@@ -141,6 +142,28 @@ int main() {
     beepNote(m, A, 0, true, LAT, LON, -90, MAYBE);
     beepEncounterBest(m, A, -60);
     check(!beepRecheck(m, A2, 60 * S, true, LAT, LON, -78, MAYBE, false), true, "its other radio, weaker than it was");
+  }
+  {  // two radios of one router, both held back, both come along: one beep, not two
+    // The router beeped at a stop; 1,500 ft on, moving, both radios are due in
+    // the same pass. The first plays; the second is refused by the rate limit.
+    // Played again unasked 1.5 s later (as a refused beep of a device not held
+    // back is), it beeped a second time for the one router: only beepHush stood
+    // in the way, and that says "beep" whenever the car is moving.
+    const uint8_t A2[6] = {0x4E, 0xD5, 0x46, 0xEA, 0xDA, 0x60};
+    BeepMemory m{};
+    beepNote(m, A, 0, true, LAT, LON, -80, MAYBE);
+    const uint32_t since = 10 * M, now = 11 * M;
+    const float there = LAT + 1500 * FT;
+    check(!beepRecheck(m, A, since, true, there, LON, -80, MAYBE, true), false, "the first radio is due");
+    check(!beepRecheck(m, A2, since, true, there, LON, -80, MAYBE, true), false, "the second radio is due in the same pass");
+    beepNote(m, A, now, true, there, LON, -80, MAYBE);                   // the first one plays
+    if (refusedBeep(true, true) != REFUSED_ASK_AGAIN) { ++wrong; std::printf("WRONG: a refused held-back beep is asked about again\n"); }
+    check(heldBackAsk(true, true, false, 3 * S, S), true, "the second is asked again, even 3 s after its last frame");
+    check(beepHush(m, A2, now + 1500, false, there, LON, -80, MAYBE), false, "(moving: beepHush alone would let it beep)");
+    check(!beepRecheck(m, A2, since, true, there, LON, -80, MAYBE, true), true, "asked again: its other radio has beeped this time");
+    // two routers that have nothing to do with each other: the second still gets its late beep
+    beepNote(m, B, 0, true, LAT, LON, -80, MAYBE);
+    check(!beepRecheck(m, B, since, true, there, LON, -80, MAYBE, true), false, "another router, refused and asked again: still due");
   }
   {  // what sounds after a recheck is not held back by beepHush itself
     BeepMemory m{};
