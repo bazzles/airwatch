@@ -150,7 +150,9 @@ with tempfile.TemporaryDirectory() as d:
 # The firmware endpoint, over real HTTP: 404 before any build, the image to
 # an older board, 204 to a current one, 403 without the token.
 import base64, glob, hashlib, json, threading, urllib.error, urllib.request
-with tempfile.TemporaryDirectory() as d:
+# (the receiver rebuilds its quiet list on a thread of its own, which can still
+# be writing there when the folder is deleted at the end)
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ.update(AIRWATCH_DATA=d, AIRWATCH_TOKEN="t0ken")
     import receiver
     # the example values once in docker-compose.yml are never taken as a token or a password
