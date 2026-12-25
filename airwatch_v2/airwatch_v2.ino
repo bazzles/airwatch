@@ -535,7 +535,11 @@ constexpr size_t   WATCH_MAX                  = 32;
 constexpr uint32_t WATCH_REFRESH_MS           = 250;
 constexpr size_t HEADER_QUEUE_SIZE            = 64;
 constexpr size_t BLE_QUEUE_SIZE               = 24;
-constexpr size_t RAW_IE_MAX                   = 1024;   // was 512: drives showed 2-21 longer frames cut off each
+// 1536 (was 1024, before that 512): 53 of 64 presses still had longer frames cut
+// (ie_over, up to 21 a press), and WPS - where a laptop's maker and model are -
+// often sits at the end. ~0.5 KB more per waiting frame (the queue is in PSRAM).
+// The 5 GHz board's frames stay at its link limit (LINK_MAX_PAYLOAD).
+constexpr size_t RAW_IE_MAX                   = 1536;
 // Preserve up to four trailer bytes so application-side parsing can decide
 // whether the ESP-IDF delivery included an FCS instead of discarding it early.
 constexpr size_t RAW_IE_CAPTURE_MAX           = RAW_IE_MAX + 4;
@@ -658,6 +662,9 @@ constexpr uint8_t  LOG_WARN_PERCENT           = 80;     // screen and console sa
 
 // --- Home Wi-Fi maintenance mode (see header) ---
 constexpr uint32_t HOME_SETTLE_MS             = 3000;    // home heard this long before joining
+// ... except right after power-on: the car can't have driven past the end of
+// the street yet, so home heard at HOME_JOIN_RSSI or better is joined at once.
+constexpr uint32_t HOME_BOOT_JOIN_MS          = 60000;
 constexpr uint32_t HOME_GAP_MS                = 15000;   // silent this long = no longer "at home"
 constexpr int8_t   HOME_MIN_RSSI              = -85;     // ignore it when this faint
 constexpr uint32_t HOME_RELEASE_MS            = 30000;   // no GPS fix: not heard this long re-arms it
@@ -839,11 +846,6 @@ const uint16_t blePhoneServiceIds[] = {
 };
 constexpr size_t NUM_BLE_PHONE_SERVICE_IDS = sizeof(blePhoneServiceIds) / sizeof(blePhoneServiceIds[0]);
 
-// Not a registered Bluetooth service. Cheap fitness bands advertise it, and
-// one of them was caught using TASER's company ID (false HIGH alert, Nov
-// 2026). A company-ID-only match that also carries this stays LOW ("maybe").
-constexpr uint16_t BLE_WEARABLE_SERVICE = 0x0AF0;
-
 // Drone Remote ID (ASTM F3411, required on most US drones): over Bluetooth,
 // service data for UUID 0xFFFA with app code 0x0D; over Wi-Fi, a beacon
 // vendor element with OUI FA:0B:BC, type 0x0D. Logged and given one tick
@@ -885,9 +887,9 @@ struct MgmtIeEvent {
   uint16_t    ieLen;
   uint8_t     ieData[RAW_IE_CAPTURE_MAX];
 };
-// Copied into the queue (mgmtIeQueueCap slots: 48 x ~1.1 KB in PSRAM, or 10 in
+// Copied into the queue (mgmtIeQueueCap slots: 48 x ~1.6 KB in PSRAM, or 10 in
 // internal RAM) from a static buffer in the Wi-Fi callback - never the stack.
-static_assert(sizeof(MgmtIeEvent) <= 1100, "MgmtIeEvent exceeds safe boundary limit");
+static_assert(sizeof(MgmtIeEvent) <= 1650, "MgmtIeEvent exceeds safe boundary limit");
 
 struct BleEvent {
   uint8_t     mac[6];      // most-significant byte first, like a Wi-Fi MAC
@@ -1045,6 +1047,7 @@ struct TrackedDevice {
   bool        quietSite;       // ... and it is quiet as an LE site (an agency network at its spot)
   bool        hushed;          // its new-alert beep was held back: stopped, it beeped here already (journal hushed=stopped)
   bool        soundOff;        // no sound by ALERT_SOUND (journal sound=off)
+  bool        sounded;         // it really was heard this encounter: jingle or heartbeat (mark log beeped=)
   uint8_t     mac[6];
   uint8_t     src;             // radio of the most recent direct sighting
   uint8_t     tier;            // best tier this encounter
@@ -1165,7 +1168,6 @@ struct DisplaySnapshot {
 // ============================================================
 // Rhythm carries the meaning so an active buzzer works; pitch is a bonus.
 
-const Note JINGLE_BOOT[]      = {{2000, 60, 60}, {2600, 60, 0}};
 const Note JINGLE_NEW_HIGH[]  = {{2200, 70, 45}, {2800, 70, 45}, {3400, 200, 0}};
 const Note JINGLE_NEW_LOW[]   = {{1600, 80, 60}, {2000, 80, 0}};
 const Note JINGLE_NEW_ECHO[]  = {{1000, 35, 0}};
@@ -2111,6 +2113,16 @@ static void audioStop() {
   audio.active = false;
 }
 
+// One start-up tick. Timed here, not by audioTick(): loop()'s first passes are slow
+// enough to stretch a tick into a beep.
+constexpr uint32_t BOOT_TICK_MS     = 12;
+constexpr uint32_t BOOT_TICK_GAP_MS = 500;
+static void bootTick() {
+  buzzerOn(2600);
+  delay(BOOT_TICK_MS);
+  buzzerOff();
+}
+
 static uint32_t jingleDurationMs(const Note* notes, uint8_t count) {
   uint32_t total = 0;
   for (uint8_t i = 0; i < count; ++i) total += notes[i].onMs + notes[i].gapMs;
@@ -2342,6 +2354,7 @@ static void startEncounter(TrackedDevice& d, const uint8_t mac[6], uint32_t now)
   memcpy(d.mac, mac, 6);
   d.tier            = TIER_NONE;
   d.announcedTier   = TIER_NONE;
+  d.sounded         = false;
   d.echoOnly        = true;
   d.hasRssi         = false;
   d.smoothedRssiFp8 = rssiToFp8(-100);
@@ -2760,6 +2773,7 @@ static void announceDevice(TrackedDevice& d, uint32_t now) {
     announcedOnce[sound]  = true;
     announcedLate[sound]  = d.hushed;
     d.hushed              = false;   // it beeped after all (e.g. it rose to POLICE)
+    d.sounded             = true;
     beepNote(beepMemory, d.mac, now, gpsFixFresh(now), static_cast<float>(gps.lat), static_cast<float>(gps.lon),
              d.bestRssi, sound);
     // Let the jingle finish before the heartbeat takes over.
@@ -3088,10 +3102,11 @@ static void alertTick(uint32_t now) {
 
   if (!audio.active) {
     const bool high = (audioLead->tier == TIER_HIGH);
-    audioPlay(high ? JINGLE_BEAT_HIGH : JINGLE_BEAT_LOW,
-              high ? sizeof(JINGLE_BEAT_HIGH) / sizeof(Note)
-                   : sizeof(JINGLE_BEAT_LOW) / sizeof(Note),
-              AUDIO_PRIO_BEAT, now);
+    if (audioPlay(high ? JINGLE_BEAT_HIGH : JINGLE_BEAT_LOW,
+                  high ? sizeof(JINGLE_BEAT_HIGH) / sizeof(Note)
+                       : sizeof(JINGLE_BEAT_LOW) / sizeof(Note),
+                  AUDIO_PRIO_BEAT, now))
+      deviceCache[audioLead - deviceCache].sounded = true;
     ++heartbeatCount;
   }
   nextHeartbeatAt = now + period;
@@ -3133,6 +3148,16 @@ static bool throttlePass(ObsThrottle& t, const uint8_t mac[6], uint32_t now, uin
   keys[slot] = key;
   ats[slot]  = now;
   return true;
+}
+
+// Capture callbacks: is this exact address a known police unit on the watch list?
+// (Bluetooth: a neighbouring address is another device, so no siblings.)
+static bool watchListHasUnit(const uint8_t mac[6]) {
+  const WatchList& w = watchLists[__atomic_load_n(&watchActive, __ATOMIC_ACQUIRE) & 1];
+  const uint8_t n = w.n < WATCH_MAX ? w.n : WATCH_MAX;
+  for (uint8_t i = 0; i < n; ++i)
+    if (w.unit[i] && memcmp(w.mac[i], mac, 6) == 0) return true;
+  return false;
 }
 
 // Capture callbacks: is this transmitter on the watch list?
@@ -4515,7 +4540,7 @@ static bool saveMark(uint32_t now, bool sawNothing, bool followUp, bool sample,
     f.printf("ago=%lums seen=%u in_range_for=%lus beeped=%s label=\"%s\"",
              static_cast<unsigned long>(now - d.lastSeen), static_cast<unsigned>(d.sightings),
              static_cast<unsigned long>((d.lastSeen - d.firstSeen) / 1000UL),
-             (d.announcedTier != TIER_NONE) ? "yes" : "no",
+             d.sounded ? "yes" : "no",   // was "announced": said yes for quiet and sound=off alerts too
              d.label ? d.label : "");
     if (d.ssid[0]) f.printf(" ssid=\"%s\"", d.ssid);
     if (d.bestRssi > -127) f.printf(" best=%d", d.bestRssi);
@@ -5062,7 +5087,12 @@ static void wifiCapture(const uint8_t* payload, uint16_t sigLen, wifi_promiscuou
       if (fleetOnly) {
         // A Fire/EMS/transit name and nothing else: loop() uses it only from a
         // beacon / probe response (to silence that router), and once a second is plenty.
-        if (header.subtype != 0x08 && header.subtype != 0x05) { bump(mgmtFramesFiltered); return; }
+        // beacons / probe responses (its router silenced by its own name), and joins (a device
+        // naming the network to a router that may hide it, or have a derived address)
+        if (header.subtype != 0x08 && header.subtype != 0x05 && header.subtype != 0x00 && header.subtype != 0x02) {
+          bump(mgmtFramesFiltered);
+          return;
+        }
         if (!throttlePass(capThrottle, header.addr2, nowMs, 0xF1EE7000UL, FLEET_COALESCE_MS)) {
           bump(capCoalesced);
           return;
@@ -5528,6 +5558,7 @@ static void evaluateBleEvent(const BleEvent& event, uint32_t now) {
   s.tier      = (event.category == CAT_HIGH_CONF) ? TIER_HIGH
               : (event.category == CAT_LOW_CONF)  ? TIER_LOW : TIER_ECHO;
   s.needsSecond = event.soloCompany;
+  s.quiet     = isQuietMac(event.mac, false);   // a quiet-list entry for a fixed Bluetooth transmitter (MAYBE only)
   if (isKnownUnit(event.mac)) {              // confirmed before: POLICE, whatever matched
     s.tier        = TIER_HIGH;
     s.needsSecond = false;
@@ -5585,7 +5616,6 @@ static void bleEvaluateRaw(const uint8_t* le, bool isPublic, int8_t rssiIn,
   ev.category  = CAT_MINOR;
   ev.prefixIdx = 0xFF;
   bool matched = false;
-  bool wearableService = false;
 
   // For the mark log: first company ID / service UUID / name in this advert.
   Observation obs{};
@@ -5634,7 +5664,6 @@ static void bleEvaluateRaw(const uint8_t* le, bool isPublic, int8_t rssiIn,
         for (size_t i = 0; i + 1 < dataLen; i += 2) {
           const uint16_t uuid16 = static_cast<uint16_t>(data[i] | (data[i + 1] << 8));
           if (!obs.bleService) obs.bleService = uuid16;
-          if (uuid16 == BLE_WEARABLE_SERVICE) wearableService = true;
           bleCheckService(ev, matched, uuid16);
         }
         break;
@@ -5643,7 +5672,6 @@ static void bleEvaluateRaw(const uint8_t* le, bool isPublic, int8_t rssiIn,
         if (dataLen >= 2) {
           const uint16_t uuid16 = static_cast<uint16_t>(data[0] | (data[1] << 8));
           if (!obs.bleService) obs.bleService = uuid16;
-          if (uuid16 == BLE_WEARABLE_SERVICE) wearableService = true;
           if (uuid16 == BLE_REMOTE_ID_SERVICE && dataLen >= 3 && data[2] == REMOTE_ID_APP_CODE) {
             bump(bleRemoteIdHits);
             bleConsider(ev, matched, DRONE_LABEL, CAT_MINOR, REASON_DRONE);
@@ -5732,7 +5760,6 @@ static void bleEvaluateRaw(const uint8_t* le, bool isPublic, int8_t rssiIn,
       !(ev.prefixIdx != 0xFF && prefixTargets[ev.prefixIdx].category == CAT_HIGH_CONF)) {
     ev.soloCompany = true;
   }
-  (void)wearableService;   // still detected; no longer changes the tier
 
 #if ENABLE_MARK_LOG
   obs.detailLen = static_cast<uint8_t>((total < OBS_DETAIL_LEN) ? total : OBS_DETAIL_LEN);
@@ -5760,6 +5787,15 @@ static void bleEvaluateRaw(const uint8_t* le, bool isPublic, int8_t rssiIn,
   }
 #endif
 
+  // A known police unit (a public address on the server's list) whose advert this
+  // time matches no signature - devices take turns between adverts: it counts
+  // all the same (evaluateBleEvent makes it POLICE).
+  if (!matched && isPublic && watchListHasUnit(ev.mac)) {
+    matched = true;
+    ev.category  = CAT_LOW_CONF;
+    ev.label     = KNOWN_UNIT_LABEL;
+    ev.labelRank = LABEL_RANK_KNOWN;
+  }
   if (!matched) return;
 
   bump(bleMatches);
@@ -9342,7 +9378,8 @@ static void homeTick(uint32_t now) {
   if (!stoppedNow) stoppedSince = 0;
   else if (stoppedSince == 0) stoppedSince = now;
   const bool heardNow = haveSeen && (now - lastSeen) < HOME_GAP_MS;
-  const bool settled  = streak && (now - streakStart) >= HOME_SETTLE_MS;
+  const uint32_t settleMs = (now < HOME_BOOT_JOIN_MS && homeBeaconRssi >= HOME_JOIN_RSSI) ? 0 : HOME_SETTLE_MS;
+  const bool settled  = streak && (now - streakStart) >= settleMs;
   homePosLearn(now, heardNow ? homeBeaconRssi : -127);   // parked next to your Wi-Fi: this is home
 
   // Why it is not joining, written to the home log once each time the reason
@@ -10228,7 +10265,20 @@ void setup() {
   audioMuted = (muteMagic == MUTE_MAGIC) && (esp_reset_reason() == ESP_RST_SW);
   if (!audioMuted) muteMagic = 0;
   if (audioMuted) Console.println(F("[SND] still muted (3 taps = sound on)"));
-  audioPlay(JINGLE_BOOT, sizeof(JINGLE_BOOT) / sizeof(Note), AUDIO_PRIO_BOOT, millis());
+  // Start-up sound: ticks, not beeps, so it is quiet and nothing like an alert (an
+  // active buzzer has one volume; how long it sounds is what makes it loud). One =
+  // power-on, or a restart you asked for (an update, Exit). Two, half a second apart =
+  // it crashed, froze or lost power by itself. None after the board's own restart from
+  // home Wi-Fi back to listening (you drove off, or a join failed): that one comes
+  // while driving, and its old two beeps were taken for a MAYBE (Dec 24, 2026).
+  bool ownRestart = false;
+#if HOME_SYNC
+  ownRestart = (esp_reset_reason() == ESP_RST_SW) && (homeLockLeave || homeRetryAt != 0);
+#endif
+  if (!ownRestart) {
+    bootTick();
+    if (lastResetBad) { delay(BOOT_TICK_GAP_MS); bootTick(); }
+  }
 }
 
 // ============================================================

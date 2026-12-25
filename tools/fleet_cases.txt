@@ -87,6 +87,9 @@ H2H-Mobile                | fleet  | fleet  |
 WHUIS                     | fleet  | fleet  | business backup router
 WHMICROS                  | fleet  | fleet  |
 Burger Haven Backup       | fleet  | fleet  |
+OEMS Plumcase 2           | fleet  | fleet  | a "nothing" press on drive 204
+Club Demonstration Svcs   | fleet  | fleet  |
+H&R Block Guest           | fleet  | fleet  |
 # --- MAYBE equipment names (not police by name; the fleet words don't apply)
 DIRECT-AB12C_PJ-773       | maybe  | maybe  | Brother PocketJet ticket printer on Wi-Fi Direct
 DIRECT-XY9_PJ-883         | maybe  | maybe  |

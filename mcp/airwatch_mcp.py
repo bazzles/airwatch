@@ -248,8 +248,12 @@ def t_performance():
 
 def t_finder(limit=40, kind=None, min_places=1):
     f = get("api/finder")
-    c = [x for x in f["candidates"] if (not kind or x["type"] == kind) and x["places"] >= min_places]
+    c = [x for x in f["candidates"] if (not kind or x["type"] == kind) and x["own_places"] >= min_places]
     return {"police_sightings": f["police_snapshots"], "baseline": f["baseline_snapshots"], "candidates": c[:limit]}
+
+
+def t_backtest(kind, value, mode="exact"):
+    return get("api/backtest", kind=kind, value=value, mode=mode)
 
 
 def t_police(limit=10, candidates=10):
@@ -331,8 +335,16 @@ TOOLS = [
      "alerted, nothing police-type heard), how many \"nothing there\" presses came during an alert (usually why they are pressed: per-signature false alarms are in the scorecard), split by what was listening "
      "and by radio band, and time to alert from the full record (after the first recorded frame, not after "
      "coming into range). Counts from a few dozen presses: not a measured rate.", {}),
+    ("backtest", t_backtest, "Replay a proposed signature against everything logged before adding it: kind = a "
+     "signature_finder type (\"Network name\", \"Bluetooth service data\", ...) or \"Address\" (an address prefix, "
+     "6+ hex digits); value; mode exact / prefix / substring. Returns police sightings it was heard at (already "
+     "detected vs new catches), separate places (own = on a device that is not always at that place; here = heard "
+     "passing the same places without police), \"nothing there\" presses, background samples and full-record stays per hour - "
+     "what its alerts would have been.",
+     {"kind": {"type": "string"}, "value": {"type": "string"}, "mode": {"type": "string"}}),
     ("signature_finder", t_finder, "Details heard at police sightings far more than elsewhere: candidate new "
-     "signatures, with a suggested firmware line.",
+     "signatures, with a suggested firmware line. own_places = separate police places where it was on a device "
+     "that is not always there; here_hits of here_of = heard on drives past those places without police.",
      {"limit": INT, "kind": {"type": "string"}, "min_places": INT}),
     ("police_sightings", t_police, "Each time the owner saw police (presses within 2 min are one), with what "
      "was heard there ranked by how interesting it is.", {"limit": INT, "candidates": INT}),
