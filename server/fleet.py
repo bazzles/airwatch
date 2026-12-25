@@ -92,6 +92,8 @@ FLEET_RULES = [
 FLEET_EXCEPTIONS = ['FIREWALL', 'FIRESTONE', 'FIREFOX', 'FIREFLY', 'FIRETV', 'FIRE TV', 'FIRESTICK', 'FIRE STICK', 'FIREPLACE', 'FIRESIDE', 'CAMPFIRE', 'BONFIRE', 'SPITFIRE', 'FIREBIRD', 'FIREBALL', 'FIREHOUSE SUBS']
 # fleetProofSsidPatterns: LOW agency names a fleet word never silences
 FLEET_PROOF = ['SHERIFF', 'VSP', 'VASP', 'STATE_POL']
+# fireSearchPrefixes: a device searching for (or joining) one is the fire department's
+FIRE_SEARCH = ['HENRICOFIRE']
 MAX_LEN = 32
 _RANK = {"police": 0, "maybe": 1, "minor": 2}
 
@@ -159,6 +161,18 @@ def decide(name):
         if not sig:
             return "fleet", rule
     return (sig[2], sig[0]) if sig else ("none", None)
+
+
+def fire_search_name(name):
+    """isFireSearchName(): a fire department's own network."""
+    return (name or "")[:MAX_LEN].upper().startswith(tuple(FIRE_SEARCH))
+
+
+def beats_fleet(name):
+    """ssidBeatsFleet() of what the board makes of the name: a police signature or a police
+    agency's (Sheriff, State Police)."""
+    category, pattern = decide(name)
+    return category == "police" or pattern in FLEET_PROOF
 
 
 def word_continues(name, rule):

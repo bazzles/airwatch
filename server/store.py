@@ -2051,11 +2051,15 @@ class Store:
                 return e
             for a in c.execute(f"SELECT mac, drive, label, ssid, tier FROM alerts WHERE tier IN {BEEP_SQL}"):
                 dev(a["mac"], a["label"], a["ssid"], a["tier"])["drives"].setdefault(a["drive"], set())
-            for l in c.execute(f"SELECT mark_id, mac, label, ssid, tier FROM lines WHERE kind IN ('ALERT','EARLIER') "
+            for l in c.execute(f"SELECT mark_id, kind, mac, label, ssid, tier FROM lines WHERE kind IN ('ALERT','EARLIER') "
                                f"AND tier IN {BEEP_SQL} AND {SHOWN_SQL}"):
                 m = marks.get(l["mark_id"])
                 if m:
-                    dev(l["mac"], l["label"], l["ssid"], l["tier"])["drives"].setdefault(m["drive"], set()).add(m["kind"])
+                    said = dev(l["mac"], l["label"], l["ssid"], l["tier"])["drives"].setdefault(m["drive"], set())
+                    # "nothing there" is about what was alerting at the press, not
+                    # an alert that had ended before it (EARLIER)
+                    if not (m["kind"] == "false" and l["kind"] == "EARLIER"):
+                        said.add(m["kind"])
             alerting = []
             for e in by_mac.values():
                 if len(e["drives"]) < 2:
@@ -2473,6 +2477,33 @@ class Store:
         out.sort(key=lambda s: -len(s["days"]))
         return out[:max_spots]
 
+    def _fire_askers(self, c, macs):
+        """Those of macs that are a fire department's by what they searched for or joined,
+        as the board judges it (fireAsks, airwatch_track.h): their network, or a journal row
+        the board already silenced for it (quiet=fire), and never a police agency's network.
+        The board logs such a MAYBE as QUIET; a known unit is announced as POLICE, which
+        would lift that. This address only: the silence is the device's own."""
+        names, silenced = {}, set()
+        for part in _parts(macs):
+            q = _qs(part)
+            for r in c.execute(f"SELECT mac, asked, raw FROM alerts WHERE mac IN ({q})", part):
+                if r["asked"]:
+                    names.setdefault(r["mac"], set()).add(r["asked"])
+                raw = r["raw"] or ""
+                if "quiet=fire" in raw:      # no column for it; read the field, not the text
+                    d = logparse.cut_fields(raw[2:])[0] if logparse.cut_short(raw) else logparse.kv(raw[2:])
+                    if d.get("quiet") == "fire":
+                        silenced.add(r["mac"])
+            for table in ("lines", "seen"):
+                for r in c.execute(f"SELECT DISTINCT mac, ssid, frames, probes, joined FROM {table} "
+                                   f"WHERE kind = 'WIFI' AND mac IN ({q})", part):
+                    searched = wifi_names(r["ssid"], r["frames"], r["probes"], None, True)[1]
+                    joined = set((r["joined"] or "").split("|"))
+                    names.setdefault(r["mac"], set()).update(searched | joined)
+        return {m for m in set(names) | silenced
+                if (m in silenced or any(fleet.fire_search_name(n) for n in names.get(m, ())))
+                and not any(fleet.beats_fleet(n) for n in names.get(m, ()))}
+
     @cached
     def known_units(self, forget=(), moved_m=1609, max_units=16):
         """Known police units: one exact device that was alerting at an encounter
@@ -2488,7 +2519,9 @@ class Store:
         alert shown without sound (see SHOWN_SQL) is no evidence for itself, but
         is still a second device under the lead, and still weighs against at a
         "nothing there" press.
-        Never: a device silenced as Fire/EMS, one alerting at as many "nothing
+        Never: a device silenced as Fire/EMS, a fire department's laptop (the
+        journal says quiet=fire, or it searched for or joined their network, and
+        for no police agency's: _fire_askers), one alerting at as many "nothing
         there" encounters as confirmed ones (at the press, both, and both counted
         for the router: all its radios together), a changing
         (random) address, or one on the forget list. The board
@@ -2580,6 +2613,7 @@ class Store:
                     is_fleet[r["ssid"]] = fleet.decide(r["ssid"])[0] == "fleet"
                 if is_fleet[r["ssid"]]:
                     fleets.add(r["mac"])
+            fire = self._fire_askers(c, list(seen))
             q = ",".join("?" * len(seen))
             pts, last, latest, ssid = {}, {}, {}, {}
             for r in c.execute(f"SELECT mac, drive, time, tier, ended, ssid, lat, lon, from_lat, from_lon, to_lat, to_lon "
@@ -2609,7 +2643,7 @@ class Store:
                 "AND addr != 'public'", list(seen) * 2)}
         out = []
         for mac, mids in seen.items():
-            if (mac in bad or _or_radio(mac, fleets) or _or_radio(mac.upper(), forget)
+            if (mac in bad or mac in fire or _or_radio(mac, fleets) or _or_radio(mac.upper(), forget)
                     or ((is_random(mac) or mac in ble_random) and mac not in public_ble)):
                 continue
             p = pts.get(mac, [])
@@ -3149,10 +3183,12 @@ class Store:
                     e["moved"].append(a["moved"])
             # only lines that actually made a sound: silenced Fire/EMS and quiet routers
             # can't be a false alarm (or a confirmation)
-            for l in c.execute("SELECT mark_id, label, tier, why, src, best, rssi FROM lines WHERE kind IN ('ALERT','EARLIER') "
+            # A confirmation may be an alert that had ended just before the press
+            # (EARLIER, a late press); a false alarm only one still alerting at it
+            for l in c.execute("SELECT mark_id, kind, label, tier, why, src, best, rssi FROM lines WHERE kind IN ('ALERT','EARLIER') "
                                f"AND tier IN ('HIGH','LOW','ECHO') AND {SHOWN_SQL}"):
                 m = marks.get(l["mark_id"])
-                if m and m["kind"] in ("hit", "false"):
+                if m and (m["kind"] == "hit" or (m["kind"] == "false" and l["kind"] == "ALERT")):
                     e = row(l["label"], l["tier"], evidence(l["why"], l["src"], l["best"] if l["best"] is not None else l["rssi"]))
                     if enc[m["id"]] not in e[m["kind"]]:
                         e[m["kind"]].add(enc[m["id"]])      # one encounter, however many presses
