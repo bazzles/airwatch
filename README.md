@@ -864,6 +864,10 @@ The Bluetooth board's build is for the chip the main board last reported
 settings fixes it instead. A build for another chip is never sent, and each
 chip's build has its own files (`bt.bin` for the S3, `bt-c3.bin`, `bt-c6.bin`),
 so two cars with different Bluetooth boards do not replace each other's.
+Every chip's build that is on offer is rebuilt with each firmware change, not
+only the last reported one's, so a board of an earlier chip fitted again is
+never handed an old build (if that chip's build fails, none is offered until
+such a board reports).
 At home, after its own update check, the main board asks the receiver for
 each helper's newest build, downloads it into its PSRAM, checks the MD5 and
 sends it over the wires in 1 KB pieces, each one confirmed. The helper checks

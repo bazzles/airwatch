@@ -260,6 +260,87 @@ with tempfile.TemporaryDirectory() as d:
     assert get("/firmware?board=bt&chip=c3&have=old1.0a0a")[0] == 404      # none built for the C3 yet
     assert get("/firmware?board=bt&have=old1.0a0a")[1] == bt_s3            # an old main board: the S3's
 
+    # A chip's build that is kept while another chip is the one reported must not go
+    # stale: only the reported chip was built at each check, so a C3 build stayed at the
+    # commit it was made from, and a C3 board fitted again later (flashed with today's
+    # source) was handed that old build as the newest. The builder's own check, with git
+    # and the compiler replaced by stand-ins, in a folder of its own.
+    with tempfile.TemporaryDirectory() as _w:
+        _keep = {k: getattr(_bld, k) for k in ("OUT", "SRC", "BUILD", "SECRETS", "CARS", "run", "update_source", "log")}
+        _commit, _broken, _compiled = ["aaaaaaa"], set(), []
+        def _run(*cmd, cwd=None, timeout=0):
+            if cmd[:2] == ("git", "log"):
+                return _commit[0] if "--format=%h" in cmd else "a change"
+            if cmd[:2] == ("arduino-cli", "compile"):
+                fqbn, out_dir = cmd[cmd.index("--fqbn") + 1], cmd[cmd.index("--output-dir") + 1]
+                _compiled.append(fqbn)
+                if fqbn in _broken:
+                    raise RuntimeError("arduino-cli compile failed:\nerror: out of memory")
+                os.makedirs(out_dir, exist_ok=True)
+                with open(os.path.join(out_dir, os.path.basename(cmd[-1]) + ".ino.bin"), "wb") as f:
+                    f.write(b"\xe9" + f"{_commit[0]} {fqbn}".encode() * 20)
+            return ""
+        _bld.OUT, _bld.SRC, _bld.BUILD = (os.path.join(_w, n) for n in ("firmware", "src", "build"))
+        _bld.SECRETS, _bld.CARS = os.path.join(_w, "secrets.h"), os.path.join(_w, "cars")
+        _bld.run, _bld.update_source, _bld.log = _run, (lambda: None), (lambda m: None)
+        with open(_bld.SECRETS, "w") as f:
+            f.write('#define UPLOAD_URL "http://192.0.2.10:8077/upload"\n')
+        for _s in ("airwatch_v2", "airwatch_bt"):
+            os.makedirs(os.path.join(_bld.SRC, _s))
+        os.makedirs(_bld.OUT)
+        def _reported(chip):
+            with open(os.path.join(_bld.OUT, "board_bt.json"), "w") as f:
+                json.dump({"have": "x", "chip": chip}, f)
+        def _offer(name):                           # the build on offer under that name, its commit only
+            b = _bld.current_build(name)
+            return b and b.split(".")[0]
+        def _status():
+            with open(os.path.join(_bld.OUT, "status_bt.json")) as f:
+                st = json.load(f)
+            return st["result"], st["chip"]
+        _C3, _S3 = _bld.BT_CHIPS["c3"][0], _bld.BT_CHIPS["s3"][0]
+        try:
+            _reported("c3")                         # a C3 Bluetooth board is in use
+            assert _bld.check_once() is False
+            assert (_offer("bt"), _offer("bt-c3"), _offer("bt-c6")) == (None, "aaaaaaa", None)
+            _reported("s3")                         # it is swapped for an S3: the C3's build stays
+            assert _bld.check_once() is False
+            assert (_offer("bt"), _offer("bt-c3"), _offer("bt-c6")) == ("aaaaaaa", "aaaaaaa", None)
+            _commit[0] = "bbbbbbb"                  # a firmware commit: both builds on offer follow it,
+            del _compiled[:]
+            assert _bld.check_once() is False
+            assert (_offer("bt"), _offer("bt-c3"), _offer("bt-c6")) == ("bbbbbbb", "bbbbbbb", None), \
+                "the C3's build stayed at the earlier commit"
+            assert _compiled.index(_C3) < _compiled.index(_S3)      # the reported chip last:
+            assert _status() == ("built", "s3")                     # the page shows the board that is fitted
+            assert _bld.BT_CHIPS["c6"][0] not in _compiled          # a chip never used is not built
+            del _compiled[:]                        # nothing new: nothing compiled, the status still the S3's
+            assert _bld.check_once() is False and not _compiled and _status() == ("up to date", "s3")
+            _commit[0] = "ccccccc"                  # the next commit does not build for the C3:
+            _broken.add(_C3)
+            assert _bld.check_once() is True        # that counts as a failed build (tried again),
+            assert _offer("bt") == "ccccccc" and _status() == ("built", "s3")
+            assert not os.path.exists(os.path.join(_bld.OUT, "bt-c3.bin"))      # and the old C3 build is not left
+            assert not os.path.exists(os.path.join(_bld.OUT, "bt-c3.json"))     # to be handed out as the newest
+            del _compiled[:]                        # with no C3 build on offer it is not tried again
+            assert _bld.check_once() is False and not _compiled     # until a C3 board reports
+            _broken.clear()
+            _reported("c3")                         # which gets today's build, and the S3's stays current
+            assert _bld.check_once() is False
+            assert (_offer("bt"), _offer("bt-c3")) == ("ccccccc", "ccccccc") and _status() == ("built", "c3")
+            _commit[0] = "ddddddd"                  # the chip that IS reported failing keeps its previous
+            _broken.add(_C3)                        # build, as before: the board has nothing better
+            assert _bld.check_once() is True
+            assert (_offer("bt"), _offer("bt-c3")) == ("ddddddd", "ccccccc") and _status() == ("failed", "c3")
+            os.environ["AIRWATCH_BT_CHIP"] = "s3"   # the chip set by hand counts as the reported one
+            _commit[0] = "eeeeeee"
+            assert _bld.check_once() is True and _status() == ("built", "s3")
+            assert _offer("bt") == "eeeeeee" and not os.path.exists(os.path.join(_bld.OUT, "bt-c3.bin"))
+        finally:
+            os.environ.pop("AIRWATCH_BT_CHIP", None)
+            for k, v in _keep.items():
+                setattr(_bld, k, v)
+
     # Updates are signed, HMAC-SHA256 over a line saying what the image is for and then
     # the image: X-Sig with the token, and with AIRWATCH_UPDATE_KEY set also X-Sig-Key with
     # that key (a board built with UPDATE_KEY takes nothing without it; one built without
