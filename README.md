@@ -124,8 +124,9 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
   extra network on a derived address, is let go about three minutes after the
   fleet router was last heard, and a device using that extra network stays
   silenced with it for the same three minutes after either was last heard
-  there; a router that alerts as POLICE is never taken for a fleet router's
-  sibling, so the devices that use it are tracked like any other), and so
+  there; a router that alerts as POLICE is not taken for a fleet router's
+  extra network or serial-number neighbour on such a guess, so a device is
+  not silenced just for using it), and so
   are a few local fleets named from the owner's drives (ambulance reports,
   commercial vehicle fleets, and restaurant backup routers next to a place
   police were seen), labelled "Commercial fleet" or "Business router". A

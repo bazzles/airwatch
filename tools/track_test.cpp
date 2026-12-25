@@ -1090,6 +1090,30 @@ int main() {
       }
       check(restarts - before, 0, "... and it stays silenced, one encounter (it started a new one at every frame)");
       check(silencedAs(LAPTOP), NB, "... on the same guess");
+      reset();                               // 9f: a police name on the fleet router's own extra network: its laptop stays a rider of it
+      hear(FIRE, nullptr, "ENGINE-7", FLEET);
+      hear(FIRE_2, nullptr, "PD-Mobile", POLICE_NAME);
+      check(find(FIRE_2)->tier == POLICE && !find(FIRE_2)->suppressed, true,
+            "the fleet router's own extra network under a police name alerts as POLICE");
+      hear(LAPTOP, FIRE_2, nullptr);         // a sure tie: the same router
+      check(silencedAs(LAPTOP), NONE_, "a laptop that uses it is silenced, surely");
+      check(find(LAPTOP)->rider, true, "... as a rider");
+      check(memcmp(find(LAPTOP)->riderOf, FIRE_2, 6), 0,
+            "... of the network it used (it rode on its own address: no router behind it, so it was let go after the gap)");
+      bool quiet = true;
+      for (int s = 0; s < 40; ++s) {         // ten minutes of scans only, the fire engine in range
+        now += GAP / 2;
+        hear(FIRE, nullptr, "ENGINE-7", FLEET);
+        hear(FIRE_2, nullptr, "PD-Mobile", POLICE_NAME);
+        hear(LAPTOP, nullptr, nullptr);
+        quiet = quiet && silencedAs(LAPTOP) == NONE_;
+      }
+      check(quiet, true, "idle for ten minutes beside the fire engine: silenced throughout (it alerted after half a minute)");
+      check(restarts, 0, "... as one encounter");
+      check(find(FIRE_2)->tier == POLICE && !find(FIRE_2)->suppressed, true, "... beside the POLICE alert, untouched");
+      now += GAP;                            // the fire engine has gone: the rider is let go, as any rider
+      hear(LAPTOP, nullptr, nullptr);
+      check(alerting(LAPTOP), true, "the router gone for the gap: its rider alerts again");
     }
 
     reset();                                 // the fleet router out of range for half a minute

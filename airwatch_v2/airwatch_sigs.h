@@ -626,6 +626,14 @@ static inline bool fleetRiderTakesAlong(const D& rider, const D& other) {
 // silenced, so a rider of it would be let go at its next frame
 // (fleetRiderGone) and silenced again by the frame after, when the guess the
 // frame rides on is about another of its addresses.
+// Such an end is still taken when the frame has no other. That is a sure tie
+// only: a police name on the fleet router's own extra network (the same
+// address but for the first byte). No guess is taken for an address tracked as
+// POLICE, so a rider on a guess always has another end to ride on, and a sure
+// rider is not asked whether the address it used is silenced (fleetRiderGone).
+// With that end skipped outright the laptop rode on its own address, which no
+// fleet router stands behind: it was let go half a minute after its last data
+// frame and beeped at its next scan, with the fire engine still in range.
 template <class D>
 static inline void fleetMarkSilenced(D* cache, size_t n, D& d, bool ownFleetName, const uint8_t addr2[6],
                                      const uint8_t addr1[6], const uint8_t addr3[6], uint32_t now, uint32_t gapMs,
@@ -638,12 +646,19 @@ static inline void fleetMarkSilenced(D* cache, size_t n, D& d, bool ownFleetName
     d.riderTiedAt = now;
     memcpy(d.riderOf, d.mac, 6);                         // (its own address: no router found)
     const uint8_t* const ends[3] = {addr2, addr1, addr3};
+    const uint8_t* policeEnd = nullptr;
+    const uint8_t* router    = nullptr;
     for (const uint8_t* e : ends) {
       if (fleetRouterSlot(cache, n, e, now, gapMs) < 0) continue;
-      if (fleetTrackedAsPolice(cache, n, e, now, gapMs, policeTier)) continue;   // (never silenced: nobody rides on it)
-      memcpy(d.riderOf, e, 6);
+      if (fleetTrackedAsPolice(cache, n, e, now, gapMs, policeTier)) {
+        if (!policeEnd) policeEnd = e;                     // (only if the frame has no other: see above)
+        continue;
+      }
+      router = e;
       break;
     }
+    if (!router) router = policeEnd;
+    if (router) memcpy(d.riderOf, router, 6);
   }
   if (!goesQuietNow) return;
   for (size_t i = 0; i < n; ++i) {
