@@ -76,6 +76,12 @@ int main() {
   check(parseDriveMap("241 241 1", was, now, low), 0, "no change is no change, with a range too");
   check(parseDriveMap("", was, now, low), 0, "an empty file, with a range too");
   check(parseDriveMap(nullptr, was, now, low), 0, "no text, with a range too");
+  // The change is forgotten only when nothing under the old number is left.
+  check(driveAllSent(true, false, false, false), 1, "everything went");
+  check(driveAllSent(false, false, false, false), 0, "a main log did not go");
+  check(driveAllSent(true, true, false, false), 0, "the full record is still on the board");
+  check(driveAllSent(true, false, true, false), 0, "the crash history or home log did not go (or could not be set aside)");
+  check(driveAllSent(true, false, false, true), 0, "a copy of either is still waiting");
   if (wrong) { std::printf("%d wrong\n", wrong); return 1; }
   std::printf("drive number: a new or erased board carries on after the receiver's last drive; every case right\n");
   return 0;
