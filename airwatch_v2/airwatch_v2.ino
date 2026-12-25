@@ -6180,6 +6180,33 @@ static void linkHealthPrint(Print& f, const LinkPeer& p, const char* tag, uint32
   }
 }
 
+// A build sent to a helper is on trial until its HELLOs show how it went
+// (linkTrialSays in airwatch_link.h): only then is it installed, or bad.
+// Called for each new HELLO (linkTick) and, with the last HELLO heard, before
+// an update check says what the helper has (linkUpdateOne): that check runs
+// in a stretch where linkTick does not. Loop task only.
+static void linkTrialSettleOne(LinkPeer& peer, const LinkHello& h, uint32_t now) {
+  char sent[LINK_BUILD_LEN];
+  strlcpy(sent, peer.trial, sizeof(sent));
+  const LinkTrial trial = linkTrialSettle(peer.trial, peer.bad, h);
+  if (trial == LINK_TRIAL_WAIT) return;
+  linkSaveBad(peer);
+  linkSaveTrial(peer);
+  char note[22];
+  snprintf(note, sizeof(note), "%s board", peer.role == LINK_ROLE_BT ? "BT" : "5G");
+  if (trial == LINK_TRIAL_KEPT) {
+    Console.printf("[LINK] %s board now runs %s (up %lu s with it)\n", peer.name, sent,
+                   static_cast<unsigned long>(h.uptimeMs / 1000UL));
+    showNotice("UPDATED", note, now);
+  } else {
+    Console.printf("[LINK] %s board did not keep build %s (it crashed there, or never heard this board): "
+                   "it is back on %.23s, and %s is skipped until a newer one\n",
+                   peer.name, sent, h.build, sent);
+    showNotice("UPDATE FAIL", note, now);
+  }
+  peer.tell = true;
+}
+
 static void linkTick(uint32_t now) {
   static uint32_t lastTick = 0, lastConfig = 0;
   // Every 5 s; a new 5 GHz focus at once (at most every 100 ms) and every
@@ -6218,29 +6245,7 @@ static void linkTick(uint32_t now) {
                        h.rolledBack ? " - it undid an update that crashed" : "");
       }
       if (h.proto == LINK_PROTO) linkSendConfig();   // a fresh start: settings at once
-      // A build sent to it is on trial until its HELLOs show how it went
-      // (linkTrialSays in airwatch_link.h): only then is it installed, or bad.
-      const LinkTrial trial = linkTrialSays(peer->trial, h);
-      if (trial != LINK_TRIAL_WAIT) {
-        char note[22];
-        snprintf(note, sizeof(note), "%s board", peer->role == LINK_ROLE_BT ? "BT" : "5G");
-        if (trial == LINK_TRIAL_KEPT) {
-          Console.printf("[LINK] %s board now runs %s (up %lu s with it)\n", peer->name, peer->trial,
-                         static_cast<unsigned long>(h.uptimeMs / 1000UL));
-          if (peer->bad[0]) { peer->bad[0] = '\0'; linkSaveBad(*peer); }
-          showNotice("UPDATED", note, now);
-        } else {
-          strlcpy(peer->bad, peer->trial, sizeof(peer->bad));
-          linkSaveBad(*peer);
-          Console.printf("[LINK] %s board did not keep build %s (it crashed there, or never heard this board): "
-                         "it is back on %.23s, and %s is skipped until a newer one\n",
-                         peer->name, peer->trial, h.build, peer->trial);
-          showNotice("UPDATE FAIL", note, now);
-        }
-        peer->trial[0] = '\0';
-        linkSaveTrial(*peer);
-        peer->tell = true;
-      }
+      linkTrialSettleOne(*peer, h, now);
     }
     if (up != peer->up) {
       peer->up = up;
@@ -9089,12 +9094,18 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
   if (!receiverReachable()) return;
   if (!peer.lastAt || static_cast<int32_t>(millis() - peer.lastAt) > static_cast<int32_t>(LINK_DOWN_MS)) return;
   char have[24];
+  LinkHello said;
   portENTER_CRITICAL(&linkMux);
-  strlcpy(have, peer.hello.build, sizeof(have));
-  const uint8_t proto = peer.hello.proto;
-  const uint8_t chip = peer.hello.chip;
+  said = peer.hello;
   portEXIT_CRITICAL(&linkMux);
+  strlcpy(have, said.build, sizeof(have));
+  const uint8_t proto = said.proto;
+  const uint8_t chip = said.chip;
   if (!have[0]) return;                         // no hello yet
+  // A trial this HELLO already settles is settled before the receiver is
+  // asked: the loop has not run since the join, and a helper back on its old
+  // build would be sent the build it just dropped (linkTrialSettle).
+  linkTrialSettleOne(peer, said, millis());
   (void)proto;                                  // an older link version is exactly what an update fixes
   peer.tell = false;                            // this check says what it runs and what it would not keep
   String url = serverUrl("/firmware?board=");

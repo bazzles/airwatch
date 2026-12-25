@@ -251,6 +251,30 @@ inline LinkTrial linkTrialSays(const char* sent, const LinkHello& h) {
   if (strncmp(sent, h.build, sizeof(h.build)) != 0) return LINK_TRIAL_FAILED;
   return h.uptimeMs >= LINK_TRIAL_KEPT_MS ? LINK_TRIAL_KEPT : LINK_TRIAL_WAIT;
 }
+// Settles a trial from one HELLO, for everything that acts on what the helper
+// "has": the loop's look at each new HELLO, and the update check on arrival
+// home. That check runs inside one long blocking stretch (upload, quiet list,
+// this board's own update, up to 12 s of waiting for the helper to speak) in
+// which the loop sees no HELLO at all. A helper that had gone back to its old
+// build by then was asked about as "has the old one, nothing bad", and the
+// receiver sent the failed build once more. So the check settles first too.
+// trial, bad: the helper's build on trial and its skipped build, both
+// LINK_BUILD_LEN bytes. Kept: nothing is skipped any more. Failed: the build
+// on trial is the skipped one. Either way the trial is over (trial = "").
+// Waiting: nothing is touched.
+constexpr size_t LINK_BUILD_LEN = 24;
+inline LinkTrial linkTrialSettle(char* trial, char* bad, const LinkHello& h) {
+  const LinkTrial says = linkTrialSays(trial, h);
+  if (says == LINK_TRIAL_WAIT) return says;
+  if (says == LINK_TRIAL_KEPT) {
+    bad[0] = '\0';
+  } else {
+    strncpy(bad, trial, LINK_BUILD_LEN - 1);
+    bad[LINK_BUILD_LEN - 1] = '\0';
+  }
+  trial[0] = '\0';
+  return says;
+}
 
 // CRC-16/CCITT-FALSE, a byte at a time from a 512-byte table (built by the
 // compiler, kept in flash): ~6x faster than bit by bit at 2 Mbaud.

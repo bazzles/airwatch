@@ -195,6 +195,32 @@ static int trial() {
   LinkHello full = hello(sent, LINK_TRIAL_KEPT_MS, 0);
   memset(full.build, 'x', sizeof(full.build));
   if (linkTrialSays(sent, full) != LINK_TRIAL_FAILED) ok = false;
+  // 7. The arrival check. The helper went back while the main board was not
+  // looking (it was restarting, or uploading), and the check is the first to
+  // see the old build's HELLO: what it then tells the receiver as skipped is
+  // the build on trial, so that build is not sent again. The trial is over.
+  {
+    char tr[LINK_BUILD_LEN], bad[LINK_BUILD_LEN] = "";
+    snprintf(tr, sizeof(tr), "%s", sent);
+    if (linkTrialSettle(tr, bad, hello(old, 4000, 1)) != LINK_TRIAL_FAILED || strcmp(bad, sent) != 0 || tr[0]) {
+      printf("trial: the arrival check would ask with bad=\"%s\" and get %s again\n", bad, sent); ok = false;
+    }
+    // ... and a later HELLO of the old build changes nothing more.
+    if (linkTrialSettle(tr, bad, hello(old, 14000, 1)) != LINK_TRIAL_WAIT || strcmp(bad, sent) != 0) ok = false;
+    // Still too early to say: the check goes out as before, both left alone.
+    char bad2[LINK_BUILD_LEN] = "2611150800-older";
+    snprintf(tr, sizeof(tr), "%s", sent);
+    if (linkTrialSettle(tr, bad2, hello(sent, 60000, 0)) != LINK_TRIAL_WAIT || strcmp(tr, sent) != 0 ||
+        strcmp(bad2, "2611150800-older") != 0) { printf("trial: an open trial was touched\n"); ok = false; }
+    // Kept: the earlier skipped build is forgotten, as when the loop settles it.
+    if (linkTrialSettle(tr, bad2, hello(sent, LINK_TRIAL_KEPT_MS, 0)) != LINK_TRIAL_KEPT || bad2[0] || tr[0]) {
+      printf("trial: a kept build left a trial or a skipped build behind\n"); ok = false;
+    }
+    // A name that fills the field (23 characters) is copied whole and ended.
+    char longTr[LINK_BUILD_LEN] = "2612241200-abcdefghijkl", bad3[LINK_BUILD_LEN];
+    memset(bad3, 'x', sizeof(bad3));
+    if (linkTrialSettle(longTr, bad3, hello(old, 0, 0)) != LINK_TRIAL_FAILED || strcmp(bad3, "2612241200-abcdefghijkl") != 0) ok = false;
+  }
   if (!ok) { printf("build on trial wrong\n"); return 1; }
   printf("build on trial: a HELLO before a crash settles nothing, the old build back fails it, 190 s up keeps it\n");
   return 0;
