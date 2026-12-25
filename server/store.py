@@ -1673,6 +1673,8 @@ class Store:
         return out                               # every drive, newest first: drops() shows 30 of each car
 
     def marks(self):
+        """Every mark, newest first by time: by drive number all of a second car's came above the first's."""
+        when = self.drive_when()
         with self.db() as c:
             out = []
             alerts, notes = {}, {}
@@ -1686,7 +1688,8 @@ class Store:
                 alerts.setdefault(d.pop("mark_id"), []).append(d)
             for n in c.execute("SELECT drive, mark, saw, text FROM notes ORDER BY rowid"):
                 notes.setdefault((n["drive"], n["mark"]), []).append({"saw": n["saw"], "text": n["text"]})
-            for m in reversed(self._marks(c)):
+            for m in sorted(self._marks(c), reverse=True,
+                            key=lambda m: newest_key(when, m["time"], m["drive"], m["mark"])):
                 m.pop("header", None)
                 m["alert_lines"] = alerts.get(m["id"], [])
                 m["notes"] = notes.get((m["drive"], m["mark"]), [])
