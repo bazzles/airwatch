@@ -5069,7 +5069,9 @@ static void wifiCapture(const uint8_t* payload, uint16_t sigLen, wifi_promiscuou
           bump(mgmtFramesFiltered);
           return;
         }
-        if (!throttlePass(capThrottle, header.addr2, nowMs, 0xF1EE7000UL, FLEET_COALESCE_MS)) {
+        // (not a join request: fleetNameCoalesces, airwatch_sigs.h)
+        if (fleetNameCoalesces(header.subtype) &&
+            !throttlePass(capThrottle, header.addr2, nowMs, 0xF1EE7000UL, FLEET_COALESCE_MS)) {
           bump(capCoalesced);
           return;
         }
