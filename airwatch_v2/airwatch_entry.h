@@ -10,7 +10,10 @@
 // The marks live in RTC memory (kept over a restart, random after a power cut).
 // No Arduino here: tools/entry_test.cpp runs it on a PC.
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
 constexpr uint32_t WEB_ACTIVE_MAGIC = 0x3EBACE00UL;   // joining, or the web page is up
 constexpr uint32_t WEB_SAVING_MAGIC = 0x3EBA5A7EUL;   // closing the full record on the way in
@@ -80,4 +83,47 @@ struct EntryAway {
 inline bool entryIsNewArrival(bool retrying, uint32_t tries, bool inSave) {
   if (!retrying || tries == 0) return true;
   return inSave && tries == 1;
+}
+
+// A new build is kept once the receiver has answered it at home. Which answers
+// count: 200 and 204, and 404 (a receiver too old to know the question, but it
+// is the receiver's program answering). No answer at all (below 0), a refused
+// token (403) or an error does not: a wrong address or token must still send
+// the build back. Every request of an arrival is held to this, not only the
+// update check and a confirmed upload: a start at home has nothing to upload,
+// and a build with updates switched off (testing your own) has no update check,
+// so it was sent back on its 4th arrival with the receiver answering each time.
+inline bool entryAnswerProvesHome(int code) {
+  return code == 200 || code == 204 || code == 404;
+}
+
+// Whose are the trial notes in flash (on trial for crashes, still to reach
+// home, and their counts)? They said nothing about which firmware they were
+// for, and flashing over USB leaves them in place: the USB build took over the
+// counts of the build before it and could be switched away on its first
+// arrival home. The image now says which it is (the first bytes of the
+// checksum in its header, as hex), written down at the first start after an
+// update was installed (the installer removes the old note).
+//   onTrial  either note is set
+//   noted    the image written down ("" = none yet)
+//   mine     the running image ("" = could not be read: left as they are)
+constexpr size_t ENTRY_IMAGE_TEXT = 17;      // 16 hex digits and the end
+enum TrialNotes : uint8_t {
+  TRIAL_NOTES_MINE = 0,    // nothing on trial, or this image's own notes: go on
+  TRIAL_NOTES_NEW,         // the first start after an install: write this image down
+  TRIAL_NOTES_OTHERS,      // another image's: drop them, nothing is on trial
+};
+inline TrialNotes entryTrialNotes(bool onTrial, const char* noted, const char* mine) {
+  if (!onTrial || !mine || !mine[0]) return TRIAL_NOTES_MINE;
+  if (!noted || !noted[0]) return TRIAL_NOTES_NEW;
+  return strcmp(noted, mine) == 0 ? TRIAL_NOTES_MINE : TRIAL_NOTES_OTHERS;
+}
+// The image's name for that note: its first 8 checksum bytes as hex. "" when
+// there is no checksum (all zero), which entryTrialNotes reads as "not known".
+inline void entryImageText(char out[ENTRY_IMAGE_TEXT], const uint8_t* sum, size_t len) {
+  out[0] = '\0';
+  bool any = false;
+  for (size_t i = 0; sum && i < len; ++i) any = any || sum[i] != 0;
+  if (!any || len < 8) return;
+  for (size_t i = 0; i < 8; ++i) snprintf(out + 2 * i, 3, "%02x", static_cast<unsigned>(sum[i]));
 }
