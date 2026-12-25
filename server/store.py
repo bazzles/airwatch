@@ -827,15 +827,27 @@ class Store:
         self.vendors = vendors
         self.log = log
         self.lock = threading.Lock()
-        v = None
+        v, damaged = None, ""
         if os.path.exists(self.path):
             c = sqlite3.connect(self.path)
             try:
                 v = c.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
             except sqlite3.OperationalError:
                 pass
+            except sqlite3.DatabaseError as e:
+                # A damaged index ("file is not a database", "database disk image is
+                # malformed"): this stopped the receiver at every start, with the boards
+                # unable to upload, although everything in it comes from the uploads.
+                # Rebuilt like a missing one. (Locked, unreadable or a disk error is an
+                # OperationalError, caught above: that index may be healthy and is kept.)
+                damaged = str(e)
             finally:
                 c.close()
+            if damaged:
+                for suffix in ("", "-wal", "-shm"):
+                    if os.path.exists(self.path + suffix):
+                        os.remove(self.path + suffix)
+                log(f"index: {os.path.basename(self.path)} is damaged ({damaged}), rebuilding from the uploads")
             if v and int(v[0]) != SCHEMA_VERSION:   # older layout: rebuild from the raw files
                 for suffix in ("", "-wal", "-shm"):   # WAL sidecars must go with it
                     if os.path.exists(self.path + suffix):
@@ -1201,8 +1213,15 @@ class Store:
         out.sort(key=lambda e: (not e["silenced"], not e["word_continues"], -e["drives"], e["name"]))
         return out[:300]
 
-    @cached
     def drops(self):
+        """The newest 30 drives of each car (the Board tab), from _drops_all()."""
+        rows = {}
+        for e in self._drops_all():
+            rows.setdefault(e["drive"] // CAR_SPAN, []).append(e)
+        return [e for car in sorted(rows, reverse=True) for e in rows[car][:30]]
+
+    @cached
+    def _drops_all(self):
         """Per drive, the highest drop counters any mark or sample header
         reported (they count up from power-on): target frames lost (drops,
         ble_drops) and background observations lost (obs_dropped). Three-board
@@ -1301,10 +1320,7 @@ class Store:
             del e["queues"]
             out.append(e)
         out.sort(key=lambda e: -e["drive"])
-        rows = {}                                # the newest 30 of each car
-        for e in out:
-            rows.setdefault(e["drive"] // CAR_SPAN, []).append(e)
-        return [e for car in sorted(rows, reverse=True) for e in rows[car][:30]]
+        return out                               # every drive, newest first: drops() shows 30 of each car
 
     def marks(self):
         with self.db() as c:
@@ -1329,7 +1345,9 @@ class Store:
             if not m:
                 return None
             m = dict(m)
-            saw = self._saw(c).get((m["drive"], m["mark"]), m["saw"])
+            # a correction is for a mark: the background sample with the same number in
+            # that drive (they count separately) was shown as the corrected police press
+            saw = m["saw"] if m["saw"] == "AUTO" else self._saw(c).get((m["drive"], m["mark"]), m["saw"])
             m["saw_effective"], m["kind"] = saw, self._kind(saw, m["type"])
             # how often each transmitter was heard in other marks: rare = interesting
             seen_elsewhere = {r["mac"]: r["n"] for r in c.execute(
@@ -1352,6 +1370,8 @@ class Store:
             m["lines"] = lines
             m["notes"] = [dict(n) for n in c.execute(
                 "SELECT saw, text FROM notes WHERE drive=? AND mark=? ORDER BY rowid", (m["drive"], m["mark"]))]
+            if m["saw"] == "AUTO":
+                m["notes"] = []                   # those are the notes of the mark with this number
             self._mark_context(c, m, lines)
             return m
 
@@ -1557,7 +1577,8 @@ class Store:
                                "JOIN marks m ON m.id = l.mark_id WHERE l.mac=? ORDER BY m.time", (mac,)):
                 r = _decode(dict(r))
                 r.pop("raw", None)
-                r["m_saw"] = saw.get((r["m_drive"], r["m_mark"]), r["m_saw"])
+                if r["m_saw"] != "AUTO":          # a sample is not the mark of the same number (see mark())
+                    r["m_saw"] = saw.get((r["m_drive"], r["m_mark"]), r["m_saw"])
                 heard.append(r)
         for a in alerts:
             a.pop("raw", None)
@@ -1674,6 +1695,26 @@ class Store:
             sightings.sort(key=lambda e: (len(e["other_drives"]), -e["places"]))
             return {"alerting": alerting[:100], "sightings": sightings[:200],
                     "police_drive_count": len({marks[i]["drive"] for i in police_ids})}
+
+    def police_near(self, mac, lat, lon, police_spot_m=500):
+        """Before an address is quieted at lat, lon: was it (or another radio of the
+        same router) heard at a mark you answered POLICE, or is that spot within
+        police_spot_m of one? fixed() says so only for a device that alerted on two
+        drives or more, and measures from the device's average position: one that
+        had alerted on a single drive, at your own police press, was quieted right
+        there with no warning. The same police marks as fixed() (corrections count)."""
+        mac = (mac or "").upper()
+        with self.db() as c:
+            saw = self._saw(c)
+            police = [r for r in c.execute("SELECT id, drive, mark, saw, lat, lon FROM marks WHERE saw IS NOT 'AUTO'")
+                      if saw.get((r["drive"], r["mark"]), r["saw"]) == "POLICE"]
+            if any(r["lat"] is not None and dist_m(lat, lon, r["lat"], r["lon"]) <= police_spot_m for r in police):
+                return True
+            for part in _parts(sorted(r["id"] for r in police)):
+                for r in c.execute(f"SELECT DISTINCT mac FROM lines WHERE mark_id IN ({','.join('?' * len(part))})", part):
+                    if r[0] == mac or mac_siblings(r[0], mac):
+                        return True
+        return False
 
     @cached
     def fixed(self, radius_m=300, min_drives=3, police_spot_m=500):
@@ -2009,9 +2050,18 @@ class Store:
                     ssid[r["mac"]] = r["ssid"]
             public_ble = {r["mac"] for r in c.execute(f"SELECT DISTINCT mac FROM lines WHERE mac IN ({q}) AND kind='BLE' "
                                                       "AND addr='public'", list(seen))}
+            # A Bluetooth random address is marked by addr= in the log, not by the Wi-Fi
+            # "locally administered" bit is_random() tests: half of them passed as fixed
+            # addresses and one that led a single police press became a known unit, though
+            # it changes and is never heard again. Heard over Bluetooth and never logged
+            # as a public address: a changing one.
+            ble_random = {r["mac"] for r in c.execute(
+                f"SELECT DISTINCT mac FROM lines WHERE mac IN ({q}) AND ((kind='BLE' AND addr IS NOT NULL "
+                "AND addr != 'public') OR (kind IN ('ALERT','EARLIER') AND src='BLE')) "
+                f"UNION SELECT DISTINCT mac FROM alerts WHERE mac IN ({q}) AND src='BLE'", list(seen) * 2)}
         out = []
         for mac, mids in seen.items():
-            if mac in bad or mac.upper() in forget or (is_random(mac) and mac not in public_ble):
+            if mac in bad or mac.upper() in forget or ((is_random(mac) or mac in ble_random) and mac not in public_ble):
                 continue
             p = pts.get(mac, [])
             span = _span_m(p, moved_m) if len(p) > 1 else 0
@@ -2343,7 +2393,10 @@ class Store:
         helper boards, or the main board alone) and, for hits, by the radio the
         alert came on. From the full record: how long after a device was first heard
         it alerted. Counts, not a probability: misses are only known where you pressed."""
-        health = {r["drive"]: r for r in self.drops()}
+        # Every drive's capture health, not the Board tab's newest 30 of each car:
+        # with those, an older drive read as "unknown (older firmware)" and a miss
+        # while a helper board was down as "nothing police-type heard".
+        health = {r["drive"]: r for r in self._drops_all()}
 
         def setup(drive):
             h = health.get(drive)
@@ -3055,8 +3108,10 @@ class Store:
 
     def export(self, drives):
         """One text file for Claude: the raw lines of the chosen drives, with vendor names added."""
-        drives = sorted(set(drives))
-        q = ",".join("?" * len(drives))
+        drives = sorted({int(d) for d in drives})
+        # the numbers themselves, not one "?" each: an older SQLite takes 999 of
+        # those in a query, and an export may be of every drive there is
+        q = ",".join(map(str, drives))
         with self.db() as c:
             saw = self._saw(c)
             out = ["# AirWatch export for analysis",
@@ -3068,7 +3123,7 @@ class Store:
                    "# Times in the lines are UTC (ending in Z) from GPS. The owner reads everything in US Eastern",
                    "# time (EST, UTC-5; EDT, UTC-4 in summer): please give times in Eastern.", ""]
             for m in c.execute(f"SELECT * FROM marks WHERE drive IN ({q}) AND saw IS NOT 'AUTO' "
-                               "ORDER BY time, drive, mark", drives):
+                               "ORDER BY time, drive, mark"):
                 eff = saw.get((m["drive"], m["mark"]))
                 out.append(m["header"] + (f"   # corrected: saw={eff}" if eff and eff != m["saw"] else ""))
                 if bad_ie_trailer(m["header"]):
@@ -3080,7 +3135,7 @@ class Store:
                 for n in c.execute("SELECT raw FROM notes WHERE drive=? AND mark=?", (m["drive"], m["mark"])):
                     out.append(n["raw"])
                 out.append("")
-            alerts = list(c.execute(f"SELECT raw, mac FROM alerts WHERE drive IN ({q}) ORDER BY time, up", drives))
+            alerts = list(c.execute(f"SELECT raw, mac FROM alerts WHERE drive IN ({q}) ORDER BY time, up"))
             if alerts:
                 out.append("# ---- alert journal ----")
                 for a in alerts:
@@ -3095,7 +3150,7 @@ class Store:
             rows = []
             for day in sorted(d for d in os.listdir(self.data) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)):
                 for fn in sorted(os.listdir(os.path.join(self.data, day))):
-                    if fn.endswith(f"_{kind}.log"):
+                    if re.search(rf"_{kind}(?:_\d+)?\.log$", fn):      # also the second one of a second (_2.log)
                         with open(os.path.join(self.data, day, fn), encoding="utf-8", errors="replace") as f:
                             for line in f.read().splitlines():
                                 m = re.match(r"drive=(\d+)", line)
