@@ -74,6 +74,18 @@ static uint32_t driveRangeNow(uint32_t next, uint32_t was, uint32_t low) {
   return next + (was - driveRangeLow(low, was));
 }
 
+// Whether an arrival's uploads left nothing on the board under an old drive
+// number, so the change above can be forgotten and "low" moved up to this drive.
+//  mainSent: marks, alerts, samples and, if it was tried, the full record went.
+//  seenLeft: the full record is still on the board.
+//  sideFailed: the crash history or the home log did not go. They are sent last
+//    and on their own (no "UPLOAD FAIL" for them), so mainSent says nothing
+//    about them: forgetting the change then filed their lines with old drives.
+//  sidePending: a copy of either, set aside to be sent, is still there.
+static bool driveAllSent(bool mainSent, bool seenLeft, bool sideFailed, bool sidePending) {
+  return mainSent && !seenLeft && !sideFailed && !sidePending;
+}
+
 // The saved change with its range: "<was> <now> <low>". A file from before
 // ranges ("<was> <now>"), or a low that does not fit, is that one drive only.
 static bool parseDriveMap(const char* text, uint32_t& was, uint32_t& now, uint32_t& low) {

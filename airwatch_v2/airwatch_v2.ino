@@ -8686,13 +8686,19 @@ static bool uploadOnArrival(uint32_t now) {
   if (ok && !uploadSeen && seenLeft)
     Console.println(F("[UPLOAD] seen: the receiver is too old for the full record - kept on the board; update the receiver"));
   // Crash / brownout history: on its own, so a receiver too old to accept it
-  // never makes the main upload look failed.
+  // never makes the main upload look failed. Its lines can still hold the old
+  // drive number, so one that does not go keeps the renumbering (driveAllSent).
+  bool sideFailed = false;
   for (int pass = 0; pass < 2 && ok; ++pass)
-    if (!uploadLog(RESET_LOG_PATH, RESETS_PENDING_PATH, "resets")) break;
+    if (!uploadLog(RESET_LOG_PATH, RESETS_PENDING_PATH, "resets")) { sideFailed = true; break; }
   for (int pass = 0; pass < 2 && ok; ++pass)
-    if (!uploadLog(HOME_LOG_PATH, HOME_LOG_PENDING_PATH, "homelog")) break;
-  if (ok && !seenLeft) driveMapClear();   // nothing under the old drive number is left on the board
-  if (ok && !seenLeft) driveLowSet(bootCount);   // ... or from any drive before this one
+    if (!uploadLog(HOME_LOG_PATH, HOME_LOG_PENDING_PATH, "homelog")) { sideFailed = true; break; }
+  // Not the live home log: new lines, under the new number, can land at any time.
+  if (driveAllSent(ok, seenLeft, sideFailed,
+                   LittleFS.exists(RESETS_PENDING_PATH) || LittleFS.exists(HOME_LOG_PENDING_PATH))) {
+    driveMapClear();          // nothing under the old drive number is left on the board
+    driveLowSet(bootCount);   // ... or from any drive before this one
+  }
   markLogRefreshUsage();
   showNotice(ok ? "UPLOADED" : "UPLOAD FAIL",
              !ok ? "kept, retry next time" : seenLeft ? "full record kept" : "logs cleared", millis());
