@@ -58,6 +58,8 @@ wps "AXON-FLEET" -> Axon System HW HIGH
 wps "JAXONS-LAPTOP" -> -
 wps "BROTHER PJ-773" -> PocketJet printer LOW
 wps "PJ-883" -> PocketJet printer LOW
+wps "PANASONIC" -> -
+wps "PANASONIC TOUGHBOOK 33" -> Panasonic Toughbook HIGH
 # a home cable modem's WPS block: its "Motorola" fields don't match (model, device name)
 modem "SBG6700AC" "" -> yes
 modem "SBG6900AC" "Motorola" -> yes
@@ -84,6 +86,7 @@ ble "WATCHGUARD AXON" -> Axon BLE HIGH
 ble "" -> -
 
 # --- sibling radios (quiet routers, known units, fleet suppression) ---
+siblings 00:30:44:C7:5D:C0 00:30:44:C7:5D:C1 -> yes
 siblings 00:30:44:12:34:56 00:30:44:12:34:57 -> yes
 siblings 00:30:44:12:34:56 00:30:44:12:34:5D -> yes
 siblings 00:30:44:12:34:56 00:30:44:12:34:5E -> no
