@@ -719,8 +719,13 @@ let viewSeq=0;
 // not in the functions: those are made again each time their tab is drawn.
 let btSeq=0,seenSeq=0;
 async function driveView(arg){
-  const el=$("#drives"),my=++viewSeq;driveOpen=arg||null;try{const {ds}=await driveData();
+  const el=$("#drives"),my=++viewSeq;driveOpen=arg||null;try{let {ds}=await driveData();
   if(my!==viewSeq)return;
+  // Home and the other views fetch afresh, so they link to drives that came in after this list
+  // did: look once more before saying "not found". The car list too: it can be a new car's first.
+  if(arg&&!ds.some(d=>d.drive===+arg)){
+    await get("api/cars").then(c=>{CARS=c}).catch(()=>{});if(my!==viewSeq)return;
+    DRV=null;({ds}=await driveData());if(my!==viewSeq)return}
   if(arg){const {j,ms,dr}=await driveOne(+arg);if(my!==viewSeq)return;return driveDetail(+arg,ds,j,ms,dr)}
   const newest=ds.length?ds[0].drive:0,sm=seenMap(),seen=Object.keys(sm).length;
   el.innerHTML=`<div class="card"><b>Find a device in the full record</b> <span class="msg">every drive: a whole address, its first bytes (one maker, e.g. 00:30:44), or part of a network / Bluetooth name</span><br>
