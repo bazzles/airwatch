@@ -290,7 +290,9 @@ async home(){
   // Drives and Marks are drawn once, and what follows links to them: have them asked for again when
   // this answer holds something theirs lacks. The car list too: it can be a new car's first upload.
   if(DRV&&JSON.stringify(DRV.ds)!==JSON.stringify(ds))DRV=null;
-  if(marksDrawn!==null&&marksDrawn!==JSON.stringify(ms))delete loaded.marks;
+  // ... but not over a note typed there and not yet saved
+  const typing=[...document.querySelectorAll("#marks .fixtext")].some(t=>t.value.trim());
+  if(marksDrawn!==null&&marksDrawn!==JSON.stringify(ms)&&!typing)delete loaded.marks;
   if([...ds,...ms].some(x=>!CARS.some(c=>c.index===Math.floor(x.drive/CAR_SPAN))))await get("api/cars").then(c=>{CARS=c}).catch(()=>{});
   const sm=seenMap(),k=s.by_kind||{},seen=Object.keys(sm).length,newest=ds.length?ds[0].drive:0;
   const newDrives=ds.filter(d=>isNewDrive(d.drive,sm)),newMarks=ms.filter(m=>isNewDrive(m.drive,sm));
