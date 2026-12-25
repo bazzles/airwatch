@@ -97,7 +97,8 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
   a camera, lights / siren (Federal Signal), or radar / a plate reader) bring the MAYBE heartbeat back while they're around, and
   their journal entries are tagged `cluster`. It never becomes POLICE: a
   contractor's truck can carry the same mix. CalAmp trackers don't count
-  towards one (delivery fleets carry them, next to Zebra scanners).
+  towards one (delivery fleets carry them, next to Zebra scanners). The
+  radios of one router count as one thing, whatever each is labelled.
 - **Distance heard.** Each journal entry records how far you drove while the
   device was in range (`moved=`): a roadside router is a few hundred metres;
   something much longer was moving with you.
@@ -110,7 +111,8 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
   what lets Fire/EMS be silenced.
 - **Tracking.** While a Wi-Fi target waits for its name, or leads an alert,
   its channel (where its signal was strongest) gets a short extra visit
-  (~150 ms) after every sweep stop, for up to 10 s per device: more sightings
+  (~150 ms) after every sweep stop, for up to 10 s per device and only while
+  it is still heard (silent for 3 s, the visits stop): more sightings
   for the name, the heartbeat and presence, while the sweep keeps about five
   eighths of the time. A 5 GHz target
   is revisited the same way by the 5 GHz board, at the main board's request.
@@ -353,8 +355,11 @@ It brightens as the signal gets stronger. Type `led` to run a colour test.
 ## Web page
 
 **At home, with GPS (the normal case).** The board learns where home is the
-first time it's parked next to your Wi-Fi (GPS fix, strong signal, 8 s) and keeps
-refining it on later arrivals. `HOME_LAT` / `HOME_LON` in `secrets.h` optionally give
+first time it's parked next to your Wi-Fi (GPS fix, strong signal, the position
+steady for 8 s: a fix that jumps is not used) and keeps refining it on later
+arrivals: a fifth of the way toward where it is parked, once per power-up, or
+half way when the saved spot is more than 250 ft off (a wrong starting point
+corrects itself in two power-ups). `HOME_LAT` / `HOME_LON` in `secrets.h` optionally give
 it a starting point (learning still runs on top; changing them starts over from
 them). The Home Wi-Fi log says "home spot learned" when it has it. After that,
 position decides:
@@ -630,6 +635,9 @@ How to read a mark:
 
 **Alert journal (`/alerts.log`).** One line per alert, written when the alert ends.
 - It is capped at 256 KB, and the oldest half is dropped when full.
+- An alert heard again after its line was written gets the line again when it
+  ends again, but not every time: a minute or more after the last one (at once
+  if it became POLICE). The receiver keeps the latest line per alert.
 - `ongoing=yes` means the alert was still in range when it was written. The power goes off
   with the ignition, so an alert that has not ended gets such a line 3 s after the car stops,
   10 s after it began, and then every 1 to 5 minutes; the line written when it ends replaces
@@ -964,7 +972,8 @@ address is taken for a router's extra network (it fails above 1 in 20,000).
 
 **Changing the channel plan, dwell or Bluetooth window:** `tools/sched_sim.py`
 reads them from the firmware and simulates a device in range for 2, 5 and 10 s
-on each channel (and Bluetooth advertisers), and fails when any case gets
+on each channel (and Bluetooth advertisers), and a second device on another
+channel while a lead's channel is being revisited, and fails when any case gets
 clearly worse than `tools/sched_baseline.json`. If the trade-off is intended,
 run `python3 tools/sched_sim.py --update` and commit the new baseline with
 the change. It is a model (its assumptions are at the top of the file), so it

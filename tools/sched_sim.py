@@ -22,8 +22,18 @@ A model, not a measurement. Its assumptions:
     every interval (shared radio: Wi-Fi hears nothing then);
   - a Bluetooth advert is heard when it falls in the scan window (Q_BLE);
   - the start of the encounter, the beacon phase and the scan phase are random.
-Only the plain sweep: dwell extension and tracking (which only add visits) are
-left out, so the numbers are a floor.
+The plain sweep, and the sweep while a lead is tracked: then every other stop
+is a visit to the lead's channel (TRACK_DWELL_MS on the main board, the focus
+channel on the 5 GHz board), unless the sweep is on that channel or goes there
+next. That takes about three eighths of the time away from every other
+channel, for at most TRACK_MAX_MS per device: the "tracking ch1" and "focus
+ch149" cases are a second device on another channel during it. (This used to
+say tracking only adds visits and the numbers are a floor: true for the lead,
+not for anything else in range.)
+Left out: the dwell extension (DWELL_EXTEND_MS, once per stop for a new
+target's name: 150 ms more on one channel, so a later stop comes that much
+later), a tracking or focus channel the radio refuses, the end of tracking
+inside the window, and a manual dwell or channel lock.
 
     python3 tools/sched_sim.py            # compare with the baseline
     python3 tools/sched_sim.py --update   # write the baseline
@@ -75,7 +85,8 @@ def plans():
     if not m:
         raise SystemExit("sched_sim: channelHopMs not found in the firmware")
     p24 = {"stops": [(ch, int(m.group(1))) for ch in _list(main, "SCAN_CHANNELS")],
-           "ble_window": _const(main, "BLE_SCAN_WINDOW_MS"), "ble_interval": _const(main, "BLE_SCAN_INTERVAL_MS")}
+           "ble_window": _const(main, "BLE_SCAN_WINDOW_MS"), "ble_interval": _const(main, "BLE_SCAN_INTERVAL_MS"),
+           "track_dwell": _const(main, "TRACK_DWELL_MS")}
     # three-board build: the Bluetooth board covers Bluetooth, this board's own
     # scan is off (the radio is Wi-Fi's all the time) and the dwell is shorter
     bt = _const(main, "DWELL_BT_BOARD_MS")
@@ -92,11 +103,22 @@ def plans():
             if (i + 1) % every == 0:
                 stops.append((dfs[(i + 1) // every - 1], dwell))
         return stops
-    p5 = {"stops": cycle(every)}
+    p5 = {"stops": cycle(every), "dwell": dwell}
     fast = _const(c5, "DFS_EVERY_FAST", 0)
     if fast:
         p5["fast"] = {"stops": cycle(fast)}
     return p24, p5
+
+
+def tracked(stops, ch, dwell):
+    """The cycle while ch is tracked: after each stop a visit to ch, unless the
+    radio is on it already or the cycle goes there next (the hop code of both boards)."""
+    out = []
+    for i, (c, d) in enumerate(stops):
+        out.append((c, d))
+        if ch != c and ch != stops[(i + 1) % len(stops)][0]:
+            out.append((ch, dwell))
+    return out
 
 
 def _timeline(stops):
@@ -179,6 +201,20 @@ def run():
         for ch in (36, 149, 165, 100):
             for w in (1,) + WINDOWS_S:
                 out[f"5GHz fast ch{ch} {w}s"] = wifi_odds(p5["fast"], ch, w, rng, band5=True)
+    # a lead is being tracked on channel 1 (149): a second device on another channel
+    t24 = dict(p24, stops=tracked(p24["stops"], 1, p24["track_dwell"]))
+    for ch in (6, 11, 3, 9, 4):
+        for w in WINDOWS_S:
+            out[f"2.4GHz tracking ch1, ch{ch} {w}s"] = wifi_odds(t24, ch, w, rng, ble=p24)
+    if "bt_board" in p24:
+        tbt = {"stops": tracked(p24["bt_board"]["stops"], 1, p24["track_dwell"])}
+        for ch in (6, 11, 3, 9, 4):
+            for w in WINDOWS_S:
+                out[f"2.4GHz BT board tracking ch1, ch{ch} {w}s"] = wifi_odds(tbt, ch, w, rng)
+    t5 = {"stops": tracked(p5["stops"], 149, p5["dwell"])}
+    for ch in (36, 165, 100):
+        for w in WINDOWS_S:
+            out[f"5GHz focus ch149, ch{ch} {w}s"] = wifi_odds(t5, ch, w, rng, band5=True)
     return {k: round(v, 3) for k, v in out.items()}
 
 
@@ -206,7 +242,7 @@ def main():
             worse.append(k)
         elif v > b + TOLERANCE:
             flag = f"  better than {b:.2f}"
-        print(f"{k:24s} {v:5.2f}{flag}")
+        print(f"{k:40s} {v:5.2f}{flag}")
     gone = sorted(set(base) - set(now))
     if gone:
         print("cases no longer computed:", ", ".join(gone))
