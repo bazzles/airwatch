@@ -73,6 +73,24 @@ static void beepEncounterBest(BeepMemory& m, const uint8_t mac[6], int8_t best) 
   if (r && best > r->best) r->best = best;
 }
 
+// May this encounter's strongest signal be counted so yet? (announced = it has an
+// alert, heldBack = hushed, pending = its new-alert sound is waiting for a louder
+// one to finish.) Asked about once a second while it is heard. Not while the
+// sound is pending: the retry asks beepHush() again, and a bar raised to this
+// encounter's own signal would hold back a beep nobody has heard yet.
+static bool beepBarWhileHeard(bool announced, bool heldBack, bool pending) {
+  return announced && !heldBack && !pending;
+}
+
+// The same when the encounter is over (sounded = it was heard at least once). One
+// that ended still waiting for its first sound was never heard. One that was
+// heard counts, though its return sound is still pending. An alert that made no
+// sound for another reason (covered by one just played, muted, ALERT_SOUND)
+// is not pending, and counts.
+static bool beepBarAtEnd(bool announced, bool heldBack, bool pending, bool sounded) {
+  return announced && !heldBack && !(pending && !sounded);
+}
+
 // Has it (or another radio of the same router) come HUSH_STRONGER_DB closer than
 // before? A beep with no signal of its own (-127: only traffic sent to it was
 // heard) is beaten by any real signal: now it is heard itself.

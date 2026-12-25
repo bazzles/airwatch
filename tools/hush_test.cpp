@@ -182,6 +182,27 @@ int main() {
     beepNote(m, A, 0xFFFFF000u, true, LAT, LON, -85, MAYBE);
     check(!beepRecheck(m, A, 5 * S, true, LAT, LON, -60, MAYBE, false), false, "closer, across the clock wrap");
   }
+  {  // a beep waiting for a louder sound to finish has not been heard: it must not raise its own bar
+    BeepMemory m{};
+    beepNote(m, A, 0, true, LAT, LON, -80, MAYBE);                       // beeped here at -80, then dropped out
+    check(beepHush(m, A, 60 * S, true, LAT, LON, -65, MAYBE), false, "back 15 dB stronger: due");
+    // ... but a POLICE jingle is playing, so it is pending when the once-a-second look comes
+    if (beepBarWhileHeard(true, false, true)) beepEncounterBest(m, A, -65);
+    check(beepHush(m, A, 60 * S + 500, true, LAT, LON, -65, MAYBE), false, "the retry after the louder sound");
+    // it goes before the sound was ever free: the next time it is still due
+    if (beepBarAtEnd(true, false, true, false)) beepEncounterBest(m, A, -65);
+    check(beepHush(m, A, 120 * S, true, LAT, LON, -65, MAYBE), false, "back after ending while still pending");
+    // heard once, its return sound pending when it ended: its signal still counts
+    if (beepBarAtEnd(true, false, true, true)) beepEncounterBest(m, A, -65);
+    check(beepHush(m, A, 180 * S, true, LAT, LON, -65, MAYBE), true, "heard, then ended with a return sound pending");
+  }
+  {  // the other ways an alert makes no sound (covered, muted, ALERT_SOUND) raise the bar as before
+    check(!beepBarWhileHeard(true, false, false), false, "not pending: counts while heard");
+    check(!beepBarAtEnd(true, false, false, false), false, "never sounded but not pending: counts at the end");
+    check(!beepBarWhileHeard(true, true, false), true, "held back: never counts");
+    check(!beepBarAtEnd(true, true, false, true), true, "held back: never counts at the end");
+    check(!beepBarWhileHeard(false, false, false), true, "no alert: does not count");
+  }
   if (wrong) { std::printf("%d wrong\n", wrong); return 1; }
   std::printf("no repeat beeps while stopped: drive 240's stop gives 2 beeps instead of 5; every edge case right\n");
   return 0;
