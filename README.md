@@ -1143,7 +1143,9 @@ police units, quiet lists, the full record) learns from all of them together.
   (mounted into the builder: `./cars:/secrets/cars:ro`, already in
   `server/docker-compose.yml`). The file name is the car's name, lower case
   (`cars/accord.h`), and it holds only what differs, as `#define` lines; the
-  rest comes from `secrets.h`. A one-board car with the 0.91" screen:
+  rest comes from `secrets.h`. Comments work as usual, but don't use `#if` or
+  `#ifdef` in a car's file: the builder does not follow them, and applies the
+  `#define` lines inside them all the same. A one-board car with the 0.91" screen:
 
   ```c
   // cars/accord.h: the one-board build (no helper boards), 0.91" screen

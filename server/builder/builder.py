@@ -33,10 +33,11 @@ the server does not cause an update.
 
 Several cars, one builder: a file per extra car in the cars/ folder next to
 secrets.h (cars/accord.h, ...) holds only what differs for that car - its
-screen, its fixed address, no helper boards - as #define lines. Each is built
-on top of secrets.h into current-<car>.bin (CAR_NAME set to the file's name),
-and the receiver hands each board only its own car's build. secrets.h alone
-is the first car (current.bin), as before.
+screen, its fixed address, no helper boards - as #define lines (comments are
+fine; no #if or #ifdef). Each is built on top of secrets.h into
+current-<car>.bin (CAR_NAME set to the file's name), and the receiver hands
+each board only its own car's build. secrets.h alone is the first car
+(current.bin), as before.
 
 Settings (environment):
   AIRWATCH_REPO          default https://github.com/nullexxx/airwatch.git
@@ -207,11 +208,13 @@ def _settings(secrets):
     declared (const char* WEB_PASSWORD = "...) - and failing that any line
     with a quote in it, under the file's name. A line ending in a backslash
     goes on in the next, as it does for the compiler. Lines that are a
-    comment from their start are left out: the compiler never quotes them."""
+    comment from their start are left out: the compiler never quotes them. So
+    are #error lines, which set nothing: hiding the builder's own one would
+    hide why the build failed."""
     out = []
     for line in re.sub(rb"\\\r?\n", b" ", secrets or b"").splitlines():
         line = line.strip()
-        if not line or line.startswith(b"//"):
+        if not line or line.startswith(b"//") or re.match(rb"#[ \t]*error\b", line):
             continue
         m = re.match(rb"#[ \t]*define[ \t]+([A-Za-z_]\w*)(.*)$", line)
         if not m:
@@ -360,13 +363,35 @@ def cars():
     return out
 
 
+# A string or char literal (group 1, kept: "http://..." holds no comment), a
+# comment, or (group 2) a "/*" that is never closed.
+_C_COMMENT = re.compile(rb"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|//[^\n]*|/\*.*?\*/|(/\*)""", re.S)
+
+
 def car_secrets(secrets, car, text):
     """secrets.h with one car's settings on top: each #define in its file
     replaces secrets.h's (#undef first), #undef lines pass through, anything
-    else is ignored. CAR_NAME is always the file's name: the receiver serves
-    this build to the board that asks for that car."""
+    else is ignored. Comments are taken out first, as the compiler does: a
+    #define inside /* */ is not a setting. #if / #ifdef are not followed (the
+    #defines inside them are applied all the same). CAR_NAME is always the
+    file's name: the receiver serves this build to the board that asks for that
+    car."""
     lines = [b"", b"// ---- car: " + car.encode() + b" (cars/" + car.encode() + b".h) ----"]
-    for raw in re.sub(rb"\\\r?\n", b" ", text).splitlines():   # a "\\"-continued #define is one line
+    text = text.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    text = text.replace(b"\\\n", b" ")             # a "\\"-continued #define is one line
+    unclosed = []
+
+    def blank(m):
+        if m.group(2):
+            unclosed.append(True)
+        return m.group(1) or b" "
+
+    text = _C_COMMENT.sub(blank, text)
+    if unclosed:
+        # what follows may be meant to be switched off: build none of it
+        lines.append(b'#error "cars/' + car.encode() + b'.h: a /* comment is never closed"')
+        text = b""
+    for raw in text.split(b"\n"):
         line = raw.strip()
         m = re.match(rb"#\s*define\s+([A-Za-z_]\w*)\b(.*)$", line)
         if m and m.group(1) != b"CAR_NAME":
