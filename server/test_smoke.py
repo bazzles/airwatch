@@ -551,6 +551,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     _saved = sorted(glob.glob(os.path.join(d, "*", "*_drive8_samples*.log")), key=os.path.getmtime)[-1]
     assert open(_saved, "rb").read() == _b1 + _b3                          # the others come back whole
     assert open(_saved + ".z", "rb").read() == bytes(_bad)                 # nothing is lost
+    # ... and the kept copy can be fetched: the files page links it, always as a download
+    _zrel = "/" + os.path.relpath(_saved + ".z", d).replace(os.sep, "/")
+    assert f'href="{_zrel}"'.encode() in get("/files")[1]
+    for _q in ("", "?dl=1"):
+        _code, _got, _h = get(_zrel + _q)
+        assert _code == 200 and _got == bytes(_bad), (_q, _code)
+        assert _h["Content-Type"] == "application/octet-stream" and _h["Content-Disposition"].startswith("attachment"), dict(_h)
     _text, _info = receiver.zlog_unpack(_zs[:-3], 10**7)                               # cut off: the whole blocks, and it says so
     assert _text == _b1 + _b2 and _info["partial"] and _info["blocks"] == 2
     _text, _info = receiver.zlog_unpack(_blk(_b1) + b"#NOTE plain text", 10**7)        # not a frame: stops there
@@ -2470,6 +2477,19 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     assert _rx.STORE.marks() == []
     code, r = _post("/api/drive/delete", {"drive": 265, "confirm": 265})       # its journal and home Wi-Fi lines
     assert code == 200 and r["records"] == 2, (code, r)
+    # the raw copy of a damaged compressed upload goes along only when its whole log is moved out:
+    # it can't be split by drive, so beside a log with other records left it stays
+    _one, _two = os.path.join(day, "160000_drive270_marks.log"), os.path.join(day, "160100_drive270_marks.log")
+    open(_one, "w").write(_mark(270, 1, 100, "00:11:22:33:44:04"))
+    open(_two, "w").write(_mark(270, 2, 200, "00:11:22:33:44:05") + _mark(271, 1, 90, "00:11:22:33:44:06"))
+    for _f, _raw in ((_one, b"AZ raw one"), (_two, b"AZ raw two")):
+        open(_f + ".z", "wb").write(_raw)
+    code, r = _post("/api/drive/delete", {"drive": 270, "confirm": 270})
+    assert code == 200 and r["records"] == 2, (code, r)
+    _zout = glob.glob(os.path.join(d, r["moved_to"], "2026-12-22", "*.z"))
+    assert not os.path.exists(_one + ".z") and len(_zout) == 1 and open(_zout[0], "rb").read() == b"AZ raw one", _zout
+    assert os.path.isfile(_zout[0][:-2]) and _zout[0].endswith("_marks.log.z"), _zout      # beside its moved log
+    assert open(_two + ".z", "rb").read() == b"AZ raw two"
     _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
 print("delete a drive or a mark: by the drive number in each record, moved aside, index updated")
