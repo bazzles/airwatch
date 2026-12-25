@@ -365,19 +365,13 @@ def car_label(car):
     return car.get("name") or (car["key"].capitalize() if car["key"] else "Car 1")
 
 
-def remap_drives(body, index, was=0, now=0, shift=False):
+def remap_drives(body, index, was=0, now=0):
     """The board's own drive numbers -> the numbers here, in every record
     header (#MARK, #SAMPLE, #SEEN, #NOTE, journal "A", and the lines that
     start with drive=). Device lines carry none and are left as they are.
     was / now: the board changed this drive's number on arrival (a new or
     erased board carries on after the last drive here, GET /drive); what it
-    had already written says "was" and is filed under "now".
-    shift: the board was behind (new or erased) and says its whole numbering
-    moved, not this one drive: every drive up to "was" goes up by now - was.
-    Only "was" itself was renumbered, so the drive before it, begun away from
-    home, was filed under an old drive of the same number and shared its marks,
-    corrections and track. The board has to say so (shift=1): without it the
-    numbers below "was" may be its own older drives, already filed as they are."""
+    had already written says "was" and is filed under "now"."""
     if index == 0 and not (was and now):
         return bytes(body)
 
@@ -385,8 +379,6 @@ def remap_drives(body, index, was=0, now=0, shift=False):
         n = int(m.group(2)) % CAR_SPAN
         if was and now and n == was:
             n = now
-        elif shift and was and now > was and 0 < n < was:
-            n += now - was                 # below "now", so within the car's range
         return m.group(1) + b"drive=%d" % (index * CAR_SPAN + n % CAR_SPAN)
     out = []
     for line in bytes(body).split(b"\n"):
@@ -863,7 +855,6 @@ class Handler(BaseHTTPRequestHandler):
         drive = str(car_idx * CAR_SPAN + int(drive) % CAR_SPAN)
         # records the board wrote before it changed this drive's number (remap_drives)
         was, now = (int(re.sub(r"[^0-9]", "", q.get(k, ["0"])[0])[:10] or 0) % CAR_SPAN for k in ("was", "now"))
-        shift = q.get("shift", [""])[0] == "1"       # its whole numbering moved, not one drive (remap_drives)
         try:
             length = int(self.headers.get("Content-Length", "-1"))
         except ValueError:
@@ -894,7 +885,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 raw_z = None                    # unpacked cleanly: the text is the whole of it
             crc_sent = zlib.crc32(body) & 0xFFFFFFFF
-            body = remap_drives(text, car_idx, was, now, shift)
+            body = remap_drives(text, car_idx, was, now)
             length = len(body)
             with UPLOAD_LOCK:
                 path = self.save_upload(kind, drive, body)
@@ -918,7 +909,7 @@ class Handler(BaseHTTPRequestHandler):
 
         crc = zlib.crc32(body) & 0xFFFFFFFF          # what the board sent: confirmed before renumbering
         with UPLOAD_LOCK:
-            path = self.save_upload(kind, drive, remap_drives(body, car_idx, was, now, shift))
+            path = self.save_upload(kind, drive, remap_drives(body, car_idx, was, now))
         log(f"saved {path} ({length} bytes, crc {crc:08x}"
             + (f", sent compressed as {sent} bytes" if sent != length else "") + f") from {self.client_address[0]}")
         return self.upload_saved(path, f"OK {length} {crc:08x}")

@@ -1526,8 +1526,7 @@ with tempfile.TemporaryDirectory() as d:
 # log of one second (_2.log) is shown and exported; nothing heard at a police
 # press, and no spot near one, is quieted without the second question, also
 # after one drive; an export is every drive asked for or a refusal; an open
-# page never hands out the firmware image without the token; a board that says
-# its whole numbering moved (shift=1) has every earlier drive renumbered.
+# page never hands out the firmware image without the token.
 with tempfile.TemporaryDirectory() as d:
     os.environ["AIRWATCH_DB"] = os.path.join(d, "rv.db")
     import receiver as _rx
@@ -1633,18 +1632,7 @@ with tempfile.TemporaryDirectory() as d:
         _rx.UI_PASSWORD = ""
     _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
-    # a board that was behind says its whole numbering moved (shift=1): its earlier
-    # drives go up with "was", what is above "was" stays; without shift, one drive as before
-    _old = (b'#MARK drive=1 mark=1 saw=NOTHING\nWIFI 00:0B:A5:00:00:01 ssid="drive=1"\n#MARK drive=2 mark=1\n'
-            b'A drive=1 up=5 mac=00:0B:A5:00:00:01\n#SEEN drive=2 n=1\n#MARK drive=17 mark=1\ndrive=1 home\n')
-    _new = _rx.remap_drives(_old, 0, 2, 59, True)
-    assert _new.count(b"drive=58") == 3 and _new.count(b"drive=59") == 2, _new
-    assert b'ssid="drive=1"' in _new and b"#MARK drive=17 " in _new, _new
-    _new = _rx.remap_drives(_old, 0, 2, 59)
-    assert _new.count(b"drive=1 ") == 3 and _new.count(b"drive=59") == 2 and b"drive=58" not in _new, _new
-    _new = _rx.remap_drives(_old, 2, 2, 59, True)                 # a second car: within its own range
-    assert _new.count(b"drive=%d" % (2 * _rx.CAR_SPAN + 58)) == 3 and b"#MARK drive=%d " % (2 * _rx.CAR_SPAN + 17) in _new
-print("receiver fixes: whole uploads only, _2.log files, police guard after one drive, full export, image needs the token, shift")
+print("receiver fixes: whole uploads only, _2.log files, police guard after one drive, full export, image needs the token")
 # net=: a network's settings, with its maker, are one more detail the finder counts,
 # in marks and in the full record alike
 with tempfile.TemporaryDirectory() as _d:
