@@ -1576,6 +1576,23 @@ with tempfile.TemporaryDirectory() as d:
     _srv.shutdown()
     del os.environ["AIRWATCH_DB"]
 print("cars: own drive ranges, renumbered on arrival, per-car drive sync and builds, labels, delete, builder")
+# A board that had counted two drives before it first reached the receiver (drive 1 out, a join that
+# failed and restarted it, drive 2): both are renumbered, in order, after the last drive here (240).
+# Only "was" used to be, and drive 1 was filed with a long-gone drive 1. tools/drive_test.cpp holds
+# the board to the same numbers.
+import receiver as _rcr
+_two = (b'#MARK drive=1 mark=1 saw=POLICE\nWIFI 00:0B:A5:00:00:01 ssid="drive=1"\nA drive=1 up=600 mac=00:0B:A5:00:00:01\n'
+        b'#MARK drive=2 mark=1 saw=NOTHING\n#SEEN drive=3 n=1\n#MARK drive=242 mark=2\n')
+_moved = _rcr.remap_drives(_two, 0, 2, 242, 1)
+assert _moved.count(b"drive=241") == 2 and _moved.count(b"drive=242") == 2 and b"#SEEN drive=3 " in _moved, _moved
+assert b'ssid="drive=1"' in _moved and b"#MARK drive=1 " not in _moved and b"#MARK drive=2 " not in _moved, _moved
+assert _rcr.remap_drives(_two, 0, 2, 242) == _rcr.remap_drives(_two, 0, 2, 242, 0) == _rcr.remap_drives(_two, 0, 2, 242, 2)
+assert b"#MARK drive=1 " in _rcr.remap_drives(_two, 0, 2, 242)            # an older board sends no range: as before
+assert _rcr.remap_drives(_two, 0, 2, 242, 9) == _rcr.remap_drives(_two, 0, 2, 242)   # a range that does not fit is ignored
+assert _rcr.remap_drives(_two, 0, 2, 1, 1) == _rcr.remap_drives(_two, 0, 2, 1)       # ... as is one that would reach drive 0
+_moved = _rcr.remap_drives(_two, 2, 2, 242, 1)                 # a second car: the range, then into its own
+assert _moved.count(b"drive=%d" % (2 * _rcr.CAR_SPAN + 241)) == 2 and _moved.count(b"drive=%d" % (2 * _rcr.CAR_SPAN + 242)) == 2
+print("renumbered drives: every drive a new board counted before it reached the receiver, not only the last")
 
 # Review fixes: deleting a drive takes its records out of the all-*.log running
 # copies too, and an upload that unpacks past its limit stops there (kept raw).

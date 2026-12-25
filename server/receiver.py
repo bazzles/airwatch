@@ -368,20 +368,28 @@ def car_label(car):
     return car.get("name") or (car["key"].capitalize() if car["key"] else "Car 1")
 
 
-def remap_drives(body, index, was=0, now=0):
+def remap_drives(body, index, was=0, now=0, low=0):
     """The board's own drive numbers -> the numbers here, in every record
     header (#MARK, #SAMPLE, #SEEN, #NOTE, journal "A", and the lines that
     start with drive=). Device lines carry none and are left as they are.
     was / now: the board changed this drive's number on arrival (a new or
     erased board carries on after the last drive here, GET /drive); what it
-    had already written says "was" and is filed under "now"."""
+    had already written says "was" and is filed under "now".
+    low: the board had counted more than one drive by then (every start is a
+    drive, and it asks only once it has joined at home). Only "was" used to be
+    renumbered, so the drives before it stayed 1, 2 ... and were filed with
+    long-gone drives of those numbers. The whole range low..was is moved, in
+    order, to end at "now" (the board picks "now" so that low lands just after
+    the last drive here). A low that does not fit is ignored."""
     if index == 0 and not (was and now):
         return bytes(body)
+    if not (was and now and 0 < low < was and now > was - low):
+        low = was
 
     def number(m):
         n = int(m.group(2)) % CAR_SPAN
-        if was and now and n == was:
-            n = now
+        if was and now and low <= n <= was:
+            n = now - (was - n)
         return m.group(1) + b"drive=%d" % (index * CAR_SPAN + n % CAR_SPAN)
     out = []
     for line in bytes(body).split(b"\n"):
@@ -888,7 +896,8 @@ class Handler(BaseHTTPRequestHandler):
         car_idx = car_index(q.get("car", [""])[0], mac=(q.get("mac", [""])[0] or "").upper()[:17] or None)
         drive = str(car_idx * CAR_SPAN + int(drive) % CAR_SPAN)
         # records the board wrote before it changed this drive's number (remap_drives)
-        was, now = (int(re.sub(r"[^0-9]", "", q.get(k, ["0"])[0])[:10] or 0) % CAR_SPAN for k in ("was", "now"))
+        was, now, low = (int(re.sub(r"[^0-9]", "", q.get(k, ["0"])[0])[:10] or 0) % CAR_SPAN
+                         for k in ("was", "now", "low"))
         try:
             length = int(self.headers.get("Content-Length", "-1"))
         except ValueError:
@@ -919,7 +928,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 raw_z = None                    # unpacked cleanly: the text is the whole of it
             crc_sent = zlib.crc32(body) & 0xFFFFFFFF
-            body = remap_drives(text, car_idx, was, now)
+            body = remap_drives(text, car_idx, was, now, low)
             length = len(body)
             with UPLOAD_LOCK:
                 path = self.save_upload(kind, drive, body)
@@ -943,7 +952,7 @@ class Handler(BaseHTTPRequestHandler):
 
         crc = zlib.crc32(body) & 0xFFFFFFFF          # what the board sent: confirmed before renumbering
         with UPLOAD_LOCK:
-            path = self.save_upload(kind, drive, remap_drives(body, car_idx, was, now))
+            path = self.save_upload(kind, drive, remap_drives(body, car_idx, was, now, low))
         log(f"saved {path} ({length} bytes, crc {crc:08x}"
             + (f", sent compressed as {sent} bytes" if sent != length else "") + f") from {self.client_address[0]}")
         return self.upload_saved(path, f"OK {length} {crc:08x}")
