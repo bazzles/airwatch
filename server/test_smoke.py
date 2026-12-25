@@ -3602,6 +3602,45 @@ with tempfile.TemporaryDirectory() as d:
     del os.environ["AIRWATCH_DB"]
 print("a cut or damaged time= is no time: the drive keeps its real span, and every page and the quiet list still work")
 
+# The same for a count of seconds with digits run together: start=999999999999s
+# is a year no date holds, and the Full record, a device, the journal, the drive
+# map and the finder stopped on such a line for good.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["AIRWATCH_DB"] = os.path.join(d, "bignum.db")
+    day = os.path.join(d, "2026-12-25")
+    os.makedirs(day)
+    _mac, _big = "00:0B:A5:00:00:58", "9" * 12
+    def _al(up=100, dur=5):
+        return (f"A drive=5 up={up} time=2026-12-25T15:00:00Z tier=LOW src=WIFI mac={_mac} best=-70 ch=6 dur={dur} "
+                "at=37.5,-77.4 why=[PRF_LO|]\n")
+    def _sn(start=10, dur=20, up=100):
+        return (f"#SEEN drive=5 uptime={up}s time=2026-12-25T15:00:00Z\n"
+                f"WIFI {_mac} frames=B ch=6 rssi=-60 start={start} dur={dur} best_at={start}\n")
+    for _n, (_k, _text) in enumerate((
+            ("seen", _sn()), ("seen", _sn(start=_big)), ("seen", _sn(start=30, dur=_big)), ("seen", _sn(start=50, up=_big)),
+            ("alerts", _al()), ("alerts", _al(up=200, dur=_big)), ("alerts", _al(up=_big)),
+            ("marks", f"#MARK drive=5 mark=1 saw=POLICE type=DURING_ALERT uptime={_big}s heard=1 time=2026-12-25T15:01:00Z "
+                      f"lat=37.5 lon=-77.4\nALERT {_mac} tier=LOW src=WIFI ch=6 rssi=-60 ago={'9' * 18}ms "
+                      "seen=9 in_range_for=40s beeped=yes why=[PRF_LO|]\n"))):
+        with open(os.path.join(day, f"12000{_n}_drive5_{_k}.log"), "w") as f:
+            f.write(_text)
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    _s.ingest_all()
+    assert not _s.unread, _s.unread
+    for _f in (_s.marks, _s.journal, _s.seen, _s.police, _s.repeat, _s.moves, _s.performance,
+               _s.known_units, _s.police_spots, _s.drives, _s.fixed, _s.finder):
+        _f()
+    _s.device(_mac)
+    _s.track(5)
+    for _m in _s.marks():
+        _s.mark(_m["id"])
+    # the line with an impossible start is left out; a bad length or power-on time costs only that
+    assert sorted((r["start"], r["dur"], r["time"]) for r in _s.seen()) == [
+        (10, 20, "2026-12-25T14:58:30Z"), (30, 0, "2026-12-25T14:58:50Z"), (50, 20, None)], _s.seen()
+    assert len(_s.journal()["alerts"]) == 3         # the alerts themselves still count
+    del os.environ["AIRWATCH_DB"]
+print("an impossible count of seconds is no count: the full record, the journal, the map and the finder still work")
+
 # Review fixes in the index: "How it did" knows every drive's capture health,
 # not the Board tab's newest 30; a correction to mark N leaves background
 # sample N of that drive alone; a Bluetooth random address is never a known

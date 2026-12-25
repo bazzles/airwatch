@@ -98,11 +98,22 @@ def _float(v, default=None):
     return f if math.isfinite(f) else default
 
 
+_MAX_S = 10 ** 8             # over three years: no board stays powered that long
+
+
+def _count_s(v, per_s=1):
+    """A count since power-on or a length of time (seconds; per_s=1000 for
+    milliseconds), or None. A damaged line can run digits together into one no
+    date can hold, and every page that turned it into a time stopped on it."""
+    n = _int(v)
+    return n if n is not None and 0 <= n <= _MAX_S * per_s else None
+
+
 def _ms(v):
     """'1234ms' -> 1234"""
     if v is None:
         return None
-    return _int(str(v).rstrip("ms"))
+    return _count_s(str(v).rstrip("ms"), 1000)
 
 
 def _pos(lat, lon):
@@ -183,7 +194,7 @@ def parse_marks(text):
             cur = {
                 "drive": _int(d.get("drive")), "mark": _int(d.get("n" if sample else "mark")),
                 "saw": "AUTO" if sample else d.get("saw"), "type": d.get("type"),
-                "uptime": _int(str(d.get("uptime", "")).rstrip("s")),
+                "uptime": _seconds(d.get("uptime")),
                 "heard": _int(d.get("heard")), "time": stamp(d.get("time")),
                 "lat": lat, "lon": lon, "mph": _speed(d),
                 "alerting": d.get("alerting"), "lead": d.get("lead") or d.get("last_lead"),
@@ -242,7 +253,7 @@ def _seconds(v):
     """'845s' -> 845"""
     if v is None:
         return None
-    return _int(str(v).rstrip("s"))
+    return _count_s(str(v).rstrip("s"))
 
 
 def parse_seen(text):
@@ -314,9 +325,9 @@ def parse_alerts(text):
             continue
         lat, lon = _latlon(d.get("at"))
         out.append({
-            "drive": _int(d.get("drive")), "up": _int(d.get("up")), "time": stamp(d.get("time")),
+            "drive": _int(d.get("drive")), "up": _count_s(d.get("up")), "time": stamp(d.get("time")),
             "tier": d.get("tier"), "src": d.get("src"), "mac": (d.get("mac") or "").upper(),
-            "best": _int(d.get("best")), "ch": _int(d.get("ch")), "dur": _int(d.get("dur")),
+            "best": _int(d.get("best")), "ch": _int(d.get("ch")), "dur": _count_s(d.get("dur")),
             "seen": _int(d.get("seen")), "label": _label(d.get("label")), "ssid": d.get("ssid"),
             "lat": lat, "lon": lon, "mph": _speed(d),
             "muted": d.get("muted") == "yes", "ongoing": d.get("ongoing"), "ended": d.get("ended"),

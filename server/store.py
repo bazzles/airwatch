@@ -20,7 +20,7 @@ import time
 import fleet
 import logparse
 
-SCHEMA_VERSION = 19   # 19: a time is a whole one or none (rows with a cut or damaged one are read again)
+SCHEMA_VERSION = 19   # 19: a time is a whole one or none, as is a count of seconds (rows with a damaged one are read again)
 # 18: a position is both halves or neither
 # 17: shown= of a mark's alert lines. 16: their beeped=, hushed= / sound= of the journal; where drives went
 # 15: notes are kept by file and line, not by their text
