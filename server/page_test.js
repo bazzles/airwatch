@@ -77,5 +77,19 @@ const text = h => h.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
   look("an alert's summary", ctx.page.summaryLine({ summary: { where: "moves", equipment: "x", evidence: "y", strength: "possible",
     where_note: `heard in 3 places, went 1.2 mi with you on drive ${B}` } }));
   assert.deepStrictEqual(bad, [], "internal drive numbers on the page:\n" + bad.join("\n"));
+  // Drives and Marks were opened, then a drive and a mark upload: Home announces them, so the
+  // lists it links to must have them too.
+  const run = code => vm.runInContext(code, ctx);
+  await run("loaded.drives=false;DRV=null;driveView()");
+  await run("loaded.marks=true;LOADERS.marks()");
+  await run("LOADERS.home()");
+  assert.strictEqual(run("loaded.marks"), true, "Marks is not redrawn when nothing is new");
+  answers["api/drives"] = [{ drive: 9, first: at, last: at }, ...answers["api/drives"]];
+  answers["api/marks"] = [{ drive: 9, mark: 1, kind: "hit", time: at, alerting: "none" }];
+  await run("LOADERS.home()");
+  assert.strictEqual(run("loaded.marks"), undefined, "Marks is to be asked for again");
+  shown.length = 0;
+  await run("driveView()");
+  assert(shown.join(" ").includes('data-d="9"'), "Drives list lacks the drive Home announced");
   console.log("review page, two cars: drives shown by car and own number");
 })().catch(e => { console.error(e.message); process.exit(1); });

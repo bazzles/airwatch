@@ -137,6 +137,7 @@ const loaded={};
 // Several cars on one receiver: a drive's number here is its car's index x 1,000,000 + the car's
 // own number. One car: plain numbers, as always. More: "Accord drive 5".
 let CARS=[];const CAR_SPAN=1e6;
+let marksDrawn=null;   // the marks the Marks tab was last drawn from
 const carOf=n=>CARS.find(c=>c.index===Math.floor(+n/CAR_SPAN)),multiCar=()=>CARS.length>1;
 const carName=n=>{const c=carOf(n);return c?c.label:"car "+(Math.floor(+n/CAR_SPAN)+1)};
 const DN=n=>multiCar()?`${carName(n)} drive ${+n%CAR_SPAN}`:`drive ${n}`;      // in a sentence
@@ -286,6 +287,11 @@ const LOADERS={
 async home(){
   const [s,fw,dr,rs,hl,ds,ms,fx,q,aq,fd,ar]=await Promise.all([get("api/summary"),get("api/firmware"),get("api/drops"),get("api/resets"),get("api/homelog"),
     get("api/drives"),get("api/marks"),get("api/fixed"),get("api/quiet"),get("api/autoquiet"),get("api/finder"),get("api/arrivals")]);
+  // Drives and Marks are drawn once, and what follows links to them: have them asked for again when
+  // this answer holds something theirs lacks. The car list too: it can be a new car's first upload.
+  if(DRV&&JSON.stringify(DRV.ds)!==JSON.stringify(ds))DRV=null;
+  if(marksDrawn!==null&&marksDrawn!==JSON.stringify(ms))delete loaded.marks;
+  if([...ds,...ms].some(x=>!CARS.some(c=>c.index===Math.floor(x.drive/CAR_SPAN))))await get("api/cars").then(c=>{CARS=c}).catch(()=>{});
   const sm=seenMap(),k=s.by_kind||{},seen=Object.keys(sm).length,newest=ds.length?ds[0].drive:0;
   const newDrives=ds.filter(d=>isNewDrive(d.drive,sm)),newMarks=ms.filter(m=>isNewDrive(m.drive,sm));
   const needs=[];const add=(ic,cls,html,go,label)=>needs.push(`<div class="need"><span class="ic ${cls}">${ic}</span><span class="tx">${html}</span>${go?`<a class="go" href="#${go}">${label||"open"} →</a>`:""}</div>`);
@@ -417,7 +423,7 @@ async allmap(){
 },
 // ---------------- Marks ----------------
 async marks(){
-  const ms=await get("api/marks");
+  const ms=await get("api/marks");marksDrawn=JSON.stringify(ms);
   $("#marks").innerHTML=`<input type="search" class="tabq" id="mq"><p class="msg">${ms.length} marks, newest first. Tap one to see everything heard, fix a mis-tap or add a note.</p>
   <div class="scroll"><table><thead><tr><th>Mark</th><th>When</th><th>Kind</th><th>Alerting</th><th>Speed</th><th></th></tr></thead><tbody id="mt"></tbody></table></div>`;
   const idx=ms.map(m=>[m,JSON.stringify(m).toLowerCase()]);
