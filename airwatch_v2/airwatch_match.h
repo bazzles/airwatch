@@ -281,6 +281,29 @@ static inline bool ssidBeatsFleet(const SSIDTarget* t) {
   return false;
 }
 
+// A fire department's own network, by name (upper-cased). A device that
+// searches for it, or joins it, is the fire department's: on drive 290 (Dec
+// 2026) a laptop searched for "govt" and "HenricoFire", and one on drive 233
+// did too, so "govt" is a name the whole county's laptops know. Its MAYBE is
+// silent (owner's call; fireAskNote, airwatch_track.h). Only this name: a
+// school officer's laptop may well know the school's network.
+const char* const fireSearchPrefixes[] = {"HENRICOFIRE"};
+static inline bool isFireSearchName(const char* ssid) {
+  if (!ssid) return false;
+  for (const char* p : fireSearchPrefixes)
+    if (strncmp(ssid, p, strlen(p)) == 0) return true;
+  return false;
+}
+
+// Capture filter: is a frame with a fleet's name and nothing else in it wanted?
+// A beacon (0x08) or scan answer (0x05) silences its router, a join request
+// (0x00, 0x02) the router it goes to. A search (0x04) says something about its
+// sender only when it is for a fire department's network.
+static inline bool fleetNameFrameWanted(uint8_t subtype, const char* ssid) {
+  if (subtype == 0x04) return isFireSearchName(ssid);
+  return subtype == 0x08 || subtype == 0x05 || subtype == 0x00 || subtype == 0x02;
+}
+
 // The strongest signature in the name that a fleet word cannot silence, or
 // nullptr. Not always matchSSID()'s answer: that is the longest pattern, so in
 // "Sheriff BodyWorn School" it is the camera maker's, and the agency's name

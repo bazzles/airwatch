@@ -82,6 +82,45 @@ static inline bool heldBackAsk(bool heldBack, bool refused, bool checkDue, uint3
   return heldBack && (refused || (checkDue && silentMs <= recheckMs));
 }
 
+// ---- Devices that search for a fire department's network ----
+// Which devices searched for (or joined) a fire department's network
+// (isFireSearchName, airwatch_match.h), and which for a police agency's
+// (ssidBeatsFleet). The first are the fire department's: a MAYBE on one is
+// logged as QUIET and never heard. One that also searches for an agency's
+// network alerts as ever, whichever name came first: fire and police may share
+// a laptop. Kept apart from the device cache, because the names come in frames
+// of their own and either may be first, and across encounters. When full, the
+// one that last searched longest ago goes.
+struct FireAsker {
+  uint8_t  mac[6];
+  bool     used, fire, agency;
+  uint32_t at;
+};
+static inline void fireAskNote(FireAsker* t, size_t n, const uint8_t mac[6], bool agency, uint32_t now) {
+  if (!mac || (mac[0] & 0x01) || n == 0) return;
+  size_t slot = n;
+  for (size_t i = 0; i < n && slot == n; ++i)
+    if (t[i].used && memcmp(t[i].mac, mac, 6) == 0) slot = i;
+  if (slot == n) {
+    slot = 0;
+    for (size_t i = 0; i < n; ++i) {
+      if (!t[i].used) { slot = i; break; }
+      if (now - t[i].at > now - t[slot].at) slot = i;
+    }
+    memset(&t[slot], 0, sizeof(t[slot]));
+    memcpy(t[slot].mac, mac, 6);
+    t[slot].used = true;
+  }
+  if (agency) t[slot].agency = true;
+  else        t[slot].fire   = true;
+  t[slot].at = now;
+}
+static inline bool fireAsks(const FireAsker* t, size_t n, const uint8_t mac[6]) {
+  for (size_t i = 0; i < n; ++i)
+    if (t[i].used && memcmp(t[i].mac, mac, 6) == 0) return t[i].fire && !t[i].agency;
+  return false;
+}
+
 // ---- Fleet silencing over the device cache ----
 // The walks below are templates so the board runs them over its TrackedDevice
 // cache and tools/track_test.cpp over a small one of its own. A device needs:

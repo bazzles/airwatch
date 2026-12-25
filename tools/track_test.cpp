@@ -4,6 +4,7 @@
 //   g++ -std=c++17 -O1 -Wall -Wextra -fsanitize=address,undefined -o /tmp/track_test tools/track_test.cpp && /tmp/track_test
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #pragma GCC diagnostic ignored "-Wunused-function"   // the shared headers carry matchers this test doesn't use
 #include "../airwatch_v2/airwatch_match.h"
 #include "../airwatch_v2/airwatch_sigs.h"
@@ -43,6 +44,52 @@ int main() {
     check(victimOf(f, 2), 0, "silenced counts as no tier at all");
     const Slot g[] = {{MAYBE, false, 500}, {MAYBE, false, 500}};
     check(victimOf(g, 2), 0, "equal: the first");
+  }
+
+  // --- a laptop that searches for a fire department's network ---
+  {
+    check(isFireSearchName("HENRICOFIRE"), true, "the fire department's network");
+    check(isFireSearchName("HENRICOFIRE-GUEST"), true, "and its others");
+    check(isFireSearchName("HCPS"), false, "a school's is not: a school officer may know it");
+    check(isFireSearchName("GOVT"), false, "nor the county's");
+    check(isFireSearchName(""), false, "nor a search for any network");
+    check(fleetNameFrameWanted(0x04, "HENRICOFIRE"), true, "a search for it is passed on");
+    check(fleetNameFrameWanted(0x04, "WIRELESSFIRELESS2.4"), false, "a search for another fleet name is not");
+    for (uint8_t st : {0x08, 0x05, 0x00, 0x02}) check(fleetNameFrameWanted(st, "HCPS"), true, "beacons, answers and joins are, as before");
+    check(fleetNameFrameWanted(0x0B, "HENRICOFIRE"), false, "nothing else is");
+    bool ign = false;
+    classifySsid("HENRICOFIRE", ign);
+    check(ign, true, "it is still a fleet's name");
+    check(ssidBeatsFleet(classifySsid("GOVT", ign)), false, "govt is nobody's own name");
+    check(ssidBeatsFleet(classifySsid("SHERIFF-5", ign)), true, "a sheriff's is an agency's");
+
+    FireAsker t[3] = {};
+    const uint8_t a[6] = {0x70, 1, 2, 3, 4, 5}, b[6] = {0x70, 1, 2, 3, 4, 6}, c[6] = {0x70, 1, 2, 3, 4, 7},
+                  d[6] = {0x70, 1, 2, 3, 4, 8}, group[6] = {0x01, 1, 2, 3, 4, 5}, zero[6] = {};
+    check(fireAsks(t, 3, a), false, "never searched for it");
+    check(fireAsks(t, 3, zero), false, "an empty slot is nobody");
+    fireAskNote(t, 3, a, false, 1000);
+    check(fireAsks(t, 3, a), true, "searched for it");
+    check(fireAsks(t, 3, b), false, "the next serial number did not");
+    fireAskNote(t, 3, a, true, 2000);
+    check(fireAsks(t, 3, a), false, "and for an agency's too: alerts as ever");
+    fireAskNote(t, 3, a, false, 3000);
+    check(fireAsks(t, 3, a), false, "whatever it searches for next");
+    fireAskNote(t, 3, b, true, 4000);
+    fireAskNote(t, 3, b, false, 5000);
+    check(fireAsks(t, 3, b), false, "the agency's first: the same");
+    fireAskNote(t, 3, c, false, 6000);
+    fireAskNote(t, 3, group, false, 6500);
+    check(fireAsks(t, 3, c), true, "a group address takes no slot");
+    fireAskNote(t, 3, d, false, 7000);                       // full: a, last at 3000, goes
+    check(fireAsks(t, 3, c) && fireAsks(t, 3, d), true, "full: the newer ones stay");
+    fireAskNote(t, 3, a, false, 8000);                       // b goes
+    check(fireAsks(t, 3, a), true, "the oldest had gone, and starts again");
+    FireAsker w[2] = {};                                     // the clock wraps after 49 days
+    fireAskNote(w, 2, a, false, 0xFFFFFF00u);
+    fireAskNote(w, 2, b, false, 0x10u);
+    fireAskNote(w, 2, c, false, 0x20u);
+    check(!fireAsks(w, 2, a) && fireAsks(w, 2, b) && fireAsks(w, 2, c), true, "the oldest goes across the wrap too");
   }
 
   // --- a device back in the same encounter ---

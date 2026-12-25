@@ -831,7 +831,7 @@ const char* const quietSsidTargets[] = {
 };
 constexpr size_t NUM_QUIET_SSID_TARGETS = 0;   // empty: see above
 // A quieted device keeps its own label (what it matched); why it is quiet
-// goes in the journal as quiet=router / quiet=site. (Until Dec 2026 every
+// goes in the journal as quiet=router / quiet=site / quiet=fire. (Until Dec 2026 every
 // quieted device was labelled "Cradlepoint E-series", a leftover from when
 // only those factory names were quiet; the review server repairs old rows.)
 
@@ -1016,6 +1016,7 @@ struct Sighting {
   bool        quiet;       // that network name is on the quiet list
   bool        needsSecond; // HIGH evidence that counts as LOW until heard twice
   bool        site;        // an LE site's own network at its spot (silent; journal quiet=site)
+  bool        fire;        // it searches for a fire department's network (silent; journal quiet=fire)
   const char* ssid;        // network name it broadcast (printable), or nullptr
   const char* asked;       // network name it searched for (probe request), or nullptr
   const char* wps;         // WPS field that matched, or nullptr
@@ -1034,6 +1035,7 @@ struct TrackedDevice {
                                // neighbour of a fleet router (let go when it gives its own name); as a derived address near one
   bool        quietCap;        // quiet-list router: LOW evidence counts as one tick only
   bool        quietSite;       // ... and it is quiet as an LE site (an agency network at its spot)
+  bool        quietFire;       // ... or because it searches for a fire department's network (this device alone)
   bool        hushed;          // its new-alert beep was held back: stopped, it beeped here already (journal hushed=stopped)
   bool        soundOff;        // no sound by ALERT_SOUND (journal sound=off)
   bool        sounded;         // it really was heard this encounter: jingle or heartbeat (mark log beeped=)
@@ -2523,7 +2525,7 @@ static void liftNeighbourSilence(const uint8_t mac[6], uint32_t now) {
 static int quietSiblingKind(const uint8_t mac[6], uint32_t now) {
   for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
     const TrackedDevice& d = deviceCache[i];
-    if (!d.valid || !d.quietCap) continue;
+    if (!d.valid || !d.quietCap || d.quietFire) continue;   // (a fire laptop's silence is its own)
     if ((now - d.lastSeen) >= ENCOUNTER_GAP_MS) continue;
     if (macsAreSiblings(d.mac, mac)) return d.quietSite ? 1 : 0;
   }
@@ -2531,11 +2533,12 @@ static int quietSiblingKind(const uint8_t mac[6], uint32_t now) {
 }
 
 // Caps one device at QUIET. A device that already has HIGH evidence is left alone.
-// Its label stays what it matched (journal: quiet=router / quiet=site).
-static void applyQuietCap(TrackedDevice& d, uint32_t now, bool site) {
+// Its label stays what it matched (journal: quiet=router / quiet=site / quiet=fire).
+static void applyQuietCap(TrackedDevice& d, uint32_t now, bool site, bool fire = false) {
   if (d.quietCap || d.suppressed || d.tier >= TIER_HIGH) return;
   d.quietCap  = true;
   d.quietSite = site;
+  d.quietFire = fire;
   if (d.tier == TIER_LOW) {
     d.tier = TIER_ECHO;          // already announced as LOW: the heartbeat just stops
     // ... and when the cap is lifted (it came along) its return to MAYBE is a
@@ -2543,6 +2546,26 @@ static void applyQuietCap(TrackedDevice& d, uint32_t now, bool site) {
     // before the GPS had a fix came along without a sound.
     if (d.announcedTier > d.tier) d.announcedTier = d.tier;
     if (detLogReady()) printDeviceLine("[DET] QUIET", d, now);
+  }
+}
+
+// Devices that searched for a fire department's or a police agency's network
+// (fireAskNote, airwatch_track.h).
+constexpr size_t FIRE_ASKERS = 32;
+static FireAsker fireAskers[FIRE_ASKERS] = {};
+
+// A device searched for (or joined) such a network. If it is alerting already
+// it goes silent now; one silent for it that turns out to search for a police
+// agency's network too alerts again.
+static void noteFireAsker(const uint8_t mac[6], bool agency, uint32_t now) {
+  fireAskNote(fireAskers, FIRE_ASKERS, mac, agency, now);
+  const bool fire = fireAsks(fireAskers, FIRE_ASKERS, mac);
+  for (size_t i = 0; i < DEVICE_CACHE_SIZE; ++i) {
+    TrackedDevice& d = deviceCache[i];
+    if (!d.valid || !macMatches(d.mac, mac)) continue;
+    if (fire) applyQuietCap(d, now, false, true);
+    else if (d.quietFire) d.quietCap = d.quietFire = false;
+    return;
   }
 }
 
@@ -2672,7 +2695,7 @@ static void noteSighting(const Sighting& s, uint32_t now) {
   // Quiet list (see quietSsidTargets). A HIGH signature always lifts the cap.
   if (s.tier >= TIER_HIGH) {
     d->quietCap = false;
-  } else if (d->quietCap && !s.quiet && quietMacLeftSpot(d->mac, now)) {
+  } else if (d->quietCap && !s.quiet && !s.fire && quietMacLeftSpot(d->mac, now)) {
     // Quiet at its spot, and still heard well away from it: it came along (a
     // router in a car that pulled out behind you). The cap used to last the
     // whole encounter, however far that went; now it alerts like anywhere else.
@@ -2687,6 +2710,8 @@ static void noteSighting(const Sighting& s, uint32_t now) {
         if (&o != d && o.valid && macsAreSiblings(o.mac, d->mac) &&
             (now - o.lastSeen) < ENCOUNTER_GAP_MS) applyQuietCap(o, now, s.site);
       }
+    } else if (s.fire) {
+      applyQuietCap(*d, now, false, true);     // this device alone: a neighbour by serial number may be anyone's
     } else if (newEncounter && (sib = quietSiblingKind(d->mac, now)) >= 0) {
       applyQuietCap(*d, now, sib == 1);
     }
@@ -4654,7 +4679,7 @@ static void journalAlert(const TrackedDevice& d, uint32_t now, bool ongoing, con
   if (d.cluster)  w.print(" cluster=yes");      // heard together with other police-type gear
   if (ongoing)    w.print(" ongoing=yes");      // still in range (reboot, or its slot was needed)
   if (ended)      w.printf(" ended=%s", ended); // e.g. fleet: silenced as Fire/EMS mid-alert
-  if (d.quietCap) w.print(d.quietSite ? " quiet=site" : " quiet=router");   // why it was silent
+  if (d.quietCap) w.print(d.quietFire ? " quiet=fire" : d.quietSite ? " quiet=site" : " quiet=router");   // why it was silent
   if (d.hushed)   w.print(" hushed=stopped");   // its beep was held back: stopped where it beeped already
   if (d.soundOff) w.print(" sound=off");        // ALERT_SOUND: this car does not sound alerts like it
   printTimeline(w, d);
@@ -5031,7 +5056,8 @@ static void wifiCapture(const uint8_t* payload, uint16_t sigLen, wifi_promiscuou
         // beacon / probe response (to silence that router), and once a second is plenty.
         // beacons / probe responses (its router silenced by its own name), and joins (a device
         // naming the network to a router that may hide it, or have a derived address)
-        if (header.subtype != 0x08 && header.subtype != 0x05 && header.subtype != 0x00 && header.subtype != 0x02) {
+        // ... and a search for a fire department's network (the laptop is its own)
+        if (!fleetNameFrameWanted(header.subtype, parsed.ssid)) {
           bump(mgmtFramesFiltered);
           return;
         }
@@ -5129,6 +5155,7 @@ static void reportEcho(const uint8_t mac[6], const MacPrefixTarget* prefixMatch,
   }
   if (event.frameType == WIFI_PKT_DATA) s.reasons |= REASON_DATA_FRAME;
   s.quiet = isQuietMac(mac, false);   // a reviewed fixed router: silent here too
+  s.fire  = prefixMatch->category != CAT_HIGH_CONF && fireAsks(fireAskers, FIRE_ASKERS, mac);
   considerLabel(s, prefixMatch->label, LABEL_RANK_ECHO);
   if (isKnownUnit(mac)) {             // confirmed before: POLICE wherever it is heard, as an echo too
     s.tier  = TIER_HIGH;
@@ -5204,6 +5231,19 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
     up[sizeof(up) - 1] = '\0';
     normalizeStringUpper(up);
     fleetLabel = ignoredSsidLabel(up);
+  }
+  // A device searching for (or joining) a fire department's network, or a police
+  // agency's: noted before anything below, so this frame counts too.
+  if (event.frameType == WIFI_PKT_MGMT && (event.subtype == 0x04 || joinFrame) && ssidText && ssidText[0]) {
+    if (ssidBeatsFleet(ssidMatch)) {
+      noteFireAsker(event.addr2, /*agency=*/true, now);
+    } else if (isIgnoredSsid) {
+      char up[AIRWATCH_FLEET_SSID_MAX + 1];
+      strncpy(up, ssidText, sizeof(up) - 1);
+      up[sizeof(up) - 1] = '\0';
+      normalizeStringUpper(up);
+      if (isFireSearchName(up)) noteFireAsker(event.addr2, /*agency=*/false, now);
+    }
   }
   if (isIgnoredSsid && joinFrame && !isGroupMac(event.addr3) && !macMatches(event.addr3, event.addr2)) {
     const bool hasHighHardware =
@@ -5360,6 +5400,7 @@ static void evaluateAddressEvidence(const HeaderEvent& event,
     s.site     = atSite;
     s.quiet    = (isQuietSsid && s.ssidSeen) || isQuietMac(event.addr2, false) || atSite ||
                  dashcamV300(event.addr2, ssidMatch) || (s.ssidSeen && sonyTvWnc(prefixMatch2, ssidText));
+    s.fire     = fireAsks(fireAskers, FIRE_ASKERS, event.addr2);   // the fire department's laptop: MAYBE stays silent
     s.ssid     = s.ssidSeen ? ssidText : nullptr;   // its own name, not one it is asking for
     // The name it asked for, or joined (association / reassociation request): the
     // journal's asked= says which name made it alert.

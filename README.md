@@ -132,6 +132,12 @@ it hears. The one exception is the web page, which needs the board's own Wi-Fi
   its name. A police-specific signature always wins, and so does a police
   agency's name (Sheriff, State Police) in the same network name. The Routers
   tab lists every name the filter silences (**Silenced as fleet**).
+- **Fire department laptops.** A device that searches for or joins `HenricoFire`
+  is the fire department's: its MAYBE alerts are logged as QUIET and not heard
+  ("govt" alone still alerts: the whole county's laptops search for that). If it
+  searches for "govt" first, it can beep once. A POLICE signature or a known
+  police unit still alerts, and so does a device that also searches for a police
+  agency's network (Sheriff, State Police).
 - **Mark button.**
   - Tap means "police are there".
   - Hold for about a second means "nothing is there".
@@ -645,6 +651,8 @@ How to read a mark:
   when the board lost power (or restarted, or its device table was full). The full record
   does the same for every device in range, 5 s after the car stops.
 - `ended=fleet` means it was silenced mid-alert as a Fire/EMS router.
+- `quiet=` says why an alert was logged as QUIET, never heard: `router` or `site` (on the
+  quiet list at that spot), or `fire` (the device searches for a fire department's network).
 - `tl=` is its strongest signal in each second of the encounter, up to 3 minutes
   (empty = not heard that second). `from=` and `to=` are where it was first and
   last heard. The review page charts these: a single rise and fall is something
