@@ -2561,7 +2561,6 @@ static void noteSighting(const Sighting& s, uint32_t now) {
   // Heard again after its alert was journaled (went quiet 8 s, came back
   // within the encounter): journal it again when it ends, so a comeback or a
   // later upgrade to HIGH is not lost. The server keeps the latest line.
-  // (Not every time it comes back: alertTick spaces those lines, comebackLineDue.)
   if (d->journaled && !d->suppressed) d->journaled = false;
 
   // If this device was suppressed (e.g. broadcasting a Fire/EMS SSID), ignore
