@@ -268,7 +268,7 @@ with tempfile.TemporaryDirectory() as d:
     with tempfile.TemporaryDirectory() as _w:
         _keep = {k: getattr(_bld, k) for k in ("OUT", "SRC", "BUILD", "SECRETS", "CARS", "run", "update_source", "log")}
         _commit, _broken, _compiled = ["aaaaaaa"], set(), []
-        def _run(*cmd, cwd=None, timeout=0):
+        def _run(*cmd, cwd=None, timeout=0, **_more):
             if cmd[:2] == ("git", "log"):
                 return _commit[0] if "--format=%h" in cmd else "a change"
             if cmd[:2] == ("arduino-cli", "compile"):
