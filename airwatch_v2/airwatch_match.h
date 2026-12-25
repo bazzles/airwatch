@@ -143,6 +143,11 @@ const SSIDTarget ssidTargets[] = {
   {"XR60-",       "Sierra XR60?",      CAT_LOW_CONF,  MATCH_PREFIX},
   {"XR80-",       "Sierra XR80?",      CAT_LOW_CONF,  MATCH_PREFIX},
   {"XR90-",       "Sierra XR90?",      CAT_LOW_CONF,  MATCH_PREFIX},
+  // Axon Body 2 / 3 / 4, as GhostESP's detector lists them (Dec 2026). Axon's own
+  // manuals do not give a camera's network name: unconfirmed like the rest here.
+  {"AB2-",        "Axon Body 2?",      CAT_LOW_CONF,  MATCH_PREFIX},
+  {"AB3-",        "Axon Body 3?",      CAT_LOW_CONF,  MATCH_PREFIX},
+  {"AB4-",        "Axon Body 4?",      CAT_LOW_CONF,  MATCH_PREFIX},
   // [new] educated guesses, unconfirmed in the field
   {"ARBITRATOR",  "Arbitrator Video",  CAT_LOW_CONF,  MATCH_SUBSTRING},
   {"BODYWORN",    "BodyWorn Cam",      CAT_LOW_CONF,  MATCH_SUBSTRING}

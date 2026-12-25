@@ -125,6 +125,15 @@ const MacPrefixTarget prefixTargets[] = {
   {0x70B3D5178ULL, 36, "Gamber-Johnson",     CAT_LOW_CONF},
   {0x70B3D5DBCULL, 36, "Gamber-Johnson",     CAT_LOW_CONF},
   {0x70B3D5E34ULL, 36, "Gamber-Johnson",     CAT_LOW_CONF},
+  // Older small blocks (36 bits inside IEEE's shared 00:50:C2) and two radio
+  // makers' blocks the list did not have, from a check against the whole
+  // registry (Dec 2026). None heard yet: MAYBE. Genetec's 00:50:C2:BE:7 is left
+  // out on purpose: it sells fixed plate readers as well as patrol car ones.
+  {0x0050C2D9CULL, 36, "Gamber-Johnson",     CAT_LOW_CONF},  // laptop docks           [registry]
+  {0x0050C284FULL, 36, "Gamber-Johnson",     CAT_LOW_CONF},
+  {0x0050C2A72ULL, 36, "Gamber-Johnson",     CAT_LOW_CONF},
+  {0x0050C26DCULL, 36, "L3 Mobile-Vision",   CAT_LOW_CONF},  // in-car video           [registry]
+  {0x0050C2A4BULL, 36, "L3 Mobile-Vision",   CAT_LOW_CONF},
 
   // In-vehicle cellular routers (also buses, utility trucks, kiosks)
   {0x003044ULL,    24, "Cradlepoint GW",     CAT_LOW_CONF},
@@ -150,6 +159,8 @@ const MacPrefixTarget prefixTargets[] = {
   // MAYBE until one is at a police sighting. Utilities and transit use them too.
   {0x0008B8ULL,    24, "E.F. Johnson radio", CAT_LOW_CONF},   // E.F. Johnson (Viking P25)
   {0x000DCAULL,    24, "Tait radio",         CAT_LOW_CONF},   // Tait Electronics
+  {0x8C1F64A78ULL, 36, "Tait radio",         CAT_LOW_CONF},   // TAIT Global (MA-S)   [registry]
+  {0x00E1F8ULL,    24, "BK radio",           CAT_LOW_CONF},   // BK Technologies (P25) [registry]
   {0x00409DULL,    24, "Digi vehicle router", CAT_LOW_CONF},  // Digi International ("DigiBoard")
   {0xA8C0EAULL,    24, "Pepwave Router",     CAT_LOW_CONF},  // Pepwave Limited        [new]
 

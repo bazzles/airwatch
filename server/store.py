@@ -622,6 +622,8 @@ _E = {
 LABELS = {
     # body-worn / Axon
     "Axon Body Cam": (_E["body"], "worn", False), "BodyWorn Cam": (_E["body"], "worn", False),
+    "Axon Body 2?": (_E["body"], "worn", True), "Axon Body 3?": (_E["body"], "worn", True),
+    "Axon Body 4?": (_E["body"], "worn", True),
     "BodyWorn BLE": (_E["body"], "worn", False), "Utility BodyWorn": (_E["body"], "worn", False),
     "Vievu Cam": (_E["body"], "worn", False), "Vievu? (unverif)": (_E["body"], "worn", True),
     "WatchGuard V300?": (_E["body"], "worn", True), "WatchGuard V700?": (_E["body"], "worn", True),
@@ -690,6 +692,7 @@ LABELS = {
     "Police Network": (_E["named"], "unknown", True), "Police Dept": (_E["named"], "unknown", False),
     "NextDVP unit?": ("Traffic-signal detection (NextDVP, roadside; no longer alerts)", "building", True),
     "E.F. Johnson radio": (_E["radio"], "either", True), "Tait radio": (_E["radio"], "either", True),
+    "BK radio": (_E["radio"], "either", True),
     "PocketJet printer": ("In-car ticket printer (Brother PocketJet)", "vehicle", True),
     "Digi vehicle router": (_E["router"], "either", True),
     "Known police unit": ("Known police unit (this exact device was confirmed before)", "either", False),

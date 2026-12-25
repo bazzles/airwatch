@@ -95,6 +95,11 @@ DIRECT-AB12C_PJ-773       | maybe  | maybe  | Brother PocketJet ticket printer o
 DIRECT-XY9_PJ-883         | maybe  | maybe  |
 Digi-TX54-123456          | maybe  | maybe  | Digi vehicle router, factory name
 Digi-TX64-ABCDEF          | maybe  | maybe  |
+AB2-X123456               | maybe  | maybe  | Axon Body 2? (unconfirmed)
+AB3-X123456               | maybe  | maybe  | Axon Body 3? (unconfirmed)
+ab4-x123456               | maybe  | maybe  | Axon Body 4? (unconfirmed)
+CAB3-Guest                | none   | none   | not at the start of the name
+AB30 Home                 | none   | none   | no dash
 # --- not caught here, not police either (harmless): a fixed one is quieted by the review page
 NextDVP-U12345            | none   | none   | roadside traffic-signal detection: no longer alerts (Dec 2026)
 BUSINESS CENTER           | none   | none   |

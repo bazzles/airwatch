@@ -56,6 +56,9 @@ SSID_TARGETS = [
     ('XR60-', 'Sierra XR60?', 'maybe', 'prefix'),
     ('XR80-', 'Sierra XR80?', 'maybe', 'prefix'),
     ('XR90-', 'Sierra XR90?', 'maybe', 'prefix'),
+    ('AB2-', 'Axon Body 2?', 'maybe', 'prefix'),
+    ('AB3-', 'Axon Body 3?', 'maybe', 'prefix'),
+    ('AB4-', 'Axon Body 4?', 'maybe', 'prefix'),
     ('ARBITRATOR', 'Arbitrator Video', 'maybe', 'substring'),
     ('BODYWORN', 'BodyWorn Cam', 'maybe', 'substring'),
 ]

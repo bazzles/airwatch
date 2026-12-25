@@ -2058,12 +2058,13 @@ const GearRole gearRoles[] = {
   {"FirstNet", GEAR_ROUTER}, {"GRTC", GEAR_ROUTER}, {"Patrol", GEAR_ROUTER}, {"Sheriff", GEAR_ROUTER},
   {"State Police", GEAR_ROUTER}, {"VA State", GEAR_ROUTER}, {"Fleet Router", GEAR_ROUTER},
   {"Motorola", GEAR_RADIO}, {"Harris", GEAR_RADIO}, {"L-3", GEAR_RADIO}, {"Cobham", GEAR_RADIO},
-  {"E.F. Johnson", GEAR_RADIO}, {"Tait", GEAR_RADIO},
+  {"E.F. Johnson", GEAR_RADIO}, {"Tait", GEAR_RADIO}, {"BK radio", GEAR_RADIO},
   {"Federal Signal", GEAR_LIGHTS},
   {"Panasonic", GEAR_COMPUTER}, {"Getac", GEAR_COMPUTER}, {"Gamber", GEAR_COMPUTER}, {"Havis", GEAR_COMPUTER},
   {"Zebra", GEAR_COMPUTER}, {"PocketJet", GEAR_COMPUTER},
   {"Axon", GEAR_CAMERA}, {"WatchGuard", GEAR_CAMERA}, {"Coban", GEAR_CAMERA}, {"BodyWorn", GEAR_CAMERA},
   {"Arbitrator", GEAR_CAMERA}, {"PRO-Vision", GEAR_CAMERA}, {"i-PRO", GEAR_CAMERA}, {"Vievu", GEAR_CAMERA},
+  {"L3 Mobile-Vision", GEAR_CAMERA},
   {"Stalker", GEAR_SENSOR}, {"Kustom", GEAR_SENSOR}, {"Decatur", GEAR_SENSOR}, {"ALPR", GEAR_SENSOR},
 };
 static uint8_t gearRole(const char* label) {
