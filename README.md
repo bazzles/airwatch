@@ -318,8 +318,9 @@ page. To enable the web page, copy `airwatch_v2/secrets.example.h` to
 | 3 quick taps | Mute or unmute alert sounds. Marks still beep. The setting lasts until power is cut. |
 | Hold 3 s within 15 s of power-up | Road access: the board starts its own hotspot. |
 
-A second press within 10 s saves a follow-up that adds only what is new. So if you
-fumble a tap, you can correct it by holding straight away. The later mark counts.
+A second press within 10 s is saved as a follow-up: the full set again, tagged
+`followup_of=` in the log. So if you fumble a tap, you can correct it by holding
+straight away. Both marks are kept, and the later one counts.
 
 ### Screen
 
@@ -461,12 +462,20 @@ GitHub builds it as `ghcr.io/nullexxx/airwatch-receiver:latest`, for both PCs
 and Raspberry Pis.
 - **Docker Compose:** copy `server/.env.example` to `server/.env` and fill in
   both values (make each with `openssl rand -hex 24`; the token is also
-  `UPLOAD_TOKEN` in `secrets.h`), then run `docker compose up -d` in that
-  folder. The stack won't start without them, and the receiver refuses the old
-  example values.
+  `UPLOAD_TOKEN` in `secrets.h`), then run
+  `docker compose up -d airwatch-receiver` in that folder. The stack won't
+  start without them, and the receiver refuses the old example values. (This
+  starts the receiver only. The compose file also holds the builder, which
+  needs your `secrets.h` next to it first: see
+  [Automatic firmware updates](#automatic-firmware-updates). A plain
+  `docker compose up -d` before that file is there makes Docker create an
+  empty folder called `secrets.h`.)
 - **Arcane, Portainer or similar:** create a new stack or project, paste the
   contents of `server/docker-compose.yml`, put `AIRWATCH_TOKEN` and
-  `AIRWATCH_UI_PASSWORD` in the stack's environment (.env) and deploy.
+  `AIRWATCH_UI_PASSWORD` in the stack's environment (.env) and deploy. Put
+  your `secrets.h` in the project's folder on the host first, or leave the
+  `airwatch-builder` service out of what you paste until you set up
+  automatic updates.
 - **Only on your network:** to publish the port on the server's LAN address
   only, write it as `"192.168.1.50:8077:8077"` (that machine's address).
 
@@ -996,7 +1005,12 @@ server doesn't cause an update.
 - Put your `secrets.h` (the same file you flash with, including `UPLOAD_URL`
   and `UPLOAD_TOKEN`) next to the compose file, *before* starting the stack.
   Otherwise Docker creates an empty folder called `secrets.h`. In Arcane, put
-  it in the project's folder on the host.
+  it in the project's folder on the host. If that folder is already there
+  (the review page Board tab then says `secrets.h ... is a folder`): it
+  belongs to root, so remove it with `sudo rm -r server/secrets.h`, put your
+  file in its place and run
+  `docker compose up -d --force-recreate airwatch-builder`. A restart alone
+  keeps the old folder mounted.
 - Redeploy the stack. The first build takes a few minutes; the review page
   Board tab shows `Builder: built`.
 - Install that first build by hand, because the firmware on the board now
