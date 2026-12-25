@@ -20,7 +20,7 @@ import time
 import fleet
 import logparse
 
-SCHEMA_VERSION = 16   # 16: a position is both halves or neither (rows with half of one are read again)
+SCHEMA_VERSION = 18   # 18 (16 and 17 are taken by another open change): a position is both halves or neither (rows with half of one are read again)
 # 15: notes are kept by file and line, not by their text
 # (the full record's table, seen, is new in the same layout: created on start, nothing to rebuild)
 SCHEMA = """
