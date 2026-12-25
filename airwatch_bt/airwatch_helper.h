@@ -296,8 +296,14 @@ static void helperHandle(const LinkParser& p) {
       if (!hUpdating) { helperUpdReply(LINK_UPD_ERR, 0); break; }
       const bool complete = (hUpdGot == hUpdSize);
       esp_task_wdt_reset();
-      if (complete && Update.end()) {
-        hUpdating = false;
+      // The crash guard's note goes in BEFORE the step that makes the new build
+      // the one to start (Update.end()). It was written after: power going
+      // between the two left a new build running with no guard, and one that
+      // crashed at every start could then only be rescued over USB. The note
+      // names the new build, so if the install fails or the power goes first,
+      // this build (another name) does not take it for its own; it is cleared
+      // below all the same.
+      if (complete) {
         Preferences g;
         if (g.begin("guard", false)) {
           g.putString("pending", hUpdBuild);
@@ -305,11 +311,22 @@ static void helperHandle(const LinkParser& p) {
           g.putUChar("rolled", 0);
           g.end();
         }
+      }
+      if (complete && Update.end()) {
+        hUpdating = false;
         helperUpdReply(LINK_UPD_DONE, hUpdGot);
         Serial.printf("[%s] update %s checked and installed: restarting\n", HELPER_NAME, hUpdBuild);
         Serial1.flush();
         delay(200);
         ESP.restart();
+      }
+      if (complete) {                          // not installed after all: no build is on trial
+        Preferences g;
+        if (g.begin("guard", false)) {
+          g.putString("pending", "");
+          g.putUChar("rolled", hRolledBack);   // as it was (still being reported, or not)
+          g.end();
+        }
       }
       const bool md5Bad = complete && Update.getError() == UPDATE_ERROR_MD5;
       helperUpdReply(md5Bad ? LINK_UPD_BADMD5 : LINK_UPD_ERR, hUpdGot);
@@ -351,6 +368,15 @@ static void helperBegin() {
 // loop(): the link, the update timeout, the guard, HELLO / STATUS.
 static void helperTick(uint32_t now) {
   int avail = Serial1.available();
+  // A frame from the main board cut off on the wire (it restarted in the middle
+  // of one): given up after a pause, so the settings frames after it are not
+  // held back for minutes (LinkParser::idle in airwatch_link.h).
+  static uint32_t rxAt = 0;
+  if (avail > 0) {
+    rxAt = millis();
+  } else if (hParser.midFrame() && millis() - rxAt >= LINK_IDLE_MS) {
+    hParser.idle([](const LinkParser& f) { helperHandle(f); });
+  }
   while (avail-- > 0) {
     hParser.feed(static_cast<uint8_t>(Serial1.read()), [](const LinkParser& f) { helperHandle(f); });
   }

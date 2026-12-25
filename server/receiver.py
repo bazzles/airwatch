@@ -56,6 +56,13 @@ def now_local():
 
 
 TOKEN = os.environ.get("AIRWATCH_TOKEN", "")
+# Updates are signed (firmware_sig) for the board, chip, car and request they
+# answer: X-Sig with the token, and with
+# AIRWATCH_UPDATE_KEY set (the same value as UPDATE_KEY in secrets.h) also
+# X-Sig-Key with that key. A board built with UPDATE_KEY takes no update
+# without the second; one built without checks the first, so the build that
+# brings the key in still installs (see airwatch_v2/airwatch_guard.h).
+UPDATE_KEY = os.environ.get("AIRWATCH_UPDATE_KEY", "")
 DATA = os.environ.get("AIRWATCH_DATA", "/data")
 PORT = int(os.environ.get("AIRWATCH_PORT", "8077"))
 # Example values once shipped in docker-compose.yml (public): never accepted.
@@ -643,6 +650,36 @@ BOARDS = {"": "current", "bt": "bt", "c5": "c5"}
 CHIPS = {"bt": ("s3", "c3", "c6"), "c5": ("c5",), "": ("s3",)}
 
 
+def bt_target(chip):
+    """The Bluetooth board's build files for one chip: bt for the S3 (as it always
+    was), bt-c3 and bt-c6 for the others (the builder's resolve() names them the
+    same). There was one bt.bin for whatever chip was asked about last: with two
+    cars whose Bluetooth boards differ, each one's check made the builder replace
+    the other's build, and a car that never arrived twice in a row was never
+    updated. Each chip's build now stays until a newer one for that chip."""
+    return "bt" if chip == "s3" else f"bt-{chip}"
+
+
+def firmware_sig_what(board, chip, car, nonce, build):
+    """The line that is signed in front of an image: what the image is for. The
+    signature was over the image alone, so any image ever sent stayed good for
+    every other request: a recorded Bluetooth-board build could be handed to
+    the main board (the same chip), or an older build, or another car's. The
+    board makes the same line from what it asked for (fwSigWhat in
+    airwatch_v2/airwatch_guard.h; tools/guard_test.cpp holds the same example
+    as test_smoke.py). nonce: the n= of the request, a number the board makes
+    up each time, so an answer recorded earlier fits no later request."""
+    return f"AirWatch update|{board or 'main'}|{chip}|{car}|{nonce}|{build}\n".encode("utf-8")
+
+
+def firmware_sig(data, key, what=b""):
+    """An update's signature: HMAC-SHA256 over the line saying what it is for
+    (firmware_sig_what) and the image, hex. The board works out the same over
+    what it asked for and received, and installs nothing with a wrong one. (An
+    update came with only an MD5 from this same reply.) '' without a key."""
+    return hmac.new(key.encode("utf-8"), what + data, hashlib.sha256).hexdigest() if key else ""
+
+
 def firmware_info(target="current"):
     """<target>.json written by the builder, or None. Newest build only."""
     try:
@@ -684,6 +721,10 @@ def firmware_status():
                 out[key] = json.load(f)
         except (OSError, ValueError):
             out[key] = None
+    # the Bluetooth board's build shown: the one for the chip it last said it is
+    chip = (out["board_bt"] or {}).get("chip") if isinstance(out["board_bt"], dict) else None
+    if chip in CHIPS["bt"]:
+        out["bt"] = firmware_info(bt_target(chip)) or out["bt"]
     return out
 
 
@@ -749,6 +790,11 @@ class Handler(BaseHTTPRequestHandler):
         chip = q.get("chip", [""])[0] or CHIPS[board][0]
         if chip not in CHIPS[board]:
             return self.reply(404, "no such chip for that board")
+        if board == "bt":
+            target = bt_target(chip)
+            # a builder from before each chip had its own files left a C3 / C6 build in bt.bin
+            if target != "bt" and not firmware_info(target) and (firmware_info("bt") or {}).get("chip") == chip:
+                target = "bt"
         info = firmware_info(target)
         have = q.get("have", [""])[0][:40]
         seen = (f"board-{car}.json" if car else "board.json") if not board else f"board_{board}.json"
@@ -805,6 +851,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("X-Build", info["build"])
         self.send_header("X-MD5", info["md5"])
+        # signed for this board, chip, car and this one request (see firmware_sig_what)
+        nonce = q.get("n", [""])[0]
+        if not re.fullmatch(r"[0-9a-f]{8,32}", nonce):
+            nonce = ""
+        what_for = firmware_sig_what(board, chip, "" if board else car, nonce, info["build"])
+        for name, key in (("X-Sig", TOKEN), ("X-Sig-Key", UPDATE_KEY)):
+            if key:
+                self.send_header(name, firmware_sig(data, key, what_for))
         self.end_headers()
         self.wfile.write(data)
 

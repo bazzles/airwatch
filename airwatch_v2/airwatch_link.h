@@ -189,6 +189,40 @@ struct __attribute__((packed)) LinkUpdReply {
   uint32_t offset;
 };
 
+// What the main board makes of a helper's answer during an update. The helper
+// answers every update frame, and the main board sends a piece again when no
+// answer came in time, so an answer can arrive late: after the next frame has
+// gone out. Each answer says where the helper has got to, so a late one is
+// told apart from the one waited for by what it says:
+//  - after BEGIN, "ready" is at 0; "got everything up to N" is a late answer
+//    to a piece of an earlier try, and used to be taken as "ready";
+//  - after a piece, the helper cannot have more than it was sent: an answer
+//    that says so (a damaged or stale one) used to move the sender forward;
+//  - after END, only "installed" or a refusal is an answer. "Got everything up
+//    to N" is a late answer to a piece, and used to be read as "the update was
+//    not accepted" while the helper installed it and restarted.
+enum LinkSays : uint8_t {
+  LINK_SAYS_WAIT = 0,        // not the answer waited for: keep waiting
+  LINK_SAYS_GO   = 1,        // ready / carry on from `offset` / installed
+  LINK_SAYS_STOP = 2,        // refused or gave up
+};
+inline LinkSays linkBeginSays(const LinkUpdReply& r) {
+  if (r.code != LINK_UPD_OK) return LINK_SAYS_STOP;
+  return r.offset == 0 ? LINK_SAYS_GO : LINK_SAYS_WAIT;
+}
+// off: where the piece just sent starts; n: its length.
+inline LinkSays linkDataSays(const LinkUpdReply& r, uint32_t off, uint32_t n) {
+  if (r.code != LINK_UPD_OK) return LINK_SAYS_STOP;
+  return r.offset <= off + n ? LINK_SAYS_GO : LINK_SAYS_WAIT;
+}
+inline LinkSays linkEndSays(const LinkUpdReply& r, uint32_t size) {
+  if (r.code == LINK_UPD_OK) return LINK_SAYS_WAIT;
+  return (r.code == LINK_UPD_DONE && r.offset == size) ? LINK_SAYS_GO : LINK_SAYS_STOP;
+}
+// END is sent again once when nothing came back in this time: a lost END left
+// the helper waiting (it gives up by itself after 15 s) and the update undone.
+constexpr uint32_t LINK_END_AGAIN_MS = 5000;
+
 // CRC-16/CCITT-FALSE, a byte at a time from a 512-byte table (built by the
 // compiler, kept in flash): ~6x faster than bit by bit at 2 Mbaud.
 struct LinkCrcTable {
@@ -227,12 +261,48 @@ static inline size_t linkEncode(uint8_t* out, uint8_t type, uint8_t role,
 // during that call. If something that looked like the start of a frame turns
 // out not to be one (bad length or CRC), its bytes are read again from the
 // next one, so stray bytes never swallow the real frames after them.
+//
+// A frame cut off on the wire (the sender restarted in the middle of it, or
+// bytes were lost) leaves the reader waiting for the rest: up to 1,200 bytes.
+// What came next was held back until that many had arrived, which on the main
+// board's side of the wire, where a settings frame is 12 bytes every 5 s, is
+// minutes of settings not reaching a helper. The sender writes a frame in one
+// go, so nothing for LINK_IDLE_MS in the middle of one means it was cut off:
+// the caller then calls idle(), which gives up on it and reads again what was
+// held back.
+constexpr uint32_t LINK_IDLE_MS = 100;           // a whole frame takes 6 ms at 2 Mbaud
 class LinkParser {
  public:
   template <typename F>
   void feed(uint8_t c, F&& onFrame) {
     pend_[0] = c;
-    size_t np = 1, i = 0;
+    run(1, onFrame);
+  }
+  bool midFrame() const { return st_ != 0; }
+  // Nothing has arrived for LINK_IDLE_MS (the caller keeps the time).
+  template <typename F>
+  void idle(F&& onFrame) {
+    if (st_ == 0) return;
+    ++badFrames;
+    while (st_ != 0) {                           // each round reads again at least one byte fewer
+      const size_t keep = rawLen_ - 1;
+      memcpy(pend_, raw_ + 1, keep);
+      st_ = 0;
+      rawLen_ = 0;
+      run(keep, onFrame);
+    }
+  }
+  uint8_t type() const { return hdr_[0]; }
+  uint8_t role() const { return hdr_[1]; }
+  const uint8_t* payload() const { return raw_ + 6; }
+  size_t len() const { return want_; }
+  uint32_t goodFrames = 0, badFrames = 0;
+
+ private:
+  // Reads the np bytes waiting in pend_.
+  template <typename F>
+  void run(size_t np, F&& onFrame) {
+    size_t i = 0;
     while (i < np) {
       const int r = step(pend_[i++]);
       if (r == 1) {
@@ -250,13 +320,6 @@ class LinkParser {
       }
     }
   }
-  uint8_t type() const { return hdr_[0]; }
-  uint8_t role() const { return hdr_[1]; }
-  const uint8_t* payload() const { return raw_ + 6; }
-  size_t len() const { return want_; }
-  uint32_t goodFrames = 0, badFrames = 0;
-
- private:
   // 0 = more needed, 1 = a frame, -1 = not a frame after all (replay)
   int step(uint8_t c) {
     if (st_ == 0) {
