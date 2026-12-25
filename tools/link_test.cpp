@@ -8,6 +8,8 @@
 //    it arrive at once, and a whole frame that was held back is not lost.
 // 4. An update's answers: a late or impossible one is not taken for the answer
 //    waited for.
+// 5. A build sent to a helper is on trial: one that crashes at every start and
+//    is put back is marked failed, one that stays up is kept.
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -147,6 +149,57 @@ static int answers() {
   return 0;
 }
 
+// The helper as its guard makes it behave (airwatch_helper.h): it says HELLO at
+// every start and every 10 s after, goes back to the old build on the fourth
+// start of a new one that keeps crashing, and reports "undid an update" for a
+// minute. Returns what the main board makes of the HELLOs it gets to see.
+static LinkHello hello(const char* build, uint32_t upMs, uint8_t rolledBack) {
+  LinkHello h{};
+  h.proto = LINK_PROTO;
+  h.role = LINK_ROLE_BT;
+  snprintf(h.build, sizeof(h.build), "%s", build);
+  h.uptimeMs = upMs;
+  h.rolledBack = rolledBack;
+  return h;
+}
+static int trial() {
+  const char* sent = "2612241200-new";
+  const char* old = "2612010900-old";
+  bool ok = true;
+  // 1. The finding: three starts of the new build, each with a HELLO and a
+  // crash, then the old build again. The first HELLO used to settle it as
+  // "installed"; now none of the three does, and the old build's does.
+  for (int crashAfterMs : {300, 29000, 45000}) {        // abort() in setup, the setup watchdog, a crash in loop()
+    LinkTrial got = LINK_TRIAL_WAIT;
+    for (int start = 0; start < 3 && got == LINK_TRIAL_WAIT; ++start)
+      for (int up = 0; up < crashAfterMs && got == LINK_TRIAL_WAIT; up += 10000)
+        got = linkTrialSays(sent, hello(sent, static_cast<uint32_t>(up), 0));
+    if (got != LINK_TRIAL_WAIT) { printf("trial: a HELLO of a build that then crashed settled it (%d)\n", got); ok = false; }
+    got = linkTrialSays(sent, hello(old, 0, 1));
+    if (got != LINK_TRIAL_FAILED) { printf("trial: the old build back did not fail the new one\n"); ok = false; }
+  }
+  // 2. The main board was busy for the minute in which the helper reported
+  // "undid an update": the first HELLO it sees has the flag cleared already.
+  if (linkTrialSays(sent, hello(old, 70000, 0)) != LINK_TRIAL_FAILED) { printf("trial: needs the rolled-back flag\n"); ok = false; }
+  // 3. One-way link: the new build runs, never hears the main board and goes
+  // back at 3 minutes. Up 60 s is not "kept"; nothing below the guard's time is.
+  for (uint32_t up = 0; up < 180000 + 9999; up += 10000)
+    if (linkTrialSays(sent, hello(sent, up, 0)) != LINK_TRIAL_WAIT) { printf("trial: kept at %lu ms, before the guard decided\n", static_cast<unsigned long>(up)); ok = false; }
+  if (linkTrialSays(sent, hello(old, 0, 1)) != LINK_TRIAL_FAILED) ok = false;
+  // 4. A good build: kept at the first HELLO past the guard's time.
+  if (linkTrialSays(sent, hello(sent, LINK_TRIAL_KEPT_MS, 0)) != LINK_TRIAL_KEPT ||
+      linkTrialSays(sent, hello(sent, 3600000, 0)) != LINK_TRIAL_KEPT) { printf("trial: a build that stayed up is not kept\n"); ok = false; }
+  // 5. Nothing on trial, or a HELLO with no build name: nothing to decide.
+  if (linkTrialSays("", hello(old, 500000, 1)) != LINK_TRIAL_WAIT || linkTrialSays(sent, hello("", 500000, 0)) != LINK_TRIAL_WAIT) ok = false;
+  // 6. A name that fills the field with no NUL at its end is read to the field's end only.
+  LinkHello full = hello(sent, LINK_TRIAL_KEPT_MS, 0);
+  memset(full.build, 'x', sizeof(full.build));
+  if (linkTrialSays(sent, full) != LINK_TRIAL_FAILED) ok = false;
+  if (!ok) { printf("build on trial wrong\n"); return 1; }
+  printf("build on trial: a HELLO before a crash settles nothing, the old build back fails it, 190 s up keeps it\n");
+  return 0;
+}
+
 int main() {
   srand(3);
   static uint8_t b[1300];
@@ -168,5 +221,5 @@ int main() {
     return 1;
   }
   printf("Bluetooth board: stands in only while up, listening and hearing\n");
-  return run(0) | run(1) | cutOff() | answers();
+  return run(0) | run(1) | cutOff() | answers() | trial();
 }

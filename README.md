@@ -870,8 +870,12 @@ the MD5 again before switching to it. It keeps the new build only once it has
 run a minute without crashing **and** heard the main board. Three crashes,
 or 3 minutes without hearing the main board, put the previous build back
 (still in the other slot), so an update can't leave a helper reachable only
-by USB. A build that failed is skipped until a newer one. The screen shows
-`UPDATING BT board` / `5G board`.
+by USB. The main board counts a helper's build as installed only once the
+helper has been seen running it for a little over 3 minutes (`UPDATE SENT`
+on the screen, then `UPDATED`). If the helper is back on another build
+before that, the build failed: it is skipped until a newer one (`UPDATE FAIL`),
+and the receiver is told, so it is not sent again on every arrival. The
+screen shows `UPDATING BT board` / `5G board` while a build goes over.
 
 ## Tuning the signatures
 

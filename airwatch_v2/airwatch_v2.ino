@@ -1259,6 +1259,8 @@ struct LinkPeer {
   bool        up = false;            // loop()'s view: a frame within LINK_DOWN_MS
   bool        covering = false;      // Bluetooth board, loop()'s view: up AND its last STATUS says it is listening
   char        bad[24] = "";          // a build that failed to install on it (skipped until a newer one)
+  char        trial[24] = "";        // a build sent to it and not yet seen to stay (linkTrialSays); loop() only
+  bool        tell = false;          // the trial ended: the receiver is told at home (maintTick)
   // Its capture over this drive (since this board started), loop() only, for
   // every mark and sample header: its own counters restart when it does, so
   // these add up the changes between its STATUS messages.
@@ -6043,6 +6045,8 @@ static void linkLoadBad() {
   if (!p.begin("link", true)) return;
   p.getString("bt_bad", linkBt.bad, sizeof(linkBt.bad));
   p.getString("c5_bad", linkC5.bad, sizeof(linkC5.bad));
+  p.getString("bt_try", linkBt.trial, sizeof(linkBt.trial));
+  p.getString("c5_try", linkC5.trial, sizeof(linkC5.trial));
   btCodedOn = p.getBool("bt_coded", false);
   p.end();
 }
@@ -6051,6 +6055,16 @@ static void linkLoadBad() {
   Preferences p;
   if (!p.begin("link", false)) return;
   p.putString(peer.role == LINK_ROLE_BT ? "bt_bad" : "c5_bad", peer.bad);
+  p.end();
+}
+
+// The build on trial is kept across this board's own restarts (it restarts
+// when the car leaves home): the helper's crashes and its way back can take
+// minutes, and a trial forgotten half-way left the build unmarked.
+[[maybe_unused]] static void linkSaveTrial(const LinkPeer& peer) {
+  Preferences p;
+  if (!p.begin("link", false)) return;
+  p.putString(peer.role == LINK_ROLE_BT ? "bt_try" : "c5_try", peer.trial);
   p.end();
 }
 
@@ -6204,6 +6218,29 @@ static void linkTick(uint32_t now) {
                        h.rolledBack ? " - it undid an update that crashed" : "");
       }
       if (h.proto == LINK_PROTO) linkSendConfig();   // a fresh start: settings at once
+      // A build sent to it is on trial until its HELLOs show how it went
+      // (linkTrialSays in airwatch_link.h): only then is it installed, or bad.
+      const LinkTrial trial = linkTrialSays(peer->trial, h);
+      if (trial != LINK_TRIAL_WAIT) {
+        char note[22];
+        snprintf(note, sizeof(note), "%s board", peer->role == LINK_ROLE_BT ? "BT" : "5G");
+        if (trial == LINK_TRIAL_KEPT) {
+          Console.printf("[LINK] %s board now runs %s (up %lu s with it)\n", peer->name, peer->trial,
+                         static_cast<unsigned long>(h.uptimeMs / 1000UL));
+          if (peer->bad[0]) { peer->bad[0] = '\0'; linkSaveBad(*peer); }
+          showNotice("UPDATED", note, now);
+        } else {
+          strlcpy(peer->bad, peer->trial, sizeof(peer->bad));
+          linkSaveBad(*peer);
+          Console.printf("[LINK] %s board did not keep build %s (it crashed there, or never heard this board): "
+                         "it is back on %.23s, and %s is skipped until a newer one\n",
+                         peer->name, peer->trial, h.build, peer->trial);
+          showNotice("UPDATE FAIL", note, now);
+        }
+        peer->trial[0] = '\0';
+        linkSaveTrial(*peer);
+        peer->tell = true;
+      }
     }
     if (up != peer->up) {
       peer->up = up;
@@ -7245,7 +7282,7 @@ async function status(){try{const j=await (await fetch('/status.json')).json();i
   const k=document.createElement('div');k.className='k';k.textContent=h.name+(h.chip?' (XIAO '+h.chip.toUpperCase()+')':'');
   const v=document.createElement('div');v.className='v';v.textContent=h.build||'not heard from yet';
   const m=document.createElement('div');m.className='msg';
-  m.textContent=(h.up?'connected':'not connected right now')+(h.rolledBack?' · it undid an update that crashed':'')+(h.bad?' · build '+h.bad+' failed on it and is skipped':'')+' · updated by this board at home';
+  m.textContent=(h.up?'connected':'not connected right now')+(h.rolledBack?' · it undid an update that crashed':'')+(h.trial?' · build '+h.trial+' was just sent: it counts once it has run 3 minutes':'')+(h.bad?' · build '+h.bad+' failed on it and is skipped':'')+' · updated by this board at home';
   c.append(k,v,m);hs.append(c)}}
  $('#stmsg').textContent='While this page is open the board stays here. Wi-Fi detection is paused; Bluetooth detection and the mark button keep working. '+
   (j.mode=='road'?'It goes back to listening when you press Exit or after the idle time runs out.':'It goes back to listening a few seconds after you drive out of Wi-Fi range, when you press Exit, or after the idle time runs out.');
@@ -7532,6 +7569,7 @@ static void webStatus() {
     j += ",\"up\":"; j += p->up ? "true" : "false";
     j += ",\"rolledBack\":"; j += h.rolledBack ? "true" : "false";
     j += ",\"bad\":"; jsonStr(j, p->bad);
+    j += ",\"trial\":"; jsonStr(j, p->trial);
     j += "}";
   }
   j += "]";
@@ -8894,7 +8932,8 @@ static bool linkWaitReply(uint8_t role, uint32_t& seq, uint32_t ms, LinkUpdReply
   return false;
 }
 
-// 0 = installed and running; 1 = not sent / not taken (try again next time);
+// 0 = installed and it restarted into it (on trial from here: linkTrialSays);
+// 1 = not sent / not taken (try again next time);
 // 2 = installed but it did not come back with it (skip this build).
 static int linkPushImage(LinkPeer& peer, const uint8_t* img, size_t len, const char* md5, const char* build) {
   LinkUpdBegin b{};
@@ -9057,6 +9096,7 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
   portEXIT_CRITICAL(&linkMux);
   if (!have[0]) return;                         // no hello yet
   (void)proto;                                  // an older link version is exactly what an update fixes
+  peer.tell = false;                            // this check says what it runs and what it would not keep
   String url = serverUrl("/firmware?board=");
   url += board;
   url += "&have=";
@@ -9154,24 +9194,18 @@ static void linkUpdateOne(LinkPeer& peer, const char* board) {
     Console.printf("[LINK] %s board update did not go through: trying again next time home\n", peer.name);
     showNotice("UPDATE FAIL", note, millis());
   } else if (result == 0) {
-    Console.printf("[LINK] %s board now runs %s\n", peer.name, build.c_str());
-    if (peer.bad[0]) { peer.bad[0] = '\0'; linkSaveBad(peer); }
-    // Tell the receiver now (it came back saying this build): otherwise the review
-    // page shows the old one until the next arrival's check. The reply is 204.
-    HTTPClient told;
-    told.setTimeout(5000);
-    String turl = serverUrl("/firmware?board=");
-    turl += board; turl += "&have="; turl += build;
-    if (linkChipName(chip)[0]) { turl += "&chip="; turl += linkChipName(chip); }
-    if (told.begin(turl)) {
-      told.addHeader("X-AirWatch-Token", UPLOAD_TOKEN);
-      told.GET();
-      told.end();
-    }
-    showNotice("UPDATED", note, millis());
+    // It came back saying this build, which it does before any of its radio
+    // code has run: not yet "installed". loop() decides from the HELLOs that
+    // follow (linkTick), and tells the receiver then or on the next arrival.
+    strlcpy(peer.trial, build.c_str(), sizeof(peer.trial));
+    linkSaveTrial(peer);
+    Console.printf("[LINK] %s board restarted into %s: it counts as installed once it has run %lu s with it\n",
+                   peer.name, build.c_str(), static_cast<unsigned long>(LINK_TRIAL_KEPT_MS / 1000UL));
+    showNotice("UPDATE SENT", note, millis());
   } else {
     strlcpy(peer.bad, build.c_str(), sizeof(peer.bad));
     linkSaveBad(peer);
+    if (peer.trial[0]) { peer.trial[0] = '\0'; linkSaveTrial(peer); }
     Console.printf("[LINK] %s board kept its old firmware; build %s is skipped until a newer one\n",
                    peer.name, build.c_str());
     showNotice("UPDATE FAIL", note, millis());
@@ -9201,6 +9235,19 @@ static void linkUpdateHelpers() {
   }
   linkUpdateOne(linkBt, "bt");
   linkUpdateOne(linkC5, "c5");
+}
+
+// A helper's trial ended (linkTick) while this board is still at home: the
+// receiver is asked again, which tells it what the helper runs now and which
+// build it would not keep, so the review page does not show a build as
+// running that was put back. Away from home this waits for the next arrival,
+// whose own check says the same.
+static void linkTellTrials() {
+  if (!linkBt.tell && !linkC5.tell) return;
+  if (!receiverReachable()) return;
+  if (linkBt.tell) linkUpdateOne(linkBt, "bt");
+  if (linkC5.tell) linkUpdateOne(linkC5, "c5");
+  linkBt.tell = linkC5.tell = false;     // a helper not talking just now is asked about on the next arrival
 }
 #endif  // ENABLE_LINK
 #endif  // AUTO_UPDATE
@@ -9341,6 +9388,9 @@ static void maintTick(uint32_t now) {
       if (lostMs != 0 && (now - goodSince) >= MAINT_RECOVER_MS) lostMs = 0;
     }
   }
+#endif
+#if AUTO_UPLOAD && AUTO_UPDATE && ENABLE_LINK
+  if (!maintRoad && maintConnected) linkTellTrials();
 #endif
   if (maintRoad) dnsServer.processNextRequest();   // captive portal answers
   webServer.handleClient();

@@ -223,6 +223,35 @@ inline LinkSays linkEndSays(const LinkUpdReply& r, uint32_t size) {
 // the helper waiting (it gives up by itself after 15 s) and the update undone.
 constexpr uint32_t LINK_END_AGAIN_MS = 5000;
 
+// A build just sent to a helper is on trial. The helper says HELLO with the
+// new build's name as the first thing after its restart, before any of its
+// radio code has run, and that HELLO used to count as "installed and
+// running": a build that crashed at every start said it three times, went
+// back to the old one, and the main board, which had stopped looking after
+// the first, called it installed, never marked it bad, and sent it again on
+// every arrival home. So the main board remembers the build it sent and
+// decides from the HELLOs that follow (every 10 s):
+//  - another build's name: the helper went back (between updates it changes
+//    build no other way). Not judged by its "undid an update" flag: the helper
+//    drops that after a minute, and the main board, busy with an upload, may
+//    not have looked at a HELLO in that time;
+//  - the build sent, up for longer than the helper's guard takes to decide
+//    (kept after a minute with the main board heard, put back after three
+//    without): it stays;
+//  - anything else: too early to say.
+enum LinkTrial : uint8_t {
+  LINK_TRIAL_WAIT   = 0,
+  LINK_TRIAL_KEPT   = 1,     // it runs the build and will keep it
+  LINK_TRIAL_FAILED = 2,     // it went back to another build: skip this one
+};
+constexpr uint32_t LINK_TRIAL_KEPT_MS = 190000;  // the guard's 3 minutes and one HELLO more
+// sent: the build on trial ("" = none). h: a HELLO from that helper.
+inline LinkTrial linkTrialSays(const char* sent, const LinkHello& h) {
+  if (!sent[0] || !h.build[0]) return LINK_TRIAL_WAIT;
+  if (strncmp(sent, h.build, sizeof(h.build)) != 0) return LINK_TRIAL_FAILED;
+  return h.uptimeMs >= LINK_TRIAL_KEPT_MS ? LINK_TRIAL_KEPT : LINK_TRIAL_WAIT;
+}
+
 // CRC-16/CCITT-FALSE, a byte at a time from a 512-byte table (built by the
 // compiler, kept in flash): ~6x faster than bit by bit at 2 Mbaud.
 struct LinkCrcTable {
