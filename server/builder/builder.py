@@ -139,7 +139,8 @@ _NUMBER = re.compile(r"[-+]?(0[xX][0-9a-fA-F]+|(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?)
 # step with it): written without quotes, whatever stands there is the value.
 _TEXT = frozenset(
     "HOME_WIFI_SSID HOME_WIFI_PASSWORD HOME_WIFI_BSSID WEB_USER WEB_PASSWORD ROAD_AP_SSID ROAD_AP_PASSWORD "
-    "UPLOAD_URL UPLOAD_TOKEN HOME_STATIC_IP HOME_GATEWAY HOME_SUBNET HOME_DNS QUIET_ROUTERS CAR_NAME".split())
+    "UPLOAD_URL UPLOAD_TOKEN HOME_STATIC_IP HOME_GATEWAY HOME_SUBNET HOME_DNS QUIET_ROUTERS CAR_NAME UPDATE_KEY".split())
+# (UPDATE_KEY: the key updates are signed with, where a build has one.)
 # ... and the ones that are a number or a switch, where a number is no secret.
 _NUMERIC = re.compile(r"HOME_LAT|HOME_LON|AUTO_UPDATE|ALERT_SOUND|ENABLE_LINK|OLED_[A-Z0-9_]+")
 _QUOTED = rb'"((?:[^"\\]|\\.)*)"'
