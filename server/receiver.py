@@ -602,7 +602,8 @@ def drives_with_cars():
         r["own"] = r["drive"] % CAR_SPAN
         r["label"] = f"{r['car_name']} {r['own']}"
     if len(cars) > 1:          # several cars: newest first by time (numbers of different cars don't compare)
-        rows.sort(key=lambda r: (r["last"] or r["first"] or "", r["drive"]), reverse=True)
+        when = STORE.drive_when()      # a drive with no GPS time keeps its place among its car's
+        rows.sort(key=lambda r: (when(r["drive"])[1], r["drive"]), reverse=True)
     return rows
 
 

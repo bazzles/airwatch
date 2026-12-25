@@ -280,6 +280,54 @@ MARK_REACH_S = 90         # a mark lists what alerted up to this long before it 
 CAR_SPAN = 1_000_000      # drive numbers here: car index x this + the car's own number (receiver.py)
 
 
+# ---- "newest" across cars ----
+# Drive numbers of different cars don't compare (each car has its own million),
+# and a record from before the board had the time has no clock time. Every list
+# that is shown newest first, and above all one that is then cut, goes by the
+# keys below: never by the drive number across cars, nor by a time that may be
+# missing.
+def drive_stand_in(spans, drive):
+    """(first, last) time a drive counts as. spans: {drive: (first, last)} of the
+    drives that have a clock time. One without counts as when the drive before it
+    in the same car ended (so it lists just above that one), else as when the
+    drive after it began; None when that car never had the time."""
+    if drive in spans:
+        return spans[drive]
+    mine = [d for d in spans if d // CAR_SPAN == drive // CAR_SPAN]
+    before = max((d for d in mine if d < drive), default=None)
+    if before is not None:
+        return (spans[before][1],) * 2
+    after = min((d for d in mine if d > drive), default=None)
+    return (spans[after][0],) * 2 if after is not None else None
+
+
+def _epoch(iso):
+    """'2026-11-25T23:29:18Z' -> seconds since 1970, None without a usable time."""
+    try:
+        return datetime.datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def newest_key(when, time, drive, within):
+    """Sort key, biggest = newest. when: Store.drive_when(); time: the record's
+    own clock time, if it has one; within: its place in its drive."""
+    t = _epoch(time)
+    return (when(drive)[0] if t is None else t, drive, within)
+
+
+def newest_of_each_car(entries, when, n=40):
+    """The n newest entries (drive, mark, time) of EACH car, listed newest first.
+    One cut over all of them kept whichever car had the higher drive numbers."""
+    have, kept = {}, []
+    for e in sorted(entries, key=lambda e: (e["drive"], e["mark"]), reverse=True):
+        car = e["drive"] // CAR_SPAN
+        have[car] = have.get(car, 0) + 1
+        if have[car] <= n:
+            kept.append(e)
+    return sorted(kept, key=lambda e: newest_key(when, e["time"], e["drive"], e["mark"]), reverse=True)
+
+
 def since_start(first_ms, uptime):
     return (first_ms is not None and uptime is not None and uptime >= SINCE_START_MIN_S
             and first_ms / 1000.0 >= uptime - SINCE_START_S)
@@ -1078,6 +1126,62 @@ class Store:
         self.log(f"index: rebuilt from {n} upload file(s)")
         return True
 
+    # ---------------- when a drive was ----------------
+    @cached
+    def _drive_spans(self):
+        """({drive: (first, last) clock time}, {drive: upload time}), in seconds
+        since 1970. The second is only for the cars no record of which has a time,
+        and only for the drives their upload files are named after (the drive the
+        board was on when it sent them): the one clock there is then."""
+        spans, uploaded = {}, {}
+
+        def add(drive, a, b):
+            if drive is not None and a is not None:
+                old = spans.get(drive, (a, b))
+                spans[drive] = (min(old[0], a), max(old[1], b))
+        with self.db() as c:
+            for r in c.execute("SELECT drive, MIN(time), MAX(time) FROM (SELECT drive, time FROM marks "
+                               "UNION ALL SELECT drive, time FROM alerts) WHERE time != '' GROUP BY drive"):
+                add(r[0], _epoch(r[1]), _epoch(r[2]))
+            for r in c.execute("SELECT drive, MIN(t0 + start), MAX(t0 + start) FROM seen "
+                               "WHERE t0 IS NOT NULL GROUP BY drive"):
+                add(r[0], r[1], r[2])
+            paths = [r[0] for r in c.execute("SELECT path FROM files")]
+        dated = {d // CAR_SPAN for d in spans}
+        for path in paths:
+            m = re.search(r"_drive(\d+)_", os.path.basename(path))
+            if not m or int(m.group(1)) // CAR_SPAN in dated:
+                continue
+            try:
+                t = datetime.datetime.strptime(self._file_time(path)[:14], "%Y%m%d%H%M%S")
+            except ValueError:
+                continue
+            t, drive = t.replace(tzinfo=_LOCAL_TZ).timestamp(), int(m.group(1))
+            uploaded[drive] = min(t, uploaded.get(drive, t))
+        return spans, uploaded
+
+    def drive_when(self):
+        """A function, drive -> (first, last) time it counts as (drive_stand_in).
+        Ask for it before opening a connection of your own."""
+        spans, uploaded = self._drive_spans()
+        known = {}
+
+        def carried(drive):
+            """When a drive of a car that never had the time arrived. A file holds
+            every drive not yet sent and is named after the last of them or a later
+            one: the lowest name at or above this drive, else the car's highest."""
+            named = [d for d in uploaded if d // CAR_SPAN == drive // CAR_SPAN]
+            if not named:
+                return float("inf")
+            return uploaded[min((d for d in named if d >= drive), default=max(named))]
+
+        def when(drive):
+            if drive not in known:
+                t = carried(drive)
+                known[drive] = drive_stand_in(spans, drive) or (t, t)
+            return known[drive]
+        return when
+
     # ---------------- ingest ----------------
     @staticmethod
     def _file_time(path):
@@ -1746,7 +1850,7 @@ class Store:
     def _journal(self, drive):
         with self.db() as c:
             where, args = ("WHERE drive = ? ", (drive,)) if drive is not None else ("", ())
-            rows = [_decode(dict(r)) for r in c.execute(f"SELECT * FROM alerts {where}ORDER BY time DESC, drive DESC, up DESC", args)]
+            rows = [_decode(dict(r)) for r in c.execute(f"SELECT * FROM alerts {where}", args)]
             for r in rows:
                 r["vendor"] = self.vendor(r["mac"])
                 r["end"] = iso_plus_s(r["time"], r["dur"])
@@ -1758,6 +1862,10 @@ class Store:
                 "SELECT mac, MAX(label) AS label, MAX(ssid) AS ssid, COUNT(*) AS alerts, COUNT(DISTINCT drive) AS drives, "
                 f"MAX(time) AS last, MAX(best) AS best FROM alerts WHERE tier IN {BEEP_SQL} GROUP BY mac HAVING drives > 1 "
                 "ORDER BY drives DESC, alerts DESC LIMIT 50")]
+        # by time, newest first; an alert without a clock time used to sort below every
+        # dated one. The drives' times are only worked out if there is such an alert.
+        when = self.drive_when() if any(_epoch(r["time"]) is None for r in rows) else None
+        rows.sort(key=lambda r: newest_key(when, r["time"], r["drive"], r["up"] or 0), reverse=True)
         self._summarise(rows)                 # only now, the connection closed: see there
         for r in freq:
             r["vendor"] = self.vendor(r["mac"])
@@ -1900,8 +2008,13 @@ class Store:
         time = when the stay began (from the board's clock; None without one),
         lat / lon = where its signal was strongest, from_* = where it began."""
         cond, args = self._seen_where(drive, mac, q)
-        sql = "SELECT * FROM seen" + cond + " ORDER BY drive DESC, start DESC LIMIT ?"
+        # by time before the limit: by drive number, a later car's old stays came
+        # ahead of everything the first car heard since (newest_key)
+        sql = ("SELECT * FROM seen" + cond + " ORDER BY COALESCE(t0 + start, drive_first(drive)) DESC, "
+               "drive DESC, start DESC LIMIT ?")
+        when = self.drive_when()
         with self.db() as c:
+            c.create_function("drive_first", 1, lambda d: when(d)[0])
             rows = [dict(r) for r in c.execute(sql, (*args, max(1, min(int(limit), 20000))))]
         for r in rows:
             r["time"] = (datetime.datetime.fromtimestamp(r["t0"] + r["start"], datetime.timezone.utc)
@@ -1919,6 +2032,7 @@ class Store:
 
     @cached
     def repeat(self):
+        when = self.drive_when()
         with self.db() as c:
             marks = {m["id"]: m for m in self._marks(c)}
             # Devices that beeped on two or more DRIVES (several taps on one drive
@@ -1951,7 +2065,8 @@ class Store:
                 if len(e["drives"]) < 2:
                     continue
                 per = [{"drive": d, "said": "hit" if "hit" in k else "false" if "false" in k else "none"}
-                       for d, k in sorted(e["drives"].items())]
+                       # oldest first, by time: the page shows the last 15
+                       for d, k in sorted(e["drives"].items(), key=lambda kv: (when(kv[0])[1], kv[0]))]
                 e.update(drives=per, n_drives=len(per), confirmed=sum(p["said"] == "hit" for p in per),
                          false=sum(p["said"] == "false" for p in per), tiers=sorted(e["tiers"]),
                          vendor=self.vendor(e["mac"]))
@@ -2420,6 +2535,7 @@ class Store:
         (a fire engine's hidden 5 GHz radio was announced as POLICE while its
         named 2.4 GHz radio was on record as a fleet's)."""
         forget = {f.upper() for f in forget}
+        when = self.drive_when()
         with self.db() as c:
             marks = {m["id"]: m for m in self._marks(c)}
             hit = {i for i, m in marks.items() if m["kind"] == "hit"}
@@ -2499,13 +2615,15 @@ class Store:
                     fleets.add(r["mac"])
             fire = self._fire_askers(c, list(seen))
             q = ",".join("?" * len(seen))
-            pts, last, ssid = {}, {}, {}
+            pts, last, latest, ssid = {}, {}, {}, {}
             for r in c.execute(f"SELECT mac, drive, time, tier, ended, ssid, lat, lon, from_lat, from_lon, to_lat, to_lon "
                                f"FROM alerts WHERE mac IN ({q})", list(seen)):
                 for la, lo in ((r["lat"], r["lon"]), (r["from_lat"], r["from_lon"]), (r["to_lat"], r["to_lon"])):
                     if la is not None:
                         pts.setdefault(r["mac"], []).append((la, lo, r["drive"]))
                 last[r["mac"]] = max(filter(None, (last.get(r["mac"]), r["time"])), default=None)
+                # for the order only: an alert with no clock time is not thereby the oldest
+                latest[r["mac"]] = max(latest.get(r["mac"], (0,)), newest_key(when, r["time"], r["drive"], 0))
                 if r["ssid"]:
                     ssid[r["mac"]] = r["ssid"]
             # A Bluetooth random address is marked by addr= in the log, not by the Wi-Fi
@@ -2544,7 +2662,7 @@ class Store:
                         "one_press": n_enc < 2,
                         "against": against[mac],     # "nothing there" sightings it (any radio of it) was alerting at
                         "drives": sorted({x[2] for x in p}), "span_m": round(span), "last": last.get(mac)})
-        out.sort(key=lambda e: e["last"] or "", reverse=True)     # newest first ...
+        out.sort(key=lambda e: latest.get(e["mac"], (0,)), reverse=True)     # newest first ...
         out.sort(key=lambda e: -e["confirmed"])                  # ... within the most confirmed
         return out[:max_units]
 
@@ -2626,6 +2744,7 @@ class Store:
 
     @cached
     def _moves(self, place_m, min_places, with_you_m):
+        when = self.drive_when()
         with self.db() as c:
             pts = {}    # mac -> [(drive, time, lat, lon)]
             for r in c.execute("SELECT drive, time, mac, lat, lon, from_lat, from_lon, to_lat, to_lon FROM alerts"):
@@ -2717,7 +2836,8 @@ class Store:
                 times = sorted(times + [_iso(min(nums), 0), _iso(max(nums), 0)])
             out.append({"mac": mac, "vendor": vendor, "label": i.get("label"), "ssid": i.get("ssid") or i.get("name"),
                         "radio": "BLE" if i.get("kind") == "BLE" else "WIFI", "places": len(places),
-                        "drives": sorted(by_drive), "with_you": sorted(with_you, key=lambda x: -x["km"]),
+                        # oldest first, by time: the page shows the last 6
+                        "drives": sorted(by_drive, key=lambda d: (when(d)[1], d)), "with_you": sorted(with_you, key=lambda x: -x["km"]),
                         "alerted": alerted.get(mac), "hint": hint, "first": times[0] if times else None,
                         "last": times[-1] if times else None,
                         "lat": places[0][0], "lon": places[0][1]})
@@ -2792,6 +2912,7 @@ class Store:
     def police(self):
         """For each police sighting: what was heard there that is rarely heard
         anywhere else: at other presses, and in the full record of other drives."""
+        when = self.drive_when()
         with self.db() as c:
             marks = self._marks(c)
             total = len(marks)
@@ -2816,7 +2937,8 @@ class Store:
                                                       f"AND mark_id IN ({_qs(part)})", part)}
             lengths = dict(c.execute("SELECT drive, MAX(start + COALESCE(dur, 0)) FROM seen GROUP BY drive").fetchall())
             record = {mac: self._spots(rows, lengths) for mac, rows in self._record_of(c, at_police).items()}
-            for ms in sorted(groups.values(), key=lambda g: (g[0]["drive"], g[0]["uptime"] or 0), reverse=True):
+            for ms in sorted(groups.values(), reverse=True,
+                             key=lambda g: newest_key(when, g[0]["time"], g[0]["drive"], g[0]["uptime"] or 0)):
                 m = ms[0]
                 best = {}
                 ids = ",".join(str(x["id"]) for x in ms)
@@ -2879,6 +3001,7 @@ class Store:
         # with those, an older drive read as "unknown (older firmware)" and a miss
         # while a helper board was down as "nothing police-type heard".
         health = {r["drive"]: r for r in self._drops_all()}
+        when = self.drive_when()
 
         def setup(drive):
             h = health.get(drive)
@@ -2994,14 +3117,13 @@ class Store:
             v = sorted(v)
             return {"alerts": len(v), "median_s": v[len(v) // 2], "p90_s": v[min(len(v) - 1, (len(v) * 9) // 10)],
                     "over_5s": sum(x > 5 for x in v)}
-        newest = lambda e: (e["drive"], e["mark"])
         why = {}
         for e in misses:
             why[e["why"]] = why.get(e["why"], 0) + 1
         return {"police": tot["police"], "hit": tot["hit"], "miss": tot["miss"], "hit_rate": pct(tot["hit"], tot["police"]),
                 # of the hits: shown on the board but not sounded (the mark's beeped=no, the journal's hushed= / sound=off)
                 "hit_silent": tot["hit_silent"], "hit_heard": tot["hit"] - tot["hit_silent"],
-                "silent_hits": sorted(silent_hits, key=newest, reverse=True)[:40],
+                "silent_hits": newest_of_each_car(silent_hits, when),
                 "miss_why": why,
                 "nothing": tot["nothing"], "false": tot["false"], "quiet": tot["quiet"],
                 "false_rate": pct(tot["false"], tot["nothing"]),
@@ -3009,8 +3131,8 @@ class Store:
                              for k, v in sorted(by_setup.items(), key=lambda kv: -(kv[1]["police"] + kv[1]["nothing"]))],
                 "hits_by_band": by_band,
                 "delay": {"drives": with_record, "by_band": {k: spread(v) for k, v in sorted(delays.items())}},
-                "misses": sorted(misses, key=newest, reverse=True)[:40],
-                "false_alarms": sorted(falses, key=newest, reverse=True)[:40]}
+                "misses": newest_of_each_car(misses, when),
+                "false_alarms": newest_of_each_car(falses, when)}
 
     @cached
     def channels(self):
@@ -3549,6 +3671,7 @@ class Store:
             return x == v if mode == "exact" else x.startswith(v) if mode == "prefix" else v in x
 
         memo = {}
+        when = self.drive_when()
 
         def hit(r, joins):
             if kind == "Address":
@@ -3625,7 +3748,7 @@ class Store:
             else:
                 nothing["encounters"] += 1
                 nothing["matched"] += bool(seen_here)
-        pol["examples"].sort(key=lambda e: (e["drive"], e["presses"]), reverse=True)
+        pol["examples"].sort(key=lambda e: newest_key(when, e["time"], e["drive"], e["presses"]), reverse=True)
         samples = [i for i, m in snaps.items() if m["saw"] == "AUTO"]
         hours = sum(v or 0 for v in lengths.values()) / 3600
         return {"rule": {"kind": kind, "value": value, "mode": mode}, "police": pol, "places": places, "nothing": nothing,
