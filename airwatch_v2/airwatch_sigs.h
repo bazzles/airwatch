@@ -379,22 +379,33 @@ static inline bool ssidIsAName(const char* text) {
 // out between the departments) was silenced with it, and the next neighbour
 // after that by the first one, down the whole batch.
 //  - FLEET_TIE_SURE: it is that router, or surely a network of it: silenced.
-//  - FLEET_TIE_NEIGHBOUR: only a neighbour by serial number. Silenced too (a
+//  - FLEET_TIE_DERIVED: a locally administered address a small step away. No
+//    router has that as its serial number: it is an extra network, of this
+//    router (some drivers change the first byte and step) or of the one next
+//    to it. Silenced whatever name it gives, as it always was: the extra
+//    networks on a fire engine's router have names of their own.
+//  - FLEET_TIE_NEIGHBOUR: a serial number a small step away. Silenced too (a
 //    router's second radio is one), unless it has given a network name of its
 //    own: that name was checked, it was not a fleet's, and a neighbour's number
-//    does not overrule it. What is silenced this way does not pass it on to its
-//    own neighbours, and is let go again when it gives its name.
-// silencedByNeighbour: the silenced one was itself silenced as a neighbour.
-// otherNamedItself: the other one has broadcast its own (not a fleet's) name.
-enum FleetTie : uint8_t { FLEET_TIE_NONE = 0, FLEET_TIE_SURE = 1, FLEET_TIE_NEIGHBOUR = 2 };
-static inline FleetTie fleetTie(const uint8_t silenced[6], bool silencedByNeighbour,
+//    does not overrule it. It is let go again when it gives its name.
+// What is silenced as DERIVED or NEIGHBOUR does not pass it on to its own
+// neighbours.
+// how: how the silenced one was silenced itself (FLEET_TIE_NONE: by what it
+// said itself, a fleet's name). otherNamedItself: the other one has broadcast
+// its own (not a fleet's) name.
+enum FleetTie : uint8_t { FLEET_TIE_NONE = 0, FLEET_TIE_SURE = 1, FLEET_TIE_NEIGHBOUR = 2, FLEET_TIE_DERIVED = 3 };
+static inline FleetTie fleetTie(const uint8_t silenced[6], uint8_t how,
                                 const uint8_t other[6], bool otherNamedItself) {
-  if (memcmp(silenced, other, 6) == 0 || macsSurelySameRouter(silenced, other)) {
-    if (!silencedByNeighbour) return FLEET_TIE_SURE;
+  const bool sure = how != FLEET_TIE_NEIGHBOUR && how != FLEET_TIE_DERIVED;
+  const bool same = memcmp(silenced, other, 6) == 0;
+  if (same || macsSurelySameRouter(silenced, other)) {
+    if (sure) return FLEET_TIE_SURE;
+    if (same && how == FLEET_TIE_DERIVED) return FLEET_TIE_DERIVED;   // it stays as it was silenced
     return otherNamedItself ? FLEET_TIE_NONE : FLEET_TIE_NEIGHBOUR;
   }
-  if (silencedByNeighbour || otherNamedItself) return FLEET_TIE_NONE;
-  return macsAreSiblings(silenced, other) ? FLEET_TIE_NEIGHBOUR : FLEET_TIE_NONE;
+  if (!sure || !macsAreSiblings(silenced, other)) return FLEET_TIE_NONE;
+  if (other[0] & 0x02) return FLEET_TIE_DERIVED;
+  return otherNamedItself ? FLEET_TIE_NONE : FLEET_TIE_NEIGHBOUR;
 }
 
 // Which Bluetooth name signatures an (upper-cased) advertised name matches:

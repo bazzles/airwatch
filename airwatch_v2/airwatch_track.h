@@ -1,10 +1,14 @@
 // AirWatch: small rules of the device tracker (which slot goes when the cache
 // is full, when a device that came back sounds again, what a sighting of a
-// silenced device does, when a refused beep is tried again). Plain C++ (no
-// Arduino calls), so tools/track_test.cpp runs this same code on a PC.
+// silenced device does, when a refused beep is tried again, which devices a
+// silenced fleet router silences with it). Plain C++ (no Arduino calls), so
+// tools/track_test.cpp runs this same code on a PC. Needs airwatch_sigs.h
+// first (fleetTie).
 // Tiers are the firmware's TIER_ order: a higher number is more serious.
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 // The cache is full of devices heard in the last half minute and one has to
 // go: should A go before B? A silenced (fleet) device first, then the lowest
@@ -18,12 +22,21 @@ static inline bool evictBefore(uint8_t tierA, bool silencedA, uint32_t silentMsA
 
 // A device heard again in the same encounter (silent for less than the gap that
 // makes a new one): does its new-alert sound play again? Yes for one already
-// announced as POLICE that had gone out of range (silent for presenceMs: the
-// screen had cleared and the heartbeat had stopped, so it looked gone). Until
-// now it came back with nothing but the heartbeat picking up again. A MAYBE
-// stays silent: a faint network at the edge of range drops in and out.
-static inline bool returnSounds(bool announcedPolice, uint32_t silentMs, uint32_t presenceMs) {
-  return announcedPolice && silentMs >= presenceMs;
+// announced as POLICE that had gone out of range and come back: it came back
+// with nothing but the heartbeat picking up again. A MAYBE stays silent: a
+// faint network at the edge of range drops in and out.
+// "Out of range" went by the presence time alone (8 s), and that is no proof:
+// a radar channel is visited so rarely that a router standing next to the car
+// is heard in 10 s only four times out of ten (tools/sched_sim.py), so parked
+// beside one the new-alert sound came again and again. Now:
+//  - never on a radar channel (52 to 144): there a gap says nothing;
+//  - only after twice the presence time, which the other channels' plan does
+//    not leave (each is heard within 10 s nearly every time);
+//  - and once in an encounter (soundedBack: it has done so already).
+static inline bool returnSounds(bool announcedPolice, bool soundedBack, uint8_t wifiChannel,
+                                uint32_t silentMs, uint32_t presenceMs) {
+  const bool radarChannel = wifiChannel >= 52 && wifiChannel <= 144;
+  return announcedPolice && !soundedBack && !radarChannel && silentMs >= 2 * presenceMs;
 }
 
 // A sighting of a tracked device. False: the device is silenced as a fleet and
@@ -42,12 +55,151 @@ static inline bool sightingCounts(bool& silenced, bool& journaled, bool policeEv
   return true;
 }
 
-// A new-alert sound refused because one of the same tier has just played: try
-// again in a moment? Yes after a held-back beep that sounded late (it says
-// nothing about this device), and yes for a held-back beep itself. That one
-// was asked about again only while the device had been heard in the last
-// second, so when the refusal fell on the last frame heard from it for a few
-// seconds, its beep was never played.
-static inline bool retryRefusedBeep(bool heldBack, bool lastWasLate) {
-  return heldBack || lastWasLate;
+// A new-alert sound refused because one of the same tier has just played:
+// what now?
+//  - REFUSED_DROP: nothing, the sound that just played covers this one too.
+//  - REFUSED_RETRY: play it in a moment. After a held-back beep that sounded
+//    late: that one says nothing about this device.
+//  - REFUSED_ASK_AGAIN: a held-back beep itself. It is asked about again in a
+//    moment (heldBackAsk below) and plays only if it is still due. Playing it
+//    without asking is wrong: when two radios of one router were held back and
+//    both came along, the first one's beep refused the second, and the second
+//    then played 1.5 s later, twice for one router. Asked again, it hears that
+//    a radio of its router has beeped in this encounter and stays silent.
+enum RefusedBeep : uint8_t { REFUSED_DROP = 0, REFUSED_RETRY = 1, REFUSED_ASK_AGAIN = 2 };
+static inline RefusedBeep refusedBeep(bool heldBack, bool lastWasLate) {
+  if (heldBack) return REFUSED_ASK_AGAIN;
+  return lastWasLate ? REFUSED_RETRY : REFUSED_DROP;
+}
+
+// Ask now whether a held-back beep should sound after all (beepRecheck,
+// airwatch_hush.h)? At the regular check (checkDue, about once a second) only
+// for a device heard since the last one, not for the seconds it lingers after
+// it has gone. After a refusal (refused: REFUSED_ASK_AGAIN above) whenever it
+// was last heard: the refusal used to be forgotten when it fell on the last
+// frame heard from the device for a few seconds, and its beep never played.
+static inline bool heldBackAsk(bool heldBack, bool refused, bool checkDue, uint32_t silentMs, uint32_t recheckMs) {
+  return heldBack && (refused || (checkDue && silentMs <= recheckMs));
+}
+
+// ---- Fleet silencing over the device cache ----
+// The walks below are templates so the board runs them over its TrackedDevice
+// cache and tools/track_test.cpp over a small one of its own. A device needs:
+// valid, suppressed (silenced as a fleet), tiedBy (how: a FleetTie, FLEET_TIE_NONE
+// = by what it said itself or surely), mac[6], lastSeen, tier, ssid (the
+// network name it broadcast, "" for none).
+
+static inline bool fleetTieIsSure(uint8_t how) { return how != FLEET_TIE_NEIGHBOUR && how != FLEET_TIE_DERIVED; }
+// surer first: SURE, then DERIVED, then NEIGHBOUR
+static inline uint8_t fleetTieRank(uint8_t tie) {
+  return tie == FLEET_TIE_SURE ? 3 : tie == FLEET_TIE_DERIVED ? 2 : tie == FLEET_TIE_NEIGHBOUR ? 1 : 0;
+}
+
+// Which silenced fleet device silences this address too (-1: none)? *tie: how.
+// The surest tie wins, so a serial-number neighbour heard first does not hide
+// that the address is also the silenced router itself.
+// namesItself: this frame is the address's own beacon / probe response with a
+// network name that is not a fleet's. A name it gave earlier this encounter
+// counts too (while it is tracked, or silenced in a way a name can lift).
+// sureOnly: leave out devices that were themselves silenced on a tie that is a
+// guess (as a neighbour, as a derived address).
+template <class D>
+static inline int fleetSilencer(const D* cache, size_t n, const uint8_t mac[6], uint32_t now, uint32_t gapMs,
+                                bool namesItself, FleetTie* tie, bool sureOnly = false) {
+  if (tie) *tie = FLEET_TIE_NONE;
+  if (!mac || (mac[0] & 0x01)) return -1;               // a group address is nobody's
+  bool named = namesItself;
+  for (size_t i = 0; i < n && !named; ++i) {
+    const D& d = cache[i];
+    if (d.valid && memcmp(d.mac, mac, 6) == 0 && (now - d.lastSeen) < gapMs && ssidIsAName(d.ssid) &&
+        (!d.suppressed || !fleetTieIsSure(d.tiedBy))) named = true;
+  }
+  int best = -1;
+  FleetTie bestTie = FLEET_TIE_NONE;
+  for (size_t i = 0; i < n; ++i) {
+    const D& d = cache[i];
+    if (!d.valid || !d.suppressed || (now - d.lastSeen) >= gapMs) continue;
+    if (sureOnly && !fleetTieIsSure(d.tiedBy)) continue;
+    const FleetTie t = fleetTie(d.mac, d.tiedBy, mac, named);
+    if (fleetTieRank(t) > fleetTieRank(bestTie)) { best = static_cast<int>(i); bestTie = t; }
+    if (bestTie == FLEET_TIE_SURE) break;
+  }
+  if (tie) *tie = bestTie;
+  return best;
+}
+
+// A frame from addr2 to addr1 through addr3: the silenced fleet device that
+// silences what rides on it (-1: none), and how. The surest of the three ties
+// counts for the frame: traffic sent to a fleet's own router is a fleet's,
+// even when the sender is also some other router's serial-number neighbour
+// (the first tie found used to be taken, addr2's before addr1's).
+// Only a device silenced surely makes riders. One silenced on a guess stays
+// silenced itself (its sightings are ignored) and says nothing about a frame:
+// a laptop silenced through a nameless neighbour silenced that neighbour again
+// at its next frame, after the neighbour had given its name and been let go.
+// namesItself is about addr2 (and addr3 when it is the same address).
+template <class D>
+static inline int fleetRider(const D* cache, size_t n, const uint8_t addr2[6], const uint8_t addr1[6],
+                             const uint8_t addr3[6], uint32_t now, uint32_t gapMs, bool namesItself, FleetTie* tie) {
+  const uint8_t* addr[3] = {addr2, addr1, addr3};
+  int best = -1;
+  FleetTie bestTie = FLEET_TIE_NONE;
+  for (int k = 0; k < 3 && bestTie != FLEET_TIE_SURE; ++k) {
+    const bool named = namesItself && addr[k] && addr2 && (k == 0 || (k == 2 && memcmp(addr3, addr2, 6) == 0));
+    FleetTie t = FLEET_TIE_NONE;
+    const int i = fleetSilencer(cache, n, addr[k], now, gapMs, named, &t, true);
+    if (fleetTieRank(t) > fleetTieRank(bestTie)) { best = i; bestTie = t; }
+  }
+  if (tie) *tie = bestTie;
+  return best;
+}
+
+// Silences d as a fleet (how: FLEET_TIE_NONE or _SURE = by its own fleet name
+// or surely; else the tie it rides on), and with it the devices already in the
+// cache that d's address silences: an alert on 00:30:44:... stops the moment
+// its router's 02:30:44:... fleet network is heard, not only when it next
+// transmits. One that is only a neighbour by serial number and has given its
+// own name stays (fleetTie). A POLICE alert (policeTier) is never silenced.
+// silence(device): the caller's own part (journal, log, label); it must set
+// suppressed.
+template <class D, class F>
+static inline void fleetSilence(D* cache, size_t n, D& d, uint8_t how, uint32_t now, uint32_t gapMs,
+                                uint8_t policeTier, F silence) {
+  if (d.suppressed) {
+    // silenced on a guess before, and now by something surer (its own fleet
+    // name, traffic through a fleet router): no longer let go for a name
+    if (fleetTieIsSure(how)) d.tiedBy = FLEET_TIE_NONE;
+    return;
+  }
+  if (d.tier >= policeTier) return;
+  silence(d);
+  d.tiedBy = fleetTieIsSure(how) ? static_cast<uint8_t>(FLEET_TIE_NONE) : how;
+  for (size_t i = 0; i < n; ++i) {
+    D& o = cache[i];
+    if (&o == &d || !o.valid || o.suppressed || o.tier >= policeTier || (now - o.lastSeen) >= gapMs) continue;
+    const FleetTie t = fleetTie(d.mac, d.tiedBy, o.mac, ssidIsAName(o.ssid));
+    if (t == FLEET_TIE_NONE) continue;
+    silence(o);
+    o.tiedBy = fleetTieIsSure(t) ? static_cast<uint8_t>(FLEET_TIE_NONE) : static_cast<uint8_t>(t);
+  }
+}
+
+// A router silenced only as a serial-number neighbour of a fleet router has now
+// given its own network name, and nothing ties it to the fleet any more (the
+// caller found no fleetRider for the frame): the entry to let go (-1: none).
+// It used to stay silenced for the whole encounter, whatever it said about
+// itself.
+template <class D>
+static inline int fleetLiftable(const D* cache, size_t n, const uint8_t mac[6], uint32_t now, uint32_t gapMs) {
+  for (size_t i = 0; i < n; ++i) {
+    const D& d = cache[i];
+    if (!d.valid || memcmp(d.mac, mac, 6) != 0) continue;
+    return (d.suppressed && d.tiedBy == FLEET_TIE_NEIGHBOUR && (now - d.lastSeen) < gapMs) ? static_cast<int>(i) : -1;
+  }
+  return -1;
+}
+template <class D>
+static inline void fleetLetGo(D& d) {
+  d.suppressed = false;
+  d.tiedBy     = FLEET_TIE_NONE;
 }
