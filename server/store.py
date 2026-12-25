@@ -2027,8 +2027,10 @@ class Store:
             r["joined"] = r["joined"].split("|") if r["joined"] else None
         return rows
 
+    @cached
     def seen_counts(self):
-        """Per drive: stays in the full record and distinct addresses."""
+        """Per drive: stays in the full record and distinct addresses. Cached:
+        it scans the whole record, and the drive list asks for it every time."""
         with self.db() as c:
             return {r["drive"]: {"stays": r["n"], "devices": r["d"]} for r in c.execute(
                 "SELECT drive, COUNT(*) AS n, COUNT(DISTINCT mac || kind) AS d FROM seen GROUP BY drive")}

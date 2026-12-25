@@ -2563,6 +2563,33 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     del os.environ["AIRWATCH_DB"]
 print("delete a drive or a mark: by the drive number in each record, moved aside, index updated")
 
+# The drive list's per-drive counts scan the whole full record: worked out once, then
+# kept until an upload or a delete changes it.
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    _day = os.path.join(d, "2026-12-23")
+    os.makedirs(_day)
+    def _stay(drive, last):
+        p = os.path.join(_day, f"01000{last}_drive{drive}_seen.log")
+        open(p, "w").write(
+            f"#SEEN drive={drive} n={last} uptime=1900s lines=1 total=1 lost=0 time=2026-12-23T01:0{last}:00Z\n"
+            f"BLE  00:0B:A5:00:00:0{last} addr=random rssi=-70 secs=5 start=700s dur=10s best_at=702s\n")
+        return p
+    _sc = Store(d, Vendors(d, log=lambda *a: None), log=lambda *a: None)
+    assert _sc.ingest(_stay(310, 1)) == 1
+    _one = {310: {"stays": 1, "devices": 1}}
+    assert _sc.seen_counts() == _one
+    _sc.db = None                                      # a second look must not read the database
+    _got = _sc.seen_counts()
+    assert _got == _one, _got
+    _got[310]["stays"] = 99                            # each caller has its own copy
+    assert _sc.seen_counts() == _one
+    del _sc.db
+    assert _sc.ingest(_stay(311, 2)) == 1
+    assert _sc.seen_counts() == {**_one, 311: {"stays": 1, "devices": 1}}
+    _sc.forget_drive(310)
+    assert _sc.seen_counts() == {311: {"stays": 1, "devices": 1}}
+print("per-drive counts of the full record: kept until an upload or delete")
+
 # The full record (kind=seen): uploaded as stored compressed blocks, one row per
 # stay (a progress line replaced by the later one), times from the block header,
 # lookups by drive / address prefix / name, per-drive counts, the finder's
