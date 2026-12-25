@@ -313,6 +313,27 @@ def _devices(macs):
     return groups
 
 
+def _one_router(macs):
+    """macs are one router as the board sees one: at least one address, and
+    every two of them radios of each other (mac_siblings). Stricter than
+    _devices() on purpose, for a rule that promotes: routers bought in one
+    batch have addresses a few apart, so three cars of a fleet chain into one
+    "device" (the first is a sibling of the second, the second of the third,
+    the first not of the third) and were all made known units from one press.
+    A rule that only protects (_led_police) keeps the chain: too many
+    protected costs a beep, too many promoted announces a bus as POLICE."""
+    macs = sorted(macs)
+    return bool(macs) and all(mac_siblings(a, b) for i, a in enumerate(macs) for b in macs[i + 1:])
+
+
+def _radios(mac, macs):
+    """Those of macs that are mac or another radio of its router: what the
+    board treats as the same device as mac (see _or_radio, which only asks
+    whether there is one)."""
+    mid = mac[3:8].upper()
+    return {m for m in macs if m == mac or (m[3:8].upper() == mid and mac_siblings(mac, m))}
+
+
 def _or_radio(mac, macs):
     """mac is one of macs, or another radio of the same router as one of them.
     The board applies a quiet entry, an LE site and a known unit to the listed
@@ -2331,12 +2352,15 @@ class Store:
         is still a second device under the lead, and still weighs against at a
         "nothing there" press.
         Never: a device silenced as Fire/EMS, one alerting at as many "nothing
-        there" encounters as confirmed ones (at the press, both), a changing
+        there" encounters as confirmed ones (at the press, both, and both counted
+        for the router: all its radios together), a changing
         (random) address, or one on the forget list. The board
         alerts on these exact addresses (and their other radios) as POLICE,
         whatever signature they match. So the radios of one router are one
         device here too (mac_siblings): two of them under the lead are one unit
-        that led, not two that cannot be told apart; and a router is no unit
+        that led, not two that cannot be told apart (one router as the board
+        sees one, _one_router: three of a fleet's batch, addresses chained a
+        few apart, are still three that cannot be told apart); and a router is no unit
         when any radio of it was silenced as Fire/EMS or is on the forget list
         (a fire engine's hidden 5 GHz radio was announced as POLICE while its
         named 2.4 GHz radio was on record as a fleet's)."""
@@ -2385,14 +2409,23 @@ class Store:
                 rivals = {r["mac"] for r in under.get(mid, ()) if lead and r["label"] == lead}
                 # (one device, not one address: a patrol car's hotspot on 2.4 and 5 GHz is
                 # two addresses under the lead and one car, as in _led_police)
-                if len(_devices(cands)) == 1 and all(_or_radio(m, cands) for m in rivals):
+                # - every two of them radios of each other, not a chain of a fleet's batch
+                if cands and _one_router(cands | rivals):
                     led |= cands
                     for m in cands:
                         led_at.setdefault(m, set()).add(mid)
             seen = {m: ids for m, ids in seen.items()
                     if m in led or (m in at_press and len({enc[i] for i in ids}) >= 2)}
-            for m, encs in at_false.items():     # as many "nothing there" encounters as confirmed ones: not a unit
-                if m not in seen or len(encs) >= len({enc[i] for i in at_press.get(m, ())}):
+            # As many "nothing there" encounters as confirmed ones: not a unit. Counted for
+            # the router, all its radios together, like everything else here: with its two
+            # radios promoted from one press, the three "nothing there" presses at which
+            # only the 2.4 GHz one was alerting left the 5 GHz one a unit with nothing
+            # against it, and the board announces both as POLICE from either entry.
+            against = {}
+            for m in seen:
+                encs = set().union(*(at_false[r] for r in _radios(m, at_false)))
+                against[m] = len(encs)
+                if encs and len(encs) >= len({enc[i] for r in _radios(m, at_press) for i in at_press[r]}):
                     bad.add(m)
             if not seen:
                 return []
@@ -2453,7 +2486,7 @@ class Store:
                         "leads": sorted({marks[i].get("lead") or "" for i in mids} - {""}),
                         "why": "alerted at 2+ police sightings" if n_enc >= 2 else "the only alert under the lead at one police sighting",
                         "one_press": n_enc < 2,
-                        "against": len(at_false.get(mac, ())),     # "nothing there" sightings it was alerting at
+                        "against": against[mac],     # "nothing there" sightings it (any radio of it) was alerting at
                         "drives": sorted({x[2] for x in p}), "span_m": round(span), "last": last.get(mac)})
         out.sort(key=lambda e: e["last"] or "", reverse=True)     # newest first ...
         out.sort(key=lambda e: -e["confirmed"])                  # ... within the most confirmed

@@ -1505,6 +1505,7 @@ _R5, _came = "00:30:44:11:22:34", " from=37.50000,-77.50000 to=37.54500,-77.5000
 assert _st2.mac_siblings(_R, _R5) and _st2._or_radio(_R, {_R5}) and _st2._or_radio(_R, {_R})
 assert not _st2._or_radio(_R, {"00:30:44:11:22:53"}) and not _st2._or_radio(_R, ())
 _lot = [("alerts", _ws_alert(n, m)) for n in (1, 2, 3) for m in (_R, _R5)]
+_O6 = "00:30:44:99:99:97"          # some other router, no radio of _R
 def _far_press(n, lines):          # a police press 11 km up the road from the lot
     return ("marks", f'#MARK drive={n} mark=1 saw=POLICE type=DURING_ALERT uptime=305s heard=1 lat=37.60010 lon=-77.50000 '
                      f'mph=20 time=2026-12-{n:02d}T15:00:05Z alerting=LOW lead="Cradlepoint"\n' + lines)
@@ -1522,6 +1523,20 @@ for _case, _files, _keep, _want in (
         # the 5 GHz radio is the alert at a police press far from the lot, on that drive only
         ("... its other radio led a far police press", _lot[::2] + [
             ("alerts", _ws_alert(4, _R5, lat=37.6)), _far_press(4, _al5 + _heard5)], (), []),
+        # ... and the same with the router on 12 drives: with fewer than 10 passes the "too few
+        # passes for a router heard at a press" rule below hides whether the press itself counts
+        ("... on 12 drives, its other radio led a far police press", [("alerts", _ws_alert(n, _R)) for n in range(1, 13)] + [
+            ("alerts", _ws_alert(13, _R5, lat=37.6)), _far_press(13, _al5 + _heard5)], (), []),
+        ("... on 12 drives, an unrelated router led it", [("alerts", _ws_alert(n, _R)) for n in range(1, 13)] + [
+            ("alerts", _ws_alert(13, _O6, lat=37.6)), _far_press(13, (_al5 + _heard5).replace(_R5, _O6))], (), [_R]),
+        # its other radio alerted POLICE once, on one drive far away and with no press: it is in
+        # no list of fixed routers, and the board would still silence it at the lot with this one
+        ("... its other radio alerted POLICE once", _lot[::2] + [
+            ("alerts", _ws_alert(4, _R5, lat=37.6).replace("tier=LOW", "tier=HIGH"))], (), []),
+        ("... on 12 drives, the same", [("alerts", _ws_alert(n, _R)) for n in range(1, 13)] + [
+            ("alerts", _ws_alert(13, _R5, lat=37.6).replace("tier=LOW", "tier=HIGH"))], (), []),
+        ("... an unrelated router alerted POLICE once", _lot[::2] + [
+            ("alerts", _ws_alert(4, _O6, lat=37.6).replace("tier=LOW", "tier=HIGH"))], (), [_R]),
         # ... or was merely heard there while something else alerted: the router was at a police
         # press, and three passes of its spot are too few to call it background (as for itself)
         ("... its other radio heard at a far police press", _lot[::2] + [
@@ -1569,10 +1584,20 @@ for _how in (" ended=fleet", ' ssid="HENRICOFIRE"'):                    # silenc
 # a unit's other radios as POLICE with it. Here the engine's hidden 5 GHz radio led the press and
 # its named 2.4 GHz radio was silenced as a fleet's on another drive.
 _U, _U5, _O = "00:30:44:AA:00:10", "00:30:44:AA:00:11", "00:30:44:BB:77:01"
-def _unit_files(macs, more=""):
+_U6, _U12 = "00:30:44:AA:00:16", "00:30:44:AA:00:1C"
+assert _st2.mac_siblings(_U, _U6) and _st2.mac_siblings(_U6, _U12) and not _st2.mac_siblings(_U, _U12)
+assert _st2._one_router({_U}) and _st2._one_router({_U, _U5}) and not _st2._one_router(())
+assert not _st2._one_router({_U, _U6, _U12}) and not _st2._one_router({_U, _O}) and len(_st2._devices({_U, _U6, _U12})) == 1
+assert _st2._radios(_U, {_U: 1, _U5: 2, _U12: 3, _O: 4}) == {_U, _U5} and _st2._radios(_U, ()) == set()
+def _unit_files(macs, more="", nothing=()):
     _m = _ws_press(1, macs[0], "Cradlepoint GW", "", "PRF_LO")
-    _m += "".join(_m.split("\n")[1].replace(macs[0], m) + "\n" for m in macs[1:])
-    return [("marks", _m), ("alerts", "".join(
+    _line = _m.split("\n")[1]
+    _m += "".join(_line.replace(macs[0], m) + "\n" for m in macs[1:])
+    # "nothing there" pressed on later drives, with these alerting
+    _no = [("marks", _m.split("\n")[0].replace("saw=POLICE", "saw=NOTHING").replace("drive=1 ", f"drive={n} ")
+            .replace("-12-01T", f"-12-{n:02d}T") + "\n" + "".join(_line.replace(macs[0], m) + "\n" for m in ms))
+           for n, ms in nothing]
+    return _no + [("marks", _m), ("alerts", "".join(
         _ws_alert(n, m, lat=lat, label="Cradlepoint GW", ssid="", why="PRF_LO").replace(' ssid=""', "")
         for m in macs for n, lat in ((1, 37.5), (2, 37.52))) + more)]
 _engine = _ws_alert(3, _U, lat=37.6, ssid="HENRICOFIRE-E12")
@@ -1581,6 +1606,17 @@ for _case, _files, _forget, _want in (
         ("its two radios under the lead", _unit_files([_U, _U5]), (), [_U, _U5]),
         ("two unrelated routers under it", _unit_files([_U, _O]), (), []),
         ("two radios and an unrelated router", _unit_files([_U, _U5, _O]), (), []),
+        # three routers of one batch, addresses 6 apart: each is "a radio of" the next and the
+        # first is none of the third, so they are three cars, and which was police can't be told
+        ("three routers of one batch under it", _unit_files([_U, _U6, _U12]), (), []),
+        ("the two of them that are no radios of each other", _unit_files([_U, _U12]), (), []),
+        # "nothing there" weighs against the router: pressed while only its 2.4 GHz radio was
+        # alerting, as often as police was confirmed, and neither radio is a unit
+        ("two radios, one alerting at a nothing-there press", _unit_files([_U, _U5], nothing=[(3, [_U])]), (), []),
+        ("... at three of them", _unit_files([_U, _U5], nothing=[(3, [_U]), (4, [_U]), (5, [_U])]), (), []),
+        ("... both at one", _unit_files([_U, _U5], nothing=[(3, [_U, _U5])]), (), []),
+        ("an unrelated router alerting at nothing-there presses", _unit_files([_U, _U5], nothing=[(3, [_O]), (4, [_O])]),
+         (), [_U, _U5]),
         ("its other radio silenced mid-alert", _unit_files([_U5], _engine.replace(" at=", " ended=fleet at=")), (), []),
         ("its other radio broadcasts a fleet's name", _unit_files([_U5], _engine), (), []),
         ("an unrelated router is a fleet's", _unit_files([_U5], _engine.replace(_U, _O)), (), [_U5]),
