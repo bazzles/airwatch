@@ -2498,6 +2498,51 @@ with tempfile.TemporaryDirectory() as d:
     assert _s.ingest(os.path.join(day, "7_drive54_marks.log")) in (0, 1)
     assert sum("rebuilding from" in x for x in _said) == 1 and not _s.unread, (_said, _s.unread)
     assert {m["drive"] for m in _s.marks()} == {7, 50, 51, 52, 53, 54}
+    # ... and the Journal waiting for an analysis ANOTHER request is working out: that request
+    # has no connection yet, so it is held back for the rebuild; the Journal, waiting for its
+    # answer with a connection of its own still open, held the rebuild up, and the three waited
+    # on each other until the rebuild gave up and left the upload out. The Journal now asks
+    # for the analyses only once its connection is closed
+    _s = Store(d, Vendors(d, log=lambda *a: None), log=_said.append)
+    _s.ingest_all()
+    _s.REBUILD_WAIT_S = 3                     # 30 in the receiver: the stall, if it comes back, fails here in 3 s
+    _spoil("files")
+    _said.clear()
+    _in, _other, _fixed, _got = _th.Event(), _th.Event(), _s.fixed, {}
+    def _late(*a, **k):                       # timing only: the Journal asks once the other request is working it out
+        _got["open"] = getattr(_s._mine, "n", 0)
+        _in.set()
+        _t = _tm.monotonic()
+        while (not any(k2[0] == "fixed" for k2 in list(_s._inflight)) and not _other.is_set()
+               and _tm.monotonic() - _t < 5):
+            _tm.sleep(0.01)
+        return _fixed(*a, **k)
+    def _page():                              # the same page load's /api/fixed, arriving once the rebuild has begun
+        _t = _tm.monotonic()
+        while not _s._rebuilding and not _s._rebuilt and _tm.monotonic() - _t < 5:
+            _tm.sleep(0.002)
+        try:
+            _got["fixed"] = len(_fixed())
+        except Exception as e:
+            _got["fixed"] = repr(e)
+        _other.set()
+    _s.fixed = _late
+    _r, _r2 = _th.Thread(target=_read), _th.Thread(target=_page)
+    _r.start()
+    assert _in.wait(10)
+    _r2.start()
+    with open(os.path.join(day, "8_drive55_marks.log"), "w") as f:
+        f.write('#MARK drive=55 mark=1 saw=NOTHING type=NO_ALERT uptime=900s heard=0 time=2026-12-22T18:00:00Z\n')
+    _t0 = _tm.monotonic()
+    assert _s.ingest(os.path.join(day, "8_drive55_marks.log")) in (0, 1)
+    _took = _tm.monotonic() - _t0
+    _r.join(20)
+    _r2.join(20)
+    _s.fixed = _fixed
+    assert _took < 2 and not _r.is_alive() and not _r2.is_alive(), (_took, _got)
+    assert _got == {"open": 0, "alerts": 0, "fixed": 0}, _got      # open: no connection held while it asks
+    assert sum("rebuilding from" in x for x in _said) == 1 and not _s.unread, (_said, _s.unread)
+    assert {m["drive"] for m in _s.marks()} == {7, 50, 51, 52, 53, 54, 55} and _s._open == 0
     del os.environ["AIRWATCH_DB"]
 # _where: the mark's own device line says addr=, or only the full record does (the
 # press came after the device line was gone, or it was lost), or nothing does

@@ -948,10 +948,12 @@ class Store:
         """A connection that commits (or rolls back) and is always closed.
 
         A thread that has one open already is let in while the index is being
-        replaced: the Journal keeps its connection while it asks fixed() and
-        moves(), each with one of their own, and held back here it never closed
-        the first - the rebuild waited for it, it waited for the rebuild, and
-        every page and upload waited behind both until the rebuild gave up."""
+        replaced: the Journal used to keep its connection while it asked
+        fixed() and moves(), each with one of their own, and held back here it
+        never closed the first - the rebuild waited for it, it waited for the
+        rebuild, and every page and upload waited behind both until the rebuild
+        gave up. Nothing asks for a second one any more (see _summarise()),
+        but one that did must still not stall everything."""
         depth = getattr(self._mine, "n", 0)
         with self._conn_cv:
             if not depth:
@@ -1691,14 +1693,14 @@ class Store:
                 r["hushed"] = bool(r["hushed"])
                 r["sound_off"] = bool(r["sound_off"])      # that car only sounds sure things
                 r.pop("raw", None)
-            self._summarise(rows)
             freq = [dict(r) for r in c.execute(
                 "SELECT mac, MAX(label) AS label, MAX(ssid) AS ssid, COUNT(*) AS alerts, COUNT(DISTINCT drive) AS drives, "
                 f"MAX(time) AS last, MAX(best) AS best FROM alerts WHERE tier IN {BEEP_SQL} GROUP BY mac HAVING drives > 1 "
                 "ORDER BY drives DESC, alerts DESC LIMIT 50")]
-            for r in freq:
-                r["vendor"] = self.vendor(r["mac"])
-            return {"alerts": rows, "frequent": freq}
+        self._summarise(rows)                 # only now, the connection closed: see there
+        for r in freq:
+            r["vendor"] = self.vendor(r["mac"])
+        return {"alerts": rows, "frequent": freq}
 
     def _summarise(self, rows, with_s=60, with_m=305):
         """One plain summary per alert, kept apart: WHAT it is (equipment),
@@ -1706,7 +1708,15 @@ class Store:
         that moves, travelled with you, you were stopped, or you drove past
         (which says nothing either way). Plus the other kinds of police gear
         alerting on the same drive within with_s seconds: independent families
-        of equipment together say more than any one. Review only."""
+        of equipment together say more than any one. Review only.
+
+        Never call this with a connection open. fixed() and moves() may be
+        being worked out by another request, and then this thread waits for
+        that one's answer. If the index is being rebuilt meanwhile, that
+        request is held back until the rebuild is done, and the rebuild waits
+        for every open connection: with one open here the three wait on each
+        other until the rebuild gives up, and the upload that found the damage
+        is left out of the index."""
         fixed = {f["mac"]: f for f in self.fixed() if f["stationary"]}
         movers = {m["mac"]: m for m in self.moves(min_places=3)}
         by_drive = {}
