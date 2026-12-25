@@ -3628,7 +3628,8 @@ static void homeLog(uint32_t now, const char* fmt, ...);
 // that moved, or a spot learned in the wrong place: more than 150 m from the
 // stored spot the board never joins, and learning the new one by itself needs
 // five minutes parked there in one go, which a car that cuts the power at
-// ignition-off never gets. A HOME_LAT / HOME_LON in secrets.h is not put back
+// ignition-off never gets. That rule is unchanged: for such a car this
+// command is the only way to move the spot. A HOME_LAT / HOME_LON in secrets.h is not put back
 // (it is what was wrong, or it is the old home) until it is changed there.
 [[maybe_unused]] static void homePosForget() {
   Preferences p;
@@ -9204,14 +9205,17 @@ static void homeTick(uint32_t now) {
     homeRetryAt = 0;
     // Parked beside the home Wi-Fi, yet outside the stored home area: the
     // stored spot is wrong (home moved, or it was learned or typed in wrong).
-    // The board stays in listening mode here, and the home log used to say
-    // nothing at all about why. One line, with the way out.
+    // The board stays in listening mode here, and used to say nothing at all
+    // about why. One line, with the way out. It does not join here, so the
+    // line is read on the console (USB, or the page in road access); the
+    // receiver's Home Wi-Fi log gets it with the next join. What it advises
+    // follows the rules of homePosLearn (entrySpotAdvice).
     if (settled && homeBeaconRssi >= HOME_JOIN_RSSI && stoppedSince != 0 &&
         (now - stoppedSince) >= HOME_NEAR_STOPPED_MS) {
-      char why[112];
-      snprintf(why, sizeof(why), "parked %.0f m from the stored home spot (wrong? stay 5 min, or send: home forget)",
-               static_cast<double>(metersBetween(static_cast<float>(gps.lat), static_cast<float>(gps.lon),
-                                                 homeLat, homeLon)));
+      const float off = metersBetween(static_cast<float>(gps.lat), static_cast<float>(gps.lon), homeLat, homeLon);
+      char why[128];
+      snprintf(why, sizeof(why), "parked %.0f m from the stored home spot (%s)", static_cast<double>(off),
+               entrySpotAdviceText(entrySpotAdvice(off, 2 * HOME_AREA_OUT_M, homeBeaconRssi, HOME_LEARN_RSSI)));
       hold(8, why);
     } else if (!settled || lastHold != 8) {
       lastHold = 0;
@@ -9435,6 +9439,7 @@ static void homeGuardBoot() {
       p.remove("bad");
       p.remove("bad_why");
       updateBadBuild[0] = '\0';
+      p.remove("img");                 // the trial is over, so is its note of the image (updateGuardOwner)
     }
   }
   const String from = p.getString("rb_from", "");
@@ -9507,6 +9512,9 @@ static void updateGuardOwner() {
   switch (entryTrialNotes(onTrial, noted.c_str(), mine)) {
     case TRIAL_NOTES_NEW:
       p.putString("img", mine);
+      break;
+    case TRIAL_NOTES_DONE:                // left by a build whose trial ended before this was removed there
+      p.remove("img");
       break;
     case TRIAL_NOTES_OTHERS:
       p.putBool("pending", false);
@@ -9583,6 +9591,7 @@ static void updateGuardTick(uint32_t now) {
     if (!homeUnproven) {                 // a newer build works: the server has moved past the bad one
       p.remove("bad");
       p.remove("bad_why");
+      p.remove("img");                   // the trial is over, so is its note of the image (updateGuardOwner)
     }
     p.end();
   }

@@ -165,6 +165,10 @@ int main() {
   // A new build must reach the receiver at home, or it goes back on its 4th
   // arrival. Starts at home with nothing to upload and no update check: the
   // one question the board asks is answered, and that now counts.
+  // Trial is a model of the sketch's count (homeGuardArrival); what runs here
+  // from the board is the rule for which answers count. That each request of
+  // an arrival is held to that rule is in the sketch alone (syncDriveNumber,
+  // fetchQuietList, homeProofAsk) and no PC test sees it.
   {
     struct Trial {
       bool unproven = true, wentBack = false;
@@ -211,9 +215,13 @@ int main() {
       int  arrivals = 0;
       char img[ENTRY_IMAGE_TEXT] = "";
       void install() { pending = unproven = true; arrivals = 0; img[0] = 0; }     // markUpdatePending
+      void oldInstall() { pending = unproven = true; arrivals = 0; }               // ... of a build from before the note
+      void ranFiveMin() { pending = false; if (!unproven) img[0] = 0; }            // updateGuardTick
+      void reachedHome() { unproven = false; if (!pending) img[0] = 0; }           // homeContactOk
       TrialNotes start(const char* mine) {                                         // updateGuardOwner
         const TrialNotes t = entryTrialNotes(pending || unproven, img, mine);
         if (t == TRIAL_NOTES_NEW) snprintf(img, sizeof(img), "%s", mine);
+        if (t == TRIAL_NOTES_DONE) img[0] = 0;
         if (t == TRIAL_NOTES_OTHERS) { pending = unproven = false; arrivals = 0; img[0] = 0; }
         return t;
       }
@@ -235,6 +243,45 @@ int main() {
     old.pending = old.unproven = true; old.arrivals = 2;
     check(old.start(a), TRIAL_NOTES_NEW, "notes without an image: taken as this build's, as before");
     check(old.arrivals, 2, "... counts and all");
+    // The note goes when the trial ends. It stayed, and an update installed by
+    // an older build (which leaves the note alone) lost its trial to it.
+    Notes k;
+    k.install();
+    check(k.start(a), TRIAL_NOTES_NEW, "build A installed");
+    k.ranFiveMin();
+    check(k.img[0] != 0, true, "ran 5 min, still to reach home: still on trial, the note stays");
+    check(k.start(a), TRIAL_NOTES_MINE, "... and is A's own at its next start");
+    k.reachedHome();
+    check(k.img[0] == 0, true, "reached home too: the trial is over and the note is gone");
+    check(k.start(b), TRIAL_NOTES_MINE, "an older build put on by USB: nothing on trial");
+    k.oldInstall();                                   // it installs an update and knows of no note
+    check(k.start(a), TRIAL_NOTES_NEW, "that update is on trial as its own");
+    check(k.pending && k.unproven, true, "... crash guard and must-reach-home both kept");
+    Notes h;                                          // the other order: home first, then the 5 minutes
+    h.install(); h.start(a); h.reachedHome();
+    check(h.img[0] != 0, true, "reached home, crash check still running: the note stays");
+    h.ranFiveMin();
+    check(h.img[0] == 0, true, "... and goes with the crash check");
+    Notes left;                                       // a proven build that left its note (before this)
+    snprintf(left.img, sizeof(left.img), "%s", a);
+    check(left.start(b), TRIAL_NOTES_DONE, "a note with nothing on trial is removed at the next start");
+    left.oldInstall();
+    check(left.start(a), TRIAL_NOTES_NEW, "... so an older build's install is not taken for a stranger's");
+    check(entryTrialNotes(false, a, ""), TRIAL_NOTES_DONE, "also when this image cannot be read");
+  }
+  // Parked beside the home Wi-Fi outside the stored home area: what the line advises.
+  {
+    check(entrySpotAdvice(1100.0f, 300.0f, -60, -72), SPOT_ADVICE_STAY, "far off, strong signal: 5 minutes move the spot");
+    check(entrySpotAdvice(1100.0f, 300.0f, -72, -72), SPOT_ADVICE_STAY, "... at the learning signal exactly too");
+    check(entrySpotAdvice(1100.0f, 300.0f, -75, -72), SPOT_ADVICE_FORGET, "joinable but too weak to learn from: staying does nothing");
+    check(entrySpotAdvice(200.0f, 300.0f, -60, -72), SPOT_ADVICE_HEALS, "150 to 300 m: the spot moves by itself, no 5 minutes");
+    check(entrySpotAdvice(300.0f, 300.0f, -60, -72), SPOT_ADVICE_HEALS, "the 5-minute rule starts beyond 300 m");
+    check(entrySpotAdvice(200.0f, 300.0f, -75, -72), SPOT_ADVICE_FORGET, "150 to 300 m with a weak signal: the command");
+    check(strstr(entrySpotAdviceText(SPOT_ADVICE_STAY), "stay 5 min") != nullptr, true, "the text says so");
+    check(strstr(entrySpotAdviceText(SPOT_ADVICE_HEALS), "stay 5 min") == nullptr &&
+          strstr(entrySpotAdviceText(SPOT_ADVICE_FORGET), "stay 5 min") == nullptr, true, "... only there");
+    check(strlen("home Wi-Fi in view, not joining: parked 20000000 m from the stored home spot ()") +
+          strlen(entrySpotAdviceText(SPOT_ADVICE_HEALS)) < 160, true, "the longest line fits the home log's");
   }
   // Single restarts.
   const uint32_t none = 0;
